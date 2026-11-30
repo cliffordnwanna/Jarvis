@@ -157,11 +157,20 @@ async def build_context(
     from backend.memory.mem0_client import recall as mem0_recall
 
     # 5a: Mem0 semantic search -- the one retrieval call in this layer
-    mem0_text = await mem0_recall(current_message, user_id=user_id, top_k=5)
-    if mem0_text:
-        _try_add("memory", f"## SUPPORTING SEMANTIC MEMORY\n{mem0_text}")
+    from backend.memory import preretrieve
+    if preretrieve.enabled():
+        # Run 2: Mem0 + people/notes searched in parallel and labelled by person BEFORE the model answers.
+        block = await preretrieve.build_block(current_message, user_id)
+        if block:
+            _try_add("memory", block, min_tokens=0)
+        else:
+            layers.append(LayerResult("memory", False, 0, "no relevant memories found"))
     else:
-        layers.append(LayerResult("memory", False, 0, "no relevant memories found"))
+        mem0_text = await mem0_recall(current_message, user_id=user_id, top_k=5)
+        if mem0_text:
+            _try_add("memory", f"## SUPPORTING SEMANTIC MEMORY\n{mem0_text}")
+        else:
+            layers.append(LayerResult("memory", False, 0, "no relevant memories found"))
 
     # 5b: Memory index -- unchanged from Phase 2, always injected. The agent
     # reads this, identifies which file (if any) is relevant, and calls

@@ -200,7 +200,7 @@ def load_active_conversation_summary(conversation_id: str, user_id: str) -> str 
 
 
 async def persist_message(conversation_id: str, user_id: str, role: str, content: str) -> None:
-    persist_turn(conversation_id, user_id, role, content)
+    persist_turn(conversation_id, user_id, role, content, source="text")
 
 
 async def get_or_create_conversation(conversation_id: str, user_id: str) -> bool:
@@ -352,6 +352,19 @@ async def build_turn_system_prompt(user_id: str, thread_id: str, user_turn_conte
         conversation_context = (
             "CONVERSATION SUMMARY (this conversation only):\n"
             + summary
+            + "\n\n"
+        )
+
+    # Turns spoken by voice in this conversation that the text agent's own history does not contain.
+    try:
+        from backend.ownership import recent_turns, voice_turns_missing_from_text
+        voice_turns = voice_turns_missing_from_text(await asyncio.to_thread(recent_turns, thread_id, user_id, 12))
+    except Exception:
+        voice_turns = []
+    if voice_turns:
+        conversation_context += (
+            "RECENT VOICE EXCHANGE (spoken in this same conversation; continue naturally from it):\n"
+            + "\n".join(f"{'User' if t['role'] == 'user' else 'You'}: {t['content'][:400]}" for t in voice_turns[-8:])
             + "\n\n"
         )
 

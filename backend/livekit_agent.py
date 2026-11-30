@@ -60,7 +60,7 @@ from backend.voice.tool_adapter import get_voice_tools
 from backend.voice.context import build_voice_system_prompt
 from backend.voice.tts import build_tts
 from backend.voice.pronunciation import tts_text_transforms
-from backend.voice.conversation import validate_voice_identity, persist_voice_turn
+from backend.voice.conversation import validate_voice_identity, persist_voice_turn, load_voice_history
 from backend.models import CHAT_MODEL
 
 logger = logging.getLogger(__name__)
@@ -99,7 +99,14 @@ async def entrypoint(ctx: JobContext):
         logger.info(f"[livekit] System prompt built: {len(system_prompt)} chars")
 
         tools = get_voice_tools(user_id)
-        agent = JarvisVoiceAgent(instructions=system_prompt, tools=tools)
+        # Continue this conversation if it already has turns (typed or spoken earlier).
+        from livekit.agents import llm as lk_llm
+        history = await load_voice_history(conversation_id, user_id)
+        chat_ctx = lk_llm.ChatContext.empty()
+        for turn in history:
+            chat_ctx.add_message(role=turn["role"], content=turn["content"])
+        logger.info("[livekit] seeded %d earlier turn(s) into the voice session", len(history))
+        agent = JarvisVoiceAgent(instructions=system_prompt, tools=tools, chat_ctx=chat_ctx)
 
         session = AgentSession(
             stt=deepgram.STT(

@@ -94,16 +94,17 @@ def ensure_conversation(conversation_id: str, user_id: str, title: str = "New co
         raise HTTPException(503, "Storage unavailable") from None
 
 
-def persist_turn(conversation_id: str, user_id: str, role: str, content: str) -> None:
+def persist_turn(conversation_id: str, user_id: str, role: str, content: str, source: str | None = None) -> None:
+    """source ('text' | 'voice') is stored in messages.meta so the other modality can tell where a turn came from."""
     if role not in ("user", "assistant") or not content.strip():
         raise HTTPException(422, "Invalid conversation turn")
     db = get_supabase()
     require_owned_record("conversations", conversation_id, user_id, db=db)
     try:
-        result = db.table("messages").insert({
-            "conversation_id": record_uuid(conversation_id), "user_id": user_id,
-            "role": role, "content": content,
-        }).execute()
+        row = {"conversation_id": record_uuid(conversation_id), "user_id": user_id, "role": role, "content": content}
+        if source:
+            row["meta"] = {"source": source}
+        result = db.table("messages").insert(row).execute()
         if not result or not result.data:
             raise HTTPException(503, "Conversation turn was not saved")
     except HTTPException:
@@ -111,3 +112,25 @@ def persist_turn(conversation_id: str, user_id: str, role: str, content: str) ->
     except Exception as exc:
         logger.error("Turn persistence failed (%s)", type(exc).__name__)
         raise HTTPException(503, "Conversation turn was not saved") from None
+
+
+def recent_turns(conversation_id: str, user_id: str, limit: int = 12) -> list[dict]:
+    """Last `limit` turns of an owned conversation, oldest first: [{role, content, source, created_at}].
+    Read-only. Never raises: history is context, so a failure means 'no history', not a broken session."""
+    try:
+        db = get_supabase()
+        rows = (db.table("messages").select("role, content, meta, created_at")
+                .eq("conversation_id", record_uuid(conversation_id)).eq("user_id", user_id)
+                .order("created_at", desc=True).limit(max(1, min(limit, 50))).execute().data or [])
+    except Exception as exc:
+        logger.error("Recent turns unavailable (%s)", type(exc).__name__)
+        return []
+    return [{"role": r["role"], "content": r["content"], "source": (r.get("meta") or {}).get("source"),
+             "created_at": r.get("created_at")} for r in reversed(rows) if r.get("role") in ("user", "assistant")]
+
+
+def voice_turns_missing_from_text(turns: list[dict]) -> list[dict]:
+    """Turns spoken by voice AFTER the last text-origin assistant turn: the text agent's own checkpoint does not
+    contain them, so they are shown to it as context. Pure function over recent_turns() output."""
+    last_text = max((i for i, t in enumerate(turns) if t.get("source") != "voice"), default=-1)
+    return [t for t in turns[last_text + 1:] if t.get("source") == "voice"]
