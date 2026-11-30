@@ -45,7 +45,7 @@ class Phase1Tests(unittest.IsolatedAsyncioTestCase):
     async def test_summary_never_crosses_conversations_for_same_user(self):
         other = "00000000-0000-4000-8000-0000000000a2"
         self.db.rows["conversations"][0]["summary"] = "ACTIVE-SUMMARY"
-        self.db.rows["conversations"].append(
+        self.db.rows["conversations"].insert(0,
             {"id": other, "user_id": A, "title": "Other", "summary": "OTHER-SUMMARY", "updated_at": "2099-01-01"})
         text = await self._post_and_get_world_text(CONVERSATION)
         self.assertIn("ACTIVE-SUMMARY", text)
@@ -53,7 +53,7 @@ class Phase1Tests(unittest.IsolatedAsyncioTestCase):
 
     async def test_summary_omitted_when_active_conversation_has_none(self):
         other = "00000000-0000-4000-8000-0000000000a2"
-        self.db.rows["conversations"].append(
+        self.db.rows["conversations"].insert(0,
             {"id": other, "user_id": A, "title": "Other", "summary": "OTHER-SUMMARY", "updated_at": "2099-01-01"})
         text = await self._post_and_get_world_text(CONVERSATION)
         self.assertNotIn("OTHER-SUMMARY", text)
