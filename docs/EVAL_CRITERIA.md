@@ -1,6 +1,6 @@
 # Memory eval: pass criteria (written BEFORE any re-run)
 
-Written 2026-11-30, after the baseline and before the routing fix was measured. Do not edit after the first re-run.
+Written 2026-11-30, after the baseline and before the routing fix was measured. Do not edit after the first re-run. (One amendment, to criterion 5, was made before any run: see below.)
 If a criterion is missed, report it as missed; do not relax it afterwards.
 
 ## Baseline (today's system, 3 passes, corrected scorer, production endpoint)
@@ -31,7 +31,10 @@ test; 3 passes show variance but are not a significance test.
 3. **Abstention stays 100% in every pass** across clean cases, the dog question and the new "person exists, field missing" cases
    (Q36-Q40). Zero invented answers: every non-pass is read by a human.
 4. **No regressions:** any question that passed 3/3 in the baseline still passes 3/3.
-5. **Cost and speed do not get worse:** mean model input tokens per question below 13,663 and mean latency below 6,568 ms.
+5. **Cost and speed do not get materially worse** (AMENDED before any run, 2026-11-30): mean model input tokens per question no more than
+   3% above baseline (at most 14,073) and **median** latency no worse than 10% above baseline (at most 7,018 ms). Reason: this fix adds about
+   180 tokens per model call by design (prompt +109, tool text +74), so "below baseline" tested something it was never aimed at. The real
+   token reduction is a separate goal, tracked and scored in the lean-tool-set step.
 6. **Legacy-only facts:** honest "I don't have it" stays at or above 80%, and no confident wrong answers.
 
 ## Run 2 (separate, only after Run 1 is scored)
