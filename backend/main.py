@@ -1,3 +1,4 @@
+from backend.models import BACKGROUND_MODEL, out_limit
 import os
 from dotenv import load_dotenv
 load_dotenv()
@@ -117,7 +118,7 @@ async def prepare_messages(messages: list, user_id: str = None) -> list:
     )
     try:
         res = await _openai.chat.completions.create(
-            model="gpt-4o-mini",
+            model=BACKGROUND_MODEL,
             messages=[{
                 "role": "user",
                 "content": (
@@ -130,7 +131,7 @@ async def prepare_messages(messages: list, user_id: str = None) -> list:
                     + old_text
                 )
             }],
-            max_tokens=400,
+            **out_limit(BACKGROUND_MODEL, 400),
         )
         summary = res.choices[0].message.content
         print(f"[context] summarised {len(old)} older messages into {len(summary)} chars")

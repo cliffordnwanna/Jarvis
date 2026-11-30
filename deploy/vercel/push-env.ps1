@@ -7,6 +7,9 @@ param(
   [Parameter(Mandatory)] [string]$FrontendOrigin
 )
 $ErrorActionPreference = 'Stop'
+# Windows PowerShell 5.1 pipes to native commands as UTF-8 WITH a byte-order mark by default, which gets stored
+# as part of every value (e.g. "﻿1"). Force BOM-less UTF-8 for the pipe.
+$OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 if (-not (Test-Path .env)) { throw 'Run from the repo root (.env not found).' }
 
 $envMap = @{}
@@ -42,7 +45,13 @@ $set['CRON_SECRET'] = (Get-Content $secretFile -Raw).Trim()
 
 foreach ($name in $set.Keys) {
   # --force overwrites an existing value. If the CLI asks for a Git branch, press Enter (all branches).
-  $set[$name] | npx vercel env add $name $Target --force | Out-Null
+  # Native stderr (CLI banners/hints) must not be fatal: judge success by the exit code.
+  $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  # --value instead of piping: Windows PowerShell 5.1 pipes add a hidden BOM that ends up inside the stored value.
+  # (The value is on this process's command line only for the instant the CLI runs; it is never printed.)
+  npx vercel env add $name $Target --value $set[$name] --force --yes 2>&1 | Out-Null
+  $code = $LASTEXITCODE; $ErrorActionPreference = $prev
+  if ($code -ne 0) { throw "vercel env add failed for $name (exit $code)" }
   Write-Host "set $name ($Target)"
 }
 Write-Host "Done. CRON_SECRET is stored in $secretFile (needed once for deploy\vercel\pg_cron_jobs.sql)."

@@ -57,6 +57,7 @@ from backend.db.cache import cache_get
 from backend.voice.tool_adapter import get_voice_tools
 from backend.voice.context import build_voice_system_prompt
 from backend.voice.conversation import validate_voice_identity, persist_voice_turn
+from backend.models import CHAT_MODEL
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
@@ -97,7 +98,7 @@ async def entrypoint(ctx: JobContext):
                 enable_diarization=True,
                 api_key=os.getenv("DEEPGRAM_API_KEY"),
             ),
-            llm=openai.LLM(model="gpt-4o-mini"),
+            llm=openai.LLM(model=CHAT_MODEL),
             tts=openai.TTS(voice="alloy", speed=1.0),
             # Silero 1.8.5 durations are seconds; activation_threshold is
             # its supported threshold name. This stack has no noise

@@ -60,3 +60,5 @@ open-webui-data/
 *.backup
 *.copybin
 jarvis-backups/
+.vercel
+.env*

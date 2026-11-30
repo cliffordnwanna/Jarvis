@@ -3,6 +3,7 @@ Generate a short conversation title from the first user message.
 Uses gpt-4o-mini — cheap, fast, non-blocking.
 """
 from __future__ import annotations
+from backend.models import BACKGROUND_MODEL, out_limit
 import os
 from openai import AsyncOpenAI
 
@@ -13,7 +14,7 @@ async def generate_title(first_user_message: str) -> str:
     """Return a 2-6 word title. Never fails — returns fallback on any error."""
     try:
         resp = await _client.chat.completions.create(
-            model="gpt-4o-mini",
+            model=BACKGROUND_MODEL,
             messages=[
                 {
                     "role": "system",
@@ -25,7 +26,7 @@ async def generate_title(first_user_message: str) -> str:
                 },
                 {"role": "user", "content": first_user_message[:500]},
             ],
-            max_tokens=20,
+            **out_limit(BACKGROUND_MODEL, 20),
             temperature=0.3,
         )
         title = resp.choices[0].message.content.strip().strip('"\'')

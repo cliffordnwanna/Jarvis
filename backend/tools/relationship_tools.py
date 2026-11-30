@@ -1,3 +1,4 @@
+from backend.models import CHAT_MODEL, out_limit
 import os
 import re
 import json
@@ -31,7 +32,7 @@ async def extract_facts_from_note(content: str, person_id: str) -> list[dict]:
     """Use GPT-4o-mini to extract structured facts from a freeform note."""
     try:
         res = await client.chat.completions.create(
-            model="gpt-4o-mini",
+            model=CHAT_MODEL,
             response_format={"type": "json_object"},
             messages=[
                 {
@@ -44,7 +45,7 @@ async def extract_facts_from_note(content: str, person_id: str) -> list[dict]:
                 },
                 {"role": "user", "content": content},
             ],
-            max_tokens=500,
+            **out_limit(CHAT_MODEL, 500),
         )
         data = json.loads(res.choices[0].message.content)
         return data.get("facts", [])
@@ -90,7 +91,7 @@ Upcoming events:
 
     try:
         res = await client.chat.completions.create(
-            model="gpt-4o-mini",
+            model=CHAT_MODEL,
             messages=[
                 {
                     "role": "system",
@@ -98,7 +99,7 @@ Upcoming events:
                 },
                 {"role": "user", "content": context},
             ],
-            max_tokens=150,
+            **out_limit(CHAT_MODEL, 150),
         )
         return res.choices[0].message.content.strip()
     except Exception:

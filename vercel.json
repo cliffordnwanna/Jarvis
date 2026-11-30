@@ -1,8 +1,4 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "functions": {
-    "app.py": {
-      "excludeFiles": "{frontend/**,deploy/**,archive/**,backend/tests/**,backend/scripts/**,backend/livekit_agent.py,backend/voice/**,**/__pycache__/**,*.md}"
-    }
-  }
+  "framework": "fastapi"
 }

@@ -95,6 +95,17 @@ Idle 30+ minutes, then time the first text reply (send -> first token) and the f
 - Database: RLS rollback block at the bottom of `backend/db/migrations/006_rls_hardening.sql`.
 - Scheduler: unschedule statements at the bottom of `pg_cron_jobs.sql`.
 
+## Lessons from the first real deploy (2026-11-30)
+- `vercel.json` needs `"framework": "fastapi"`: a new CLI-created project defaults to "Other" and silently deploys nothing (404 everywhere).
+  Do not add a `functions` block (its patterns are matched against an `api/` folder and fail the build).
+- Vercel's filesystem is read-only: Mem0 creates `~/.mem0` at import time and crashes. `app.py` sets `MEM0_DIR=/tmp/.mem0` and
+  `MEM0_TELEMETRY=False` before importing anything.
+- Windows PowerShell 5.1 pipes add a hidden byte-order mark to the value (`"﻿1"`): never pipe values into `vercel env add`; use `--value`.
+- Runtime logs: `npx vercel logs -n 5 -x --no-color --environment production` (project-level; per-deployment `-d` returned nothing; entries lag ~1 min).
+- The frontend project has Root Directory `frontend`, so it cannot be deployed from `frontend/` itself, and the repo-root `.vercelignore` drops
+  `frontend/`. It was deployed from a clean temp copy `X\frontend\...` with `VERCEL_ORG_ID`/`VERCEL_PROJECT_ID` set to the `jarvis` project.
+- `jarvis-eta-self.vercel.app` does not resolve from the dev machine (local DNS); use the phone/another network to test, or the deployment URL.
+
 ## Known unverified items (these are what the gates test)
 - Vercel accepting root `app.py` + `requirements.txt` + `excludeFiles` as written; bundle size; Python version (add `.python-version` = `3.12` if needed).
 - `/agent` SSE streaming through Vercel; API cold-start time.

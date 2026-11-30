@@ -1,3 +1,4 @@
+from backend.models import CHAT_MODEL, out_limit
 import logging
 from datetime import datetime, timezone, timedelta
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -384,7 +385,7 @@ async def morning_weather_briefing():
         raw = " ".join(sections)
         try:
             res = await oai.chat.completions.create(
-                model="gpt-4o-mini",
+                model=CHAT_MODEL,
                 messages=[
                     {
                         "role": "system",
@@ -396,7 +397,7 @@ async def morning_weather_briefing():
                     },
                     {"role": "user", "content": raw},
                 ],
-                max_tokens=200,
+                **out_limit(CHAT_MODEL, 200),
             )
             final_message = res.choices[0].message.content.strip()
         except Exception as e:

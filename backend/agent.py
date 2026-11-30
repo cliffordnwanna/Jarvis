@@ -1,3 +1,4 @@
+from backend.models import CHAT_MODEL
 import os
 from langgraph.prebuilt import create_react_agent
 from langgraph.prebuilt.chat_agent_executor import AgentState
@@ -350,7 +351,7 @@ def _dynamic_prompt(state: JarvisState) -> list:
 
 def build_graph(checkpointer=None):
     llm = ChatOpenAI(
-        model="gpt-4o-mini",
+        model=CHAT_MODEL,
         api_key=os.getenv("OPENAI_API_KEY"),
         streaming=True,
         max_tokens=2048,

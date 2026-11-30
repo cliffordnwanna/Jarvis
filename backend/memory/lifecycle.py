@@ -41,6 +41,7 @@ testing before/while writing this file, not by speculation:
    variable extraction phrasing instead of guessing at keywords.
 """
 from __future__ import annotations
+from backend.models import BACKGROUND_MODEL, out_limit
 import asyncio
 import os
 from typing import Optional
@@ -53,7 +54,7 @@ async def _llm_is_mutable(memory_text: str) -> bool:
     """Does this memory describe a current-state fact that can change over time?"""
     try:
         resp = await _llm.chat.completions.create(
-            model="gpt-4o-mini",
+            model=BACKGROUND_MODEL,
             messages=[
                 {
                     "role": "system",
@@ -67,7 +68,7 @@ async def _llm_is_mutable(memory_text: str) -> bool:
                 },
                 {"role": "user", "content": memory_text},
             ],
-            max_tokens=5,
+            **out_limit(BACKGROUND_MODEL, 5),
             temperature=0,
         )
         return "MUTABLE" in resp.choices[0].message.content.strip().upper()
@@ -84,7 +85,7 @@ async def _llm_supersedes(existing: str, new: str) -> bool:
     """
     try:
         resp = await _llm.chat.completions.create(
-            model="gpt-4o-mini",
+            model=BACKGROUND_MODEL,
             messages=[
                 {
                     "role": "system",
@@ -100,7 +101,7 @@ async def _llm_supersedes(existing: str, new: str) -> bool:
                     "content": f"EXISTING: {existing}\nNEW: {new}",
                 },
             ],
-            max_tokens=5,
+            **out_limit(BACKGROUND_MODEL, 5),
             temperature=0,
         )
         verdict = resp.choices[0].message.content.strip().upper()

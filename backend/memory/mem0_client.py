@@ -36,6 +36,7 @@ OSS implementation, so every call here is wrapped in
 loop.run_in_executor to avoid blocking the FastAPI event loop.
 """
 from __future__ import annotations
+from backend.models import MEMORY_MODEL
 import asyncio
 import os
 import logging
@@ -85,7 +86,7 @@ def _build_config() -> dict:
         "llm": {
             "provider": "openai",
             "config": {
-                "model": "gpt-4o-mini",
+                "model": MEMORY_MODEL,
                 "api_key": os.getenv("OPENAI_API_KEY"),
                 "temperature": 0.1,
                 "max_tokens": 2000,

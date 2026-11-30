@@ -1,3 +1,4 @@
+from backend.models import CHAT_MODEL, out_limit
 from fastapi import APIRouter, Depends
 from backend.auth import get_current_user
 from backend.db.postgres import get_supabase
@@ -80,7 +81,7 @@ Stale goals: {stale_goals[:2] or 'none'}
 
     try:
         res = await client.chat.completions.create(
-            model="gpt-4o-mini",
+            model=CHAT_MODEL,
             messages=[
                 {
                     "role": "system",
@@ -93,7 +94,7 @@ Stale goals: {stale_goals[:2] or 'none'}
                 },
                 {"role": "user", "content": context},
             ],
-            max_tokens=200,
+            **out_limit(CHAT_MODEL, 200),
         )
         briefing_text = res.choices[0].message.content.strip()
     except Exception:
