@@ -76,10 +76,10 @@ def _get_graph():
 
 async def _mem0_hits(question: str, user_id: str) -> list[dict]:
     """Same search the context builder runs (top_k=5, filtered to the user), with ids and scores."""
-    from backend.memory.mem0_client import get_memory
+    from backend.memory.mem0_client import search_deduped  # same deduped search the production path uses
 
     def _search():
-        return get_memory().search(question, filters={"user_id": user_id}, top_k=5)
+        return search_deduped(question, user_id, 5)
 
     try:
         rows = (await asyncio.get_event_loop().run_in_executor(None, _search)).get("results", [])

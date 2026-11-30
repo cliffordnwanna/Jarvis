@@ -112,6 +112,34 @@ def get_memory() -> Memory:
     return _memory
 
 
+def normalize_memory_text(text: str) -> str:
+    """Case/punctuation/whitespace-insensitive key: "User's sister is X." == "users sister is x"."""
+    import re
+    return " ".join(re.sub(r"[^a-z0-9 ]+", " ", (text or "").lower().replace("\u2019", "'").replace("'", "")).split())
+
+
+def dedupe_results(rows: list, top_k: int) -> list:
+    """Keep the highest-ranked hit for each distinct normalized text, up to top_k. Reading-side only: nothing is
+    deleted from storage. Mem0 holds many exact/near-exact duplicates (same fact stored several times), which
+    otherwise fill the top-k slots and push distinct facts out."""
+    seen, out = set(), []
+    for row in rows:
+        key = normalize_memory_text(row.get("memory", ""))
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        out.append(row)
+        if len(out) >= top_k:
+            break
+    return out
+
+
+def search_deduped(query: str, user_id: str, top_k: int = 5) -> dict:
+    """Mem0 search for one user with duplicates removed. Fetches 3x candidates so dedupe does not shrink the result."""
+    raw = get_memory().search(query, filters={"user_id": user_id}, top_k=max(top_k * 3, top_k))
+    return {"results": dedupe_results(raw.get("results", []), top_k)}
+
+
 async def remember(messages: list[dict], user_id: str = USER_ID) -> MemoryWriteResult:
     """
     Store memories from a conversation turn.
@@ -178,7 +206,7 @@ async def recall(query: str, user_id: str = USER_ID, top_k: int = 5) -> str:
     remember() above -- real callers always pass the authenticated value.
     """
     def _sync_search():
-        return get_memory().search(query, filters={"user_id": user_id}, top_k=top_k)
+        return search_deduped(query, user_id, top_k)
 
     try:
         loop = asyncio.get_event_loop()

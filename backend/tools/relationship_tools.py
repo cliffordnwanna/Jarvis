@@ -423,19 +423,20 @@ async def update_person_tool(
 @tool
 async def hybrid_search_notes_tool(query: str, user_id: Annotated[str, InjectedState("user_id")], person_id: str = None) -> list[dict]:
     """
-    Search relationship memory for information about a person or topic.
+    Search the people/notes store (saved people and notes about them) for a person or topic.
 
-    ALWAYS CALL THIS before answering any question about a person:
+    Call this for questions about a person, together with the semantic memory already in your context:
     - "What do you know about Cherry?"
     - "Tell me about Vincent"
     - "What did Nnenna say about her job?"
     - "When did I last talk to Malik?"
-    - Any question involving a person's name
 
-    Uses hybrid semantic + keyword search for accurate retrieval.
-    Returns the person's profile and any notes stored about them.
-    If no notes found, returns a clear indication so you can say
-    "I don't have notes on [name] yet" rather than guessing.
+    This store is small and incomplete: many facts about family and friends live only in general
+    memory. An empty or profile-only result does NOT mean the fact is unknown. If it returns nothing
+    useful, ALSO call search_my_memory (and check the semantic memory in context) before saying you
+    don't have the information.
+
+    Uses hybrid semantic + keyword search. Returns the person's profile and any notes stored about them.
 
     query: natural language query about a person or memory
     user_id: the authenticated user's ID

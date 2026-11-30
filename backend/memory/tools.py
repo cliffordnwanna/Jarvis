@@ -13,31 +13,31 @@ import asyncio
 from typing import Annotated
 from langchain_core.tools import tool
 from langgraph.prebuilt import InjectedState
-from backend.memory.mem0_client import get_memory, remember, MemoryWriteResult
+from backend.memory.mem0_client import get_memory, remember, MemoryWriteResult, search_deduped
 
 
 @tool
 async def search_my_memory(query: str, user_id: Annotated[str, InjectedState("user_id")]) -> str:
     """
     Search Clifford's long-term memory for preferences, goals, projects,
-    decisions, and general facts.
+    decisions, and general facts, INCLUDING facts about family, friends and colleagues.
 
     Use this tool when the question is about:
     - Clifford's preferences ("what coding languages do I prefer")
     - His goals ("what are my current goals")
     - Project decisions ("what did I decide about UpJobs")
-    - General facts not about a specific person ("where do I work")
+    - General facts ("where do I work")
+    - People: names, jobs, birthdays and details of his sister, wife, parents, friends. Many of these live
+      only here, not in the people/notes store. If hybrid_search_notes_tool comes back empty, call this
+      before saying you don't know.
     - Past decisions Clifford mentioned
-
-    Do NOT use this for questions about specific people (sister, colleagues,
-    friends) -- use hybrid_search_notes_tool for those instead.
     """
     def _sync():
         # mem0ai's search() rejects a top-level user_id kwarg in the
         # installed version; filters={"user_id": ...} is the real API.
         # top_k, not limit, is the real result-count parameter -- confirmed
         # via inspect.signature(Memory.search); limit silently does nothing.
-        results = get_memory().search(query, filters={"user_id": user_id}, top_k=5)
+        results = search_deduped(query, user_id, 5)
         memories = [r["memory"] for r in results.get("results", [])]
         if not memories:
             return "No relevant memories found."
