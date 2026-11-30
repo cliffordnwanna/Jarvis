@@ -24,6 +24,7 @@ only voice had this guarantee.)
 """
 from __future__ import annotations
 import logging
+import time
 from typing import Callable
 
 from livekit.agents.llm import function_tool
@@ -76,10 +77,15 @@ def _build_voice_tool(tool, authenticated_user_id: str) -> Callable:
                 "please do that from the app for now."
             )
 
+        started = time.perf_counter()
         try:
-            return await tool.ainvoke(kwargs)
+            result = await tool.ainvoke(kwargs)
+            # Name and timing only: arguments and results are never logged (Phase 1).
+            logger.info("[voice-metrics] tool=%s ok ms=%d", tool.name, int((time.perf_counter() - started) * 1000))
+            return result
         except Exception as e:
-            logger.error("Voice tool %s failed (%s)", tool.name, type(e).__name__)
+            logger.error("Voice tool %s failed (%s) after %d ms", tool.name, type(e).__name__,
+                         int((time.perf_counter() - started) * 1000))
             return "Tool operation failed. Do not report success."
 
     handler.__name__ = tool.name

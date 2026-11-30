@@ -1,4 +1,5 @@
 """Voice uses the same owned conversation and turn-write boundaries as text."""
+import asyncio
 import json
 
 from fastapi import HTTPException
@@ -23,4 +24,5 @@ async def get_or_create_voice_conversation(conversation_id: str, user_id: str) -
 
 
 async def persist_voice_turn(conversation_id: str, user_id: str, role: str, content: str) -> None:
-    persist_turn(conversation_id, user_id, role, content)
+    # persist_turn uses the synchronous Supabase client: keep it off the audio event loop.
+    await asyncio.to_thread(persist_turn, conversation_id, user_id, role, content)

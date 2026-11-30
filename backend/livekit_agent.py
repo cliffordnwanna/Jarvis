@@ -43,6 +43,7 @@ voice-capability concern, per explicit instruction to not let that
 derail this phase.
 """
 import os
+import asyncio
 import logging
 from dotenv import load_dotenv
 load_dotenv()
@@ -69,8 +70,9 @@ async def entrypoint(ctx: JobContext):
 
         import json
         participant = await ctx.wait_for_participant()
-        user_id, conversation_id = validate_voice_identity(
-            ctx.room.name, participant.identity, participant.metadata,
+        # Sync Supabase calls inside: run off the event loop (they blocked audio for 125-441 ms).
+        user_id, conversation_id = await asyncio.to_thread(
+            validate_voice_identity, ctx.room.name, participant.identity, participant.metadata,
         )
 
         system_prompt = await build_voice_system_prompt(user_id)
@@ -82,7 +84,9 @@ async def entrypoint(ctx: JobContext):
         session = AgentSession(
             stt=deepgram.STT(
                 model="nova-3",
-                language="multi",
+                # "multi" (code-switching) misdetected a short first utterance as Turkish and the
+                # agent answered in Turkish (2026-11-30 session). Pin English.
+                language="en",
                 interim_results=True,
                 # Confirmed via inspect.signature(deepgram.STT.__init__) and
                 # by reading the plugin's stt.py: enable_diarization=True
@@ -117,8 +121,6 @@ async def entrypoint(ctx: JobContext):
                 interruption=InterruptionOptions(enabled=True, mode="vad"),
             ),
         )
-
-        import asyncio
 
         transcript_publish_lock = asyncio.Lock()
 
@@ -160,7 +162,64 @@ async def entrypoint(ctx: JobContext):
                 return
             text = item.text_content
             if text:
-                asyncio.create_task(persist_voice_turn(conversation_id, user_id, item.role, text))
+                persist_queue.put_nowait((item.role, text))
+
+        # One serialized writer per session: DB calls run in a thread (never on the audio loop) and turns
+        # are saved in the order they happened. Drained on shutdown so the last turn is not lost.
+        persist_queue: asyncio.Queue = asyncio.Queue()
+
+        async def _persist_worker():
+            while True:
+                role, text = await persist_queue.get()
+                try:
+                    await persist_voice_turn(conversation_id, user_id, role, text)
+                except Exception as exc:
+                    logger.error("[livekit] voice turn persistence failed (%s)", type(exc).__name__)
+                finally:
+                    persist_queue.task_done()
+
+        persist_task = asyncio.create_task(_persist_worker())
+
+        async def _drain_persist():
+            try:
+                await asyncio.wait_for(persist_queue.join(), timeout=10)
+            except asyncio.TimeoutError:
+                logger.error("[livekit] %d voice turn(s) not saved before shutdown", persist_queue.qsize())
+            persist_task.cancel()
+
+        ctx.add_shutdown_callback(_drain_persist)
+
+        # ---- Timing / tool visibility (names and numbers only: no transcripts, no tool arguments) ----
+        marks = {"user_stopped": None}
+
+        @session.on("user_state_changed")
+        def _on_user_state(event):
+            if event.old_state == "speaking" and event.new_state != "speaking":
+                marks["user_stopped"] = event.created_at
+
+        @session.on("agent_state_changed")
+        def _on_agent_state(event):
+            if event.new_state == "speaking" and marks["user_stopped"] is not None:
+                ms = int((event.created_at - marks["user_stopped"]) * 1000)
+                logger.info("[voice-metrics] time_to_first_audio_ms=%d", ms)
+                marks["user_stopped"] = None
+
+        @session.on("metrics_collected")
+        def _on_metrics(event):
+            m = event.metrics
+            kind = getattr(m, "type", "")
+            if kind == "llm_metrics":
+                logger.info("[voice-metrics] llm ttft_ms=%d prompt_tokens=%s cached=%s completion_tokens=%s",
+                            int((m.ttft or 0) * 1000), m.prompt_tokens, m.prompt_cached_tokens, m.completion_tokens)
+            elif kind == "tts_metrics":
+                logger.info("[voice-metrics] tts ttfb_ms=%d audio_s=%.1f", int((m.ttfb or 0) * 1000), m.audio_duration or 0)
+            elif kind == "eou_metrics":
+                logger.info("[voice-metrics] end_of_utterance_delay_ms=%d transcription_delay_ms=%d",
+                            int((m.end_of_utterance_delay or 0) * 1000), int((m.transcription_delay or 0) * 1000))
+
+        @session.on("function_tools_executed")
+        def _on_tools(event):
+            logger.info("[voice-metrics] tools_executed names=%s", [c.name for c in event.function_calls])
 
         await session.start(room=ctx.room, agent=agent)
         logger.info("[livekit] Session started; waiting for user input")

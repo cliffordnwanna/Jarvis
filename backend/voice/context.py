@@ -18,6 +18,8 @@ per Correction 9.
 """
 from __future__ import annotations
 
+import asyncio
+
 from backend.agent import BASE_SYSTEM_PROMPT
 from backend.memory.mem0_client import recall as mem0_recall
 from backend.memory.memory_files import get_memory_index
@@ -37,7 +39,7 @@ async def build_voice_system_prompt(user_id: str, current_message: str = "") -> 
     # structured memory file index. The agent decides whether to call
     # read_memory_file_tool from the index, exactly as in text.
     try:
-        memory_index = get_memory_index(user_id)
+        memory_index = await asyncio.to_thread(get_memory_index, user_id)  # sync Supabase call: off the audio loop
     except Exception as e:
         print(f"[voice context] memory index error (non-fatal): {e}")
         memory_index = ""
