@@ -54,3 +54,9 @@ desktop.ini
 *.log
 logs/
 open-webui-data/
+
+# Database backups / exports (contain personal memory data; never commit)
+*.dump
+*.backup
+*.copybin
+jarvis-backups/
