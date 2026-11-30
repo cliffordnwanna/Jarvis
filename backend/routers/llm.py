@@ -6,15 +6,43 @@ from __future__ import annotations
 
 import json
 import os
+import asyncio
+import logging
 from pathlib import Path
+from typing import Literal
 
 import httpx
-from fastapi import APIRouter, Request
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse, JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from backend.auth import get_current_user
 
 from backend.rag import build_rag_context, similarity_search
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
+
+
+class ProxyMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: Literal["user", "assistant", "system"]
+    content: str = Field(min_length=1, max_length=16000)
+
+
+class CompletionInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    model: Literal["gpt-4o-mini", "gpt-4o"] = "gpt-4o-mini"
+    messages: list[ProxyMessage] = Field(min_length=1, max_length=100)
+    max_tokens: int = Field(default=1024, ge=1, le=4096)
+    temperature: float = Field(default=0.7, ge=0, le=2)
+    stream: bool = True
+    n: Literal[1] = 1
+
+    @model_validator(mode="after")
+    def bounded_context(self):
+        if sum(len(message.content) for message in self.messages) > 64000:
+            raise ValueError("Conversation exceeds context limit")
+        return self
 
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 OPENAI_BASE = "https://api.openai.com/v1"
@@ -94,55 +122,65 @@ async def _inject_rag(payload: dict, user_id: str | None = None) -> dict:
                 {"role": "system", "content": f"{_RAG_SENTINEL}\n\n{ctx}"},
                 *messages,
             ]
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Proxy retrieval unavailable (%s)", type(exc).__name__)
 
     return payload
 
 
 @router.post("/chat/completions")
-async def proxy_chat_completions(request: Request):
-    # Extract user_id from JWT header for RAG (best-effort, not blocking)
-    user_id = None
+async def proxy_chat_completions(body: CompletionInput, user_id: str = Depends(get_current_user)):
+    payload = _inject_system_prompt(body.model_dump())
+    deadline = asyncio.get_running_loop().time() + 90
     try:
-        from backend.auth import get_current_user
-        auth = request.headers.get("authorization", "")
-        if auth.startswith("Bearer "):
-            user_id = await get_current_user(authorization=auth)
-    except Exception:
-        pass
-
+        async with asyncio.timeout_at(deadline):
+            payload = await _inject_rag(payload, user_id=user_id)
+    except TimeoutError:
+        raise HTTPException(504, "AI request timed out") from None
+    if sum(len(message["content"]) for message in payload["messages"]) > 80000:
+        raise HTTPException(422, "Combined context exceeds limit")
+    client = httpx.AsyncClient(timeout=90.0)
     try:
-        payload = await request.json()
-    except Exception:
-        payload = None
-
-    if isinstance(payload, dict):
-        payload = _inject_system_prompt(payload)
-        payload = await _inject_rag(payload, user_id=user_id)
-        body = json.dumps(payload).encode("utf-8")
-    else:
-        body = await request.body()
+        request = client.build_request("POST", f"{OPENAI_BASE}/chat/completions", headers={
+            "Authorization": f"Bearer {OPENAI_API_KEY}", "Content-Type": "application/json",
+        }, json=payload)
+        async with asyncio.timeout_at(deadline):
+            response = await client.send(request, stream=True)
+        if response.status_code >= 400:
+            await response.aclose()
+            raise HTTPException(502, "AI provider rejected the request")
+        if not body.stream:
+            try:
+                async with asyncio.timeout_at(deadline):
+                    await response.aread()
+                return JSONResponse(response.json())
+            finally:
+                await response.aclose()
+                await client.aclose()
+    except (httpx.HTTPError, ValueError, TimeoutError):
+        await client.aclose()
+        raise HTTPException(502, "AI provider unavailable") from None
+    except BaseException:
+        await client.aclose()
+        raise
 
     async def stream():
-        async with httpx.AsyncClient(timeout=90.0) as client:
-            async with client.stream(
-                "POST",
-                f"{OPENAI_BASE}/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {OPENAI_API_KEY}",
-                    "Content-Type": "application/json",
-                },
-                content=body,
-            ) as resp:
-                async for chunk in resp.aiter_bytes():
+        try:
+            async with asyncio.timeout_at(deadline):
+                async for chunk in response.aiter_bytes():
                     yield chunk
+        except (httpx.HTTPError, TimeoutError) as exc:
+            logger.warning("Proxy stream failed (%s)", type(exc).__name__)
+            yield 'data: {"error":{"message":"AI response interrupted"}}\n\n'
+        finally:
+            await response.aclose()
+            await client.aclose()
 
     return StreamingResponse(stream(), media_type="text/event-stream")
 
 
 @router.get("/models")
-async def proxy_models():
+async def proxy_models(user_id: str = Depends(get_current_user)):
     return {
         "object": "list",
         "data": [

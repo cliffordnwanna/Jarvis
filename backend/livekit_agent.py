@@ -56,7 +56,7 @@ from backend.db.postgres import get_supabase
 from backend.db.cache import cache_get
 from backend.voice.tool_adapter import get_voice_tools
 from backend.voice.context import build_voice_system_prompt
-from backend.voice.conversation import get_or_create_voice_conversation, persist_voice_turn
+from backend.voice.conversation import validate_voice_identity, persist_voice_turn
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
@@ -66,33 +66,11 @@ async def entrypoint(ctx: JobContext):
     try:
         await ctx.connect()
 
-        room_name = ctx.room.name
-        user_id = room_name.replace("jarvis-", "") if room_name.startswith("jarvis-") else ""
-
-        # conversation_id arrives via the connecting PARTICIPANT's metadata,
-        # not the room's. backend/routers/voice.py's AccessToken.with_metadata()
-        # sets metadata on the token's identity -- LiveKit delivers that as
-        # RemoteParticipant.metadata on join, never as ctx.room.metadata
-        # (room metadata is a separate server-side property, never set here).
-        # An earlier version of this read ctx.room.metadata directly, which
-        # is always empty for a token-only join, silently falling back to
-        # user_id as conversation_id every time -- confirmed by inspecting
-        # real persisted rows after a voice session: all turns landed under
-        # conversation_id=user_id instead of the text thread's conversation_id.
-        conversation_id = user_id
-        try:
-            import json
-            participant = await ctx.wait_for_participant()
-            metadata = json.loads(participant.metadata) if participant.metadata else {}
-            conversation_id = metadata.get("conversation_id") or user_id
-            user_id = metadata.get("user_id") or user_id
-        except Exception as e:
-            logger.warning(f"[livekit] participant metadata parse failed, falling back to room name: {e}")
-
-        logger.info(f"[livekit] Room: {room_name}, user: {user_id}, conversation: {conversation_id}")
-
-        is_first_turn = await get_or_create_voice_conversation(conversation_id, user_id)
-        logger.info(f"[livekit] conversation ready, first_turn={is_first_turn}")
+        import json
+        participant = await ctx.wait_for_participant()
+        user_id, conversation_id = validate_voice_identity(
+            ctx.room.name, participant.identity, participant.metadata,
+        )
 
         system_prompt = await build_voice_system_prompt(user_id)
         logger.info(f"[livekit] System prompt built: {len(system_prompt)} chars")
@@ -121,7 +99,14 @@ async def entrypoint(ctx: JobContext):
             ),
             llm=openai.LLM(model="gpt-4o-mini"),
             tts=openai.TTS(voice="alloy", speed=1.0),
-            vad=silero.VAD.load(),
+            # Silero 1.8.5 durations are seconds; activation_threshold is
+            # its supported threshold name. This stack has no noise
+            # cancellation beyond Silero VAD.
+            vad=silero.VAD.load(
+                min_silence_duration=0.7,
+                activation_threshold=0.6,
+                min_speech_duration=0.25,
+            ),
             # allow_interruptions=True is deprecated in this version
             # (confirmed by the deprecation warning it raises directly);
             # turn_handling=TurnHandlingOptions(interruption=...) is the
@@ -132,14 +117,33 @@ async def entrypoint(ctx: JobContext):
             ),
         )
 
-        # Logs the speaker_id Deepgram's diarization attaches to each final
-        # transcript, when present. Log-only for now, per explicit scope --
-        # does not affect persistence or agent behavior. Confirmed real via
-        # UserInputTranscribedEvent.speaker_id (livekit.agents.voice.events).
+        import asyncio
+
+        transcript_publish_lock = asyncio.Lock()
+
+        async def _publish_transcript(transcript_text: str, is_final: bool) -> None:
+            payload = json.dumps({
+                "type": "transcript",
+                "role": "user",
+                "text": transcript_text,
+                "final": is_final,
+            }).encode()
+            try:
+                async with transcript_publish_lock:
+                    await ctx.room.local_participant.publish_data(payload, reliable=True)
+            except Exception:
+                logger.exception("[livekit] transcript publish failed")
+
+        # Preserve the SDK's synchronous event callback contract; the
+        # scheduled coroutine awaits the async room data publish operation.
         @session.on("user_input_transcribed")
         def _on_user_input_transcribed(event):
+            transcript_text = event.transcript
+            if not transcript_text:
+                return
             if event.is_final and event.speaker_id:
-                logger.info(f"[livekit] speaker_id={event.speaker_id} transcript={event.transcript!r}")
+                logger.info(f"[livekit] speaker_id={event.speaker_id} transcript={transcript_text!r}")
+            asyncio.create_task(_publish_transcript(transcript_text, event.is_final))
 
         # Confirmed via direct source inspection (grepped AgentSession's own
         # .emit() calls) that the real event is "conversation_item_added"
@@ -148,8 +152,6 @@ async def entrypoint(ctx: JobContext):
         # exist on this SDK version. item.role is one of
         # developer/system/user/assistant; item.text_content gives the
         # plain string (content itself is list[ChatContent], not str).
-        import asyncio
-
         @session.on("conversation_item_added")
         def _on_conversation_item(event):
             item = event.item
@@ -160,12 +162,7 @@ async def entrypoint(ctx: JobContext):
                 asyncio.create_task(persist_voice_turn(conversation_id, user_id, item.role, text))
 
         await session.start(room=ctx.room, agent=agent)
-        logger.info("[livekit] Session started, generating greeting")
-
-        await session.generate_reply(
-            instructions="Greet the user by name warmly. One sentence only. Be brief."
-        )
-        logger.info("[livekit] Greeting generated")
+        logger.info("[livekit] Session started; waiting for user input")
 
     except Exception as e:
         logger.error(f"[livekit] Entrypoint crashed: {e}", exc_info=True)

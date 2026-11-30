@@ -1,30 +1,47 @@
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
-from typing import Optional
+from pydantic import BaseModel, ConfigDict, Field
+from typing import Optional, Literal
 from datetime import datetime, timezone
 from backend.auth import get_current_user
 from backend.db.postgres import get_supabase
+from backend.ownership import record_uuid, require_owned_record, require_safe_cascade, written_row
 
 router = APIRouter()
 
 
 class PersonCreate(BaseModel):
-    name: str
-    relationship_type: str = "friend"
-    circle: str = "community"
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=200)
+    relationship_type: Literal["friend", "family", "colleague", "mentor", "acquaintance"] = "friend"
+    circle: Literal["inner", "family", "work", "community"] = "community"
     birthday: Optional[str] = None
-    contact_frequency_days: Optional[int] = None
+    contact_frequency_days: Optional[int] = Field(default=None, ge=1, le=3650)
     phone: Optional[str] = None
     email: Optional[str] = None
     tags: list[str] = []
 
 
+class PersonUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    relationship_type: Optional[Literal["friend", "family", "colleague", "mentor", "acquaintance"]] = None
+    circle: Optional[Literal["inner", "family", "work", "community"]] = None
+    birthday: Optional[str] = None
+    contact_frequency_days: Optional[int] = Field(default=None, ge=1, le=3650)
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    tags: Optional[list[str]] = None
+    notes_summary: Optional[str] = Field(default=None, max_length=4000)
+
+
 class NoteCreate(BaseModel):
-    content: str
-    source: str = "text"
+    model_config = ConfigDict(extra="forbid")
+    content: str = Field(min_length=1, max_length=16000)
+    source: Literal["voice", "text", "chat_extraction", "import"] = "text"
 
 
 class EventCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     event_type: str
     title: str
     scheduled_at: str
@@ -32,6 +49,7 @@ class EventCreate(BaseModel):
 
 
 class InteractionLog(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     interaction_type: str
     notes: Optional[str] = None
     occurred_at: Optional[str] = None
@@ -87,14 +105,14 @@ async def search_people_notes(body: dict, user_id: str = Depends(get_current_use
 
 @router.get("/{person_id}")
 async def get_person(person_id: str, user_id: str = Depends(get_current_user)):
+    person_id = record_uuid(person_id)
     db = get_supabase()
-    res = db.table("people").select("*").eq("id", person_id).eq("user_id", user_id).single().execute()
-    if not res.data:
-        raise HTTPException(status_code=404, detail="Person not found")
+    person = require_owned_record("people", person_id, user_id, db=db)
 
     notes = db.table("relationship_notes") \
         .select("id, content, extracted_facts, source, created_at") \
         .eq("person_id", person_id) \
+        .eq("user_id", user_id) \
         .order("created_at", desc=True) \
         .limit(20) \
         .execute()
@@ -102,36 +120,47 @@ async def get_person(person_id: str, user_id: str = Depends(get_current_user)):
     events = db.table("relationship_events") \
         .select("*") \
         .eq("person_id", person_id) \
+        .eq("user_id", user_id) \
         .is_("completed_at", "null") \
         .order("scheduled_at") \
         .limit(10) \
         .execute()
 
     return {
-        **res.data,
+        **person,
         "recent_notes": notes.data or [],
         "upcoming_events": events.data or [],
     }
 
 
 @router.patch("/{person_id}")
-async def update_person(person_id: str, updates: dict, user_id: str = Depends(get_current_user)):
+async def update_person(person_id: str, updates: PersonUpdate, user_id: str = Depends(get_current_user)):
+    person_id = record_uuid(person_id)
     db = get_supabase()
-    updates["updated_at"] = datetime.now(timezone.utc).isoformat()
-    res = db.table("people").update(updates).eq("id", person_id).eq("user_id", user_id).execute()
-    return res.data[0] if res.data else {}
+    require_owned_record("people", person_id, user_id, db=db)
+    data = updates.model_dump(exclude_unset=True, exclude_none=True)
+    if not data:
+        raise HTTPException(422, "No editable fields supplied")
+    data["updated_at"] = datetime.now(timezone.utc).isoformat()
+    res = db.table("people").update(data).eq("id", person_id).eq("user_id", user_id).execute()
+    return written_row(res)
 
 
 @router.delete("/{person_id}")
 async def delete_person(person_id: str, user_id: str = Depends(get_current_user)):
+    person_id = record_uuid(person_id)
     db = get_supabase()
-    db.table("people").delete().eq("id", person_id).eq("user_id", user_id).execute()
+    require_owned_record("people", person_id, user_id, db=db)
+    require_safe_cascade("people", person_id, user_id, db=db)
+    written_row(db.table("people").delete().eq("id", person_id).eq("user_id", user_id).execute())
     return {"status": "deleted"}
 
 
 @router.get("/{person_id}/notes")
 async def list_notes(person_id: str, user_id: str = Depends(get_current_user)):
+    person_id = record_uuid(person_id)
     db = get_supabase()
+    require_owned_record("people", person_id, user_id, db=db)
     res = db.table("relationship_notes") \
         .select("*") \
         .eq("person_id", person_id) \
@@ -145,6 +174,8 @@ async def list_notes(person_id: str, user_id: str = Depends(get_current_user)):
 async def add_note(person_id: str, note: NoteCreate, user_id: str = Depends(get_current_user)):
     from backend.tools.relationship_tools import extract_facts_from_note, embed_text
     db = get_supabase()
+    person_id = record_uuid(person_id)
+    require_owned_record("people", person_id, user_id, db=db)
 
     facts = await extract_facts_from_note(note.content, person_id)
     embedding = await embed_text(note.content)
@@ -160,18 +191,21 @@ async def add_note(person_id: str, note: NoteCreate, user_id: str = Depends(get_
         data["embedding"] = embedding
 
     res = db.table("relationship_notes").insert(data).execute()
+    saved_note = written_row(res)
 
-    db.table("people").update({
+    written_row(db.table("people").update({
         "last_contacted_at": datetime.now(timezone.utc).isoformat(),
         "updated_at": datetime.now(timezone.utc).isoformat(),
-    }).eq("id", person_id).execute()
+    }).eq("id", person_id).eq("user_id", user_id).execute())
 
-    return res.data[0] if res.data else {}
+    return saved_note
 
 
 @router.get("/{person_id}/events")
 async def list_events(person_id: str, user_id: str = Depends(get_current_user)):
+    person_id = record_uuid(person_id)
     db = get_supabase()
+    require_owned_record("people", person_id, user_id, db=db)
     res = db.table("relationship_events") \
         .select("*") \
         .eq("person_id", person_id) \
@@ -183,10 +217,12 @@ async def list_events(person_id: str, user_id: str = Depends(get_current_user)):
 
 @router.post("/{person_id}/events")
 async def create_event(person_id: str, event: EventCreate, user_id: str = Depends(get_current_user)):
+    person_id = record_uuid(person_id)
     db = get_supabase()
+    require_owned_record("people", person_id, user_id, db=db)
     data = {**event.model_dump(), "person_id": person_id, "user_id": user_id}
     res = db.table("relationship_events").insert(data).execute()
-    return res.data[0] if res.data else {}
+    return written_row(res)
 
 
 @router.post("/{person_id}/log")
@@ -196,18 +232,20 @@ async def log_interaction(
     user_id: str = Depends(get_current_user),
 ):
     db = get_supabase()
+    person_id = record_uuid(person_id)
+    require_owned_record("people", person_id, user_id, db=db)
     occurred = interaction.occurred_at or datetime.now(timezone.utc).isoformat()
-    db.table("interaction_log").insert({
+    written_row(db.table("interaction_log").insert({
         "user_id": user_id,
         "person_id": person_id,
         "interaction_type": interaction.interaction_type,
         "notes": interaction.notes,
         "occurred_at": occurred,
-    }).execute()
-    db.table("people").update({
+    }).execute())
+    written_row(db.table("people").update({
         "last_contacted_at": occurred,
         "updated_at": datetime.now(timezone.utc).isoformat(),
-    }).eq("id", person_id).execute()
+    }).eq("id", person_id).eq("user_id", user_id).execute())
     return {"status": "logged"}
 
 

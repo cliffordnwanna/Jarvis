@@ -166,7 +166,7 @@ async def build_context(
     # exist yet (Phase 3 creates it). Returns None until then; never create
     # the table or generate a summary here.
     if supabase:
-        summary = _get_conversation_summary(conversation_id, supabase)
+        summary = _get_conversation_summary(conversation_id, user_id, supabase)
         if summary:
             _try_add("summary", summary)
         else:
@@ -243,7 +243,7 @@ def _get_active_goals(user_id: str, supabase) -> Optional[str]:
         return None
 
 
-def _get_conversation_summary(conversation_id: str, supabase) -> Optional[str]:
+def _get_conversation_summary(conversation_id: str, user_id: str, supabase) -> Optional[str]:
     """
     Fetch summary from a dedicated conversation_summaries table. That table
     does not exist in the current schema (Phase 3 creates it) — any query
@@ -251,14 +251,18 @@ def _get_conversation_summary(conversation_id: str, supabase) -> Optional[str]:
     is reported as excluded, never as a crash.
     """
     try:
+        from backend.ownership import require_owned_record
+        require_owned_record("conversations", conversation_id, user_id, db=supabase)
         result = supabase.table("conversation_summaries")\
             .select("summary")\
             .eq("conversation_id", conversation_id)\
+            .eq("user_id", user_id)\
             .maybe_single()\
             .execute()
         return result.data["summary"] if result and result.data else None
-    except Exception:
-        return None  # table absent or query error — silent, non-fatal
+    except Exception as exc:
+        print(f"[context] summary unavailable ({type(exc).__name__})")
+        return None
 
 
 def _format_world_state(ws: dict) -> str:

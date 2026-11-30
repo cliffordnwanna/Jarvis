@@ -8,11 +8,13 @@ import { MapWidget } from '@/components/MapWidget'
 import { collectSensors } from '@/lib/sensors'
 import { supabase } from '@/lib/supabase'
 import { api } from '@/lib/api'
+import { AccountScope, restoreAccountThread, threadStorageKey } from '@/lib/account-session'
+import type { AccountSnapshot } from '@/lib/account-session'
+import type { Session } from '@supabase/supabase-js'
 import type { Nudge, WorldState, Message } from '@/types'
 import { Send, Mic, Bell, Plus, MessageSquare } from 'lucide-react'
 
 const JARVIS_URL = process.env.NEXT_PUBLIC_JARVIS_URL || 'http://localhost:8000'
-const THREAD_ID_KEY = 'jarvis_thread_id'
 
 interface ConversationSummary {
   id: string
@@ -28,9 +30,12 @@ export default function HomePage() {
   const [worldState, setWorldState] = useState<WorldState | null>(null)
   const [voiceActive, setVoiceActive] = useState(false)
   const [userToken, setUserToken] = useState<string | null>(null)
+  const [accountId, setAccountId] = useState<string | null>(null)
+  const [requestError, setRequestError] = useState<string | null>(null)
   const [authChecked, setAuthChecked] = useState(false)
   const [messages, setMessages] = useState<Message[]>([])
   const [input, setInput] = useState('')
+  const [partialVoiceTranscript, setPartialVoiceTranscript] = useState('')
   const [streaming, setStreaming] = useState(false)
   const [locationPermission, setLocationPermission] = useState<'granted' | 'denied' | 'prompt' | 'unknown'>('unknown')
   const [activeTimer, setActiveTimer] = useState<{ label: string; seconds: number; msgIndex: number } | null>(null)
@@ -50,19 +55,25 @@ export default function HomePage() {
   const [conversations, setConversations] = useState<ConversationSummary[]>([])
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const messagesEndRef = useRef<HTMLDivElement>(null)
+  const accountScope = useRef(new AccountScope())
+  const threadRef = useRef<string | null>(null)
+  const streamAbort = useRef<AbortController | null>(null)
 
   const getToken = async (): Promise<string | null> => {
+    const owner = accountScope.current.snapshot()
     const { data: { session } } = await supabase.auth.getSession()
+    if (!accountScope.current.isCurrent(owner) || session?.user.id !== owner.userId) return null
     return session?.access_token || null
   }
 
-  const checkOnboarding = useCallback(async (token: string) => {
+  const checkOnboarding = useCallback(async (token: string, owner: AccountSnapshot) => {
     try {
       const res = await fetch(`${JARVIS_URL}/users/profile`, {
         headers: { Authorization: `Bearer ${token}` },
       })
       if (res.ok) {
         const profile = await res.json()
+        if (!accountScope.current.isCurrent(owner)) return false
         if (!profile.display_name) {
           router.push('/onboarding')
           return false
@@ -87,24 +98,55 @@ export default function HomePage() {
   }, [])
 
   useEffect(() => {
-    supabase.auth.getSession().then(async ({ data: { session } }) => {
-      if (!session) { router.push('/login'); return }
-      const ok = await checkOnboarding(session.access_token)
+    let active = true
+    let authEventSeen = false
+    const applySession = async (session: Session | null) => {
+      if (!active) return
+      const userId = session?.user.id || null
+      if (accountScope.current.change(userId)) {
+        streamAbort.current?.abort()
+        threadRef.current = null
+        setVoiceActive(false)
+        setUserToken(null)
+        setThreadId(null)
+        setMessages([])
+        setConversations([])
+        setPartialVoiceTranscript('')
+        setInput('')
+        setNudges([])
+        setWorldState(null)
+        setUserName('')
+        setActiveTimer(null)
+        setActiveMap(null)
+        setStreaming(false)
+        setContextReady(false)
+        setRequestError(null)
+        setPanelOpen(false)
+        setSidebarOpen(false)
+        setAccountId(userId)
+      }
+      const owner = accountScope.current.snapshot()
+      if (!session) { setAuthChecked(true); router.push('/login'); return }
+      const ok = await checkOnboarding(session.access_token, owner)
+      if (!active || !accountScope.current.isCurrent(owner)) return
       if (ok) setUserToken(session.access_token)
       setAuthChecked(true)
+    }
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (!authEventSeen) void applySession(session)
     })
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (_, session) => {
-      if (!session) { router.push('/login'); return }
-      const ok = await checkOnboarding(session.access_token)
-      if (ok) setUserToken(session.access_token)
-      setAuthChecked(true)
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_, session) => {
+      authEventSeen = true
+      void applySession(session)
     })
-    return () => subscription.unsubscribe()
+    return () => { active = false; streamAbort.current?.abort(); subscription.unsubscribe() }
   }, [router, checkOnboarding])
 
   const loadConversationMessages = useCallback(async (id: string) => {
+    const owner = accountScope.current.snapshot()
     try {
       const data = await api.conversations.messages(id)
+      if (!accountScope.current.isCurrent(owner) || threadRef.current !== id) return
       if (data.messages?.length > 0) {
         setMessages(data.messages.map((m: { role: string; content: string }) => ({
           role: m.role, content: m.content,
@@ -113,48 +155,83 @@ export default function HomePage() {
         setMessages([])
       }
     } catch {
-      setMessages([])
+      if (accountScope.current.isCurrent(owner) && threadRef.current === id) setRequestError('Could not load this conversation.')
     }
   }, [])
 
   const refreshConversations = useCallback(async () => {
+    const owner = accountScope.current.snapshot()
     try {
       const list = await api.conversations.list()
+      if (!accountScope.current.isCurrent(owner)) return
       if (Array.isArray(list)) setConversations(list)
-    } catch {}
+    } catch {
+      if (accountScope.current.isCurrent(owner)) setRequestError('Could not load conversations.')
+    }
   }, [])
 
   // On first auth, resume the last thread (or start a fresh one) and
   // restore its message history — this is what fixes "dies on refresh"
   useEffect(() => {
-    if (!userToken || threadId) return
-    const stored = localStorage.getItem(THREAD_ID_KEY)
-    if (stored) {
-      setThreadId(stored)
-      loadConversationMessages(stored)
-    } else {
-      const id = crypto.randomUUID()
-      localStorage.setItem(THREAD_ID_KEY, id)
-      setThreadId(id)
+    if (!userToken || !accountId || threadId) return
+    const owner = accountScope.current.snapshot()
+    let cancelled = false
+    const restore = async () => {
+      try {
+        const stored = await restoreAccountThread(localStorage, accountId, async (id) => {
+          const response = await fetch(`${JARVIS_URL}/conversations/${id}`, { headers: { Authorization: `Bearer ${userToken}` } })
+          if (response.status === 404) return false
+          if (!response.ok) throw new Error('Conversation verification failed')
+          return true
+        })
+        if (cancelled || !accountScope.current.isCurrent(owner)) return
+        const id = stored || crypto.randomUUID()
+        localStorage.setItem(threadStorageKey(accountId), id)
+        threadRef.current = id
+        setThreadId(id)
+        if (stored) void loadConversationMessages(id)
+        void refreshConversations()
+      } catch {
+        if (!cancelled && accountScope.current.isCurrent(owner)) setRequestError('Could not restore your conversation. Retry or start a new chat.')
+      }
     }
-    refreshConversations()
-  }, [userToken, threadId, loadConversationMessages, refreshConversations])
+    void restore()
+    return () => { cancelled = true }
+  }, [userToken, accountId, threadId, loadConversationMessages, refreshConversations])
 
   const startNewConversation = useCallback(() => {
+    if (!accountId) return
+    streamAbort.current?.abort()
+    setStreaming(false)
+    setVoiceActive(false)
     const id = crypto.randomUUID()
-    localStorage.setItem(THREAD_ID_KEY, id)
+    localStorage.setItem(threadStorageKey(accountId), id)
+    threadRef.current = id
     setThreadId(id)
     setMessages([])
+    setPartialVoiceTranscript('')
+    setActiveTimer(null)
+    setActiveMap(null)
+    setRequestError(null)
     setSidebarOpen(false)
     refreshConversations()
-  }, [refreshConversations])
+  }, [accountId, refreshConversations])
 
   const switchConversation = useCallback((id: string) => {
-    localStorage.setItem(THREAD_ID_KEY, id)
+    if (!accountId) return
+    streamAbort.current?.abort()
+    setStreaming(false)
+    setVoiceActive(false)
+    localStorage.setItem(threadStorageKey(accountId), id)
+    threadRef.current = id
     setThreadId(id)
+    setMessages([])
+    setPartialVoiceTranscript('')
+    setActiveTimer(null)
+    setActiveMap(null)
     loadConversationMessages(id)
     setSidebarOpen(false)
-  }, [loadConversationMessages])
+  }, [accountId, loadConversationMessages])
 
   useEffect(() => {
     if (!navigator.permissions) {
@@ -168,19 +245,25 @@ export default function HomePage() {
   }, [])
 
   const refreshNudges = useCallback(async () => {
+    const owner = accountScope.current.snapshot()
     try {
       const token = await getToken()
       if (!token) return
       const res = await fetch(`${JARVIS_URL}/nudges`, { headers: { Authorization: `Bearer ${token}` } })
-      if (res.ok) setNudges(await res.json())
+      if (res.ok) {
+        const data = await res.json()
+        if (accountScope.current.isCurrent(owner)) setNudges(data)
+      }
     } catch (_) {}
   }, [])
 
   const refreshContext = useCallback(async () => {
+    const owner = accountScope.current.snapshot()
     try {
       const token = await getToken()
       if (!token) return
       const sensors = await collectSensors()
+      if (!accountScope.current.isCurrent(owner)) return
       const res = await fetch(`${JARVIS_URL}/context/update`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -188,8 +271,12 @@ export default function HomePage() {
       })
       if (res.ok) {
         const stateRes = await fetch(`${JARVIS_URL}/world-state`, { headers: { Authorization: `Bearer ${token}` } })
-        if (stateRes.ok) setWorldState(await stateRes.json())
+        if (stateRes.ok) {
+          const state = await stateRes.json()
+          if (accountScope.current.isCurrent(owner)) setWorldState(state)
+        }
       }
+      if (!accountScope.current.isCurrent(owner)) return
       await refreshNudges()
     } catch (e) {
       console.error('[context] error:', e)
@@ -199,6 +286,10 @@ export default function HomePage() {
   // Bootstrap location once on auth — checks permission state before deciding whether to ask
   useEffect(() => {
     if (!userToken) return
+    const owner = accountScope.current.snapshot()
+    const markReady = () => {
+      if (accountScope.current.isCurrent(owner)) setContextReady(true)
+    }
 
     const bootstrapLocation = async () => {
       if (navigator.permissions) {
@@ -217,7 +308,7 @@ export default function HomePage() {
               () => {} // silent fail — sensors.ts will use cached coords
             )
             await refreshContext()
-            setContextReady(true)
+            markReady()
             return
           }
 
@@ -225,7 +316,7 @@ export default function HomePage() {
             // Explicitly denied — never ask again, use cached/default
             setLocationPermission('denied')
             await refreshContext()
-            setContextReady(true)
+            markReady()
             return
           }
 
@@ -238,12 +329,12 @@ export default function HomePage() {
               }))
               setLocationPermission('granted')
               await refreshContext()
-              setContextReady(true)
+              markReady()
             },
             async () => {
               setLocationPermission('denied')
               await refreshContext()
-              setContextReady(true)
+              markReady()
             },
             { timeout: 10000, maximumAge: 0, enableHighAccuracy: false }
           )
@@ -262,18 +353,18 @@ export default function HomePage() {
                 lng: pos.coords.longitude,
               }))
               await refreshContext()
-              setContextReady(true)
+              markReady()
             },
             async () => {
               await refreshContext()
-              setContextReady(true)
+              markReady()
             }
           )
         }
       } else {
         // No permissions API (older browsers) — just refresh with whatever we have
         await refreshContext()
-        setContextReady(true)
+        markReady()
       }
     }
 
@@ -285,10 +376,12 @@ export default function HomePage() {
   }, [userToken]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const syncLocation = useCallback(async () => {
+    const owner = accountScope.current.snapshot()
     const token = await getToken()
     if (!token) return
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
+        if (!accountScope.current.isCurrent(owner)) return
         const payload = {
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
@@ -302,7 +395,10 @@ export default function HomePage() {
         })
         if (res.ok) {
           const stateRes = await fetch(`${JARVIS_URL}/world-state`, { headers: { Authorization: `Bearer ${token}` } })
-          if (stateRes.ok) setWorldState(await stateRes.json())
+          if (stateRes.ok) {
+            const state = await stateRes.json()
+            if (accountScope.current.isCurrent(owner)) setWorldState(state)
+          }
         }
       },
       (err) => {
@@ -385,11 +481,14 @@ export default function HomePage() {
 
   const sendMessage = useCallback(async (overrideInput?: string) => {
     const text = (overrideInput ?? input).trim()
-    if (!text || streaming || !userToken) return
+    if (!text || streaming || !userToken || !threadId) return
+    const owner = accountScope.current.snapshot()
+    const isCurrent = () => accountScope.current.isCurrent(owner) && threadRef.current === threadId
 
     // First message after page load — ensure world state is posted before the agent reads it
     if (!contextReady) {
       await refreshContext()
+      if (!isCurrent()) return
       setContextReady(true)
     }
 
@@ -397,16 +496,20 @@ export default function HomePage() {
     setMessages(prev => [...prev, userMsg])
     setInput('')
     setStreaming(true)
+    setRequestError(null)
 
-    const allMessages = [...messages, userMsg].map(m => ({ role: m.role, content: m.content }))
+    const controller = new AbortController()
+    streamAbort.current = controller
 
     try {
       const token = await getToken()
+      if (!isCurrent()) return
       if (!token) throw new Error('No auth token')
       const res = await fetch(`${JARVIS_URL}/agent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ messages: allMessages, thread_id: threadId }),
+        body: JSON.stringify({ messages: [userMsg], thread_id: threadId }),
+        signal: controller.signal,
       })
 
       if (!res.ok || !res.body) throw new Error('Agent error')
@@ -414,28 +517,47 @@ export default function HomePage() {
       const reader = res.body.getReader()
       const decoder = new TextDecoder()
       let assistantContent = ''
+      let buffer = ''
+      let completed = false
+      let streamFailed = false
+
+      const processSseLine = (line: string) => {
+        if (!isCurrent()) return
+        if (line.trimEnd() === 'data: [DONE]') { completed = true; return }
+        if (line.startsWith('data: ') && line !== 'data: [DONE]') {
+          try {
+            const data = JSON.parse(line.slice(6))
+            if (data.error) { streamFailed = true; setRequestError(data.error) }
+            if (data.memory_status === 'failed') setRequestError('The conversation was saved, but long-term memory storage failed.')
+            if (data.content) {
+              assistantContent += data.content
+              setMessages(prev => {
+                const updated = [...prev]
+                updated[updated.length - 1] = { role: 'assistant', content: assistantContent }
+                return updated
+              })
+            }
+          } catch (_) {}
+        }
+      }
 
       setMessages(prev => [...prev, { role: 'assistant', content: '' }])
 
       while (true) {
         const { done, value } = await reader.read()
-        if (done) break
-        for (const line of decoder.decode(value).split('\n')) {
-          if (line.startsWith('data: ') && line !== 'data: [DONE]') {
-            try {
-              const data = JSON.parse(line.slice(6))
-              if (data.content) {
-                assistantContent += data.content
-                setMessages(prev => {
-                  const updated = [...prev]
-                  updated[updated.length - 1] = { role: 'assistant', content: assistantContent }
-                  return updated
-                })
-              }
-            } catch (_) {}
-          }
+        if (!isCurrent()) { await reader.cancel(); return }
+        if (done) {
+          buffer += decoder.decode()
+          if (buffer) processSseLine(buffer)
+          break
         }
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split('\n')
+        buffer = lines.pop() ?? ''
+        for (const line of lines) processSseLine(line)
       }
+
+      if (!completed && !streamFailed) throw new Error('Stream ended before completion')
 
       // After stream ends — handle timer, map, clean sentinels
       if (assistantContent) {
@@ -462,11 +584,12 @@ export default function HomePage() {
       // Title generation runs fire-and-forget on the backend after the
       // response — it's rarely ready by the time the stream ends, so a
       // second refresh shortly after catches the generated title.
-      setTimeout(refreshConversations, 3000)
+      setTimeout(() => { if (isCurrent()) void refreshConversations() }, 3000)
     } catch {
-      setMessages(prev => [...prev, { role: 'assistant', content: 'Sorry, something went wrong. Try again.' }])
+      if (isCurrent() && !controller.signal.aborted) setRequestError('The response could not be completed. Please try again.')
     } finally {
-      setStreaming(false)
+      if (isCurrent()) setStreaming(false)
+      if (streamAbort.current === controller) streamAbort.current = null
     }
   }, [input, streaming, userToken, messages, contextReady, refreshContext, handleTimerFromResponse, handleMapFromResponse, threadId, refreshConversations])
 
@@ -480,6 +603,7 @@ export default function HomePage() {
   const weather = worldState?.environment?.weather
   const location = worldState?.location
   const temporal = worldState?.temporal
+  const renderedOwner = accountScope.current.snapshot()
 
   return (
     <div className="flex flex-col bg-jarvis-bg text-jarvis-text overflow-hidden" style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0 }}>
@@ -525,6 +649,8 @@ export default function HomePage() {
           </button>
         </div>
       </header>
+
+      {requestError && <p role="alert" className="px-3 py-2 text-sm text-red-400">{requestError}</p>}
 
       {/* Location denied banner */}
       {locationPermission === 'denied' && (
@@ -622,9 +748,26 @@ export default function HomePage() {
         {voiceActive && userToken ? (
           <div className="flex flex-col items-center justify-center h-full gap-6 px-4">
             <p className="text-jarvis-muted text-sm">Voice mode active</p>
+            <div className="w-full max-w-lg flex-1 min-h-0 overflow-y-auto space-y-2" aria-live="polite">
+              {messages.slice(-8).map((msg, i) => (
+                <p key={`${messages.length - 8 + i}-${msg.role}`} className={`text-sm ${msg.role === 'user' ? 'text-right text-jarvis-text' : 'text-left text-jarvis-muted'}`}>
+                  {msg.content}
+                </p>
+              ))}
+              {partialVoiceTranscript && (
+                <p className="text-right text-sm text-jarvis-muted/70 italic">{partialVoiceTranscript}</p>
+              )}
+            </div>
             <VoiceMode
+              key={`${accountId}:${threadId}`}
               conversationId={threadId}
-              onTranscript={(text, role) => {
+              onTranscript={(text, role, final) => {
+                if (!accountScope.current.isCurrent(renderedOwner) || threadRef.current !== threadId) return
+                if (!final) {
+                  setPartialVoiceTranscript(text)
+                  return
+                }
+                setPartialVoiceTranscript('')
                 setMessages(prev => [...prev, { role, content: text }])
               }}
             />
@@ -710,7 +853,7 @@ export default function HomePage() {
                 )}
                 <button
                   onClick={() => sendMessage()}
-                  disabled={!input.trim() || streaming || !userToken}
+                  disabled={!input.trim() || streaming || !userToken || !threadId}
                   className="p-2 rounded-xl bg-jarvis-accent hover:bg-jarvis-accent/80 disabled:opacity-40 disabled:cursor-not-allowed transition-colors text-white shrink-0"
                 >
                   <Send size={18} />
@@ -776,10 +919,17 @@ export default function HomePage() {
 }
 
 function getTimeOfDay() {
-  const h = new Date().getHours()
-  if (h < 12) return 'morning'
-  if (h < 17) return 'afternoon'
-  return 'evening'
+  const lagosHour = new Date().toLocaleString('en-US', {
+    timeZone: 'Africa/Lagos',
+    hour: 'numeric',
+    hour12: false,
+  })
+  // Some Intl implementations represent midnight as 24 with hour12: false.
+  const hour = parseInt(lagosHour, 10) % 24
+  if (hour >= 5 && hour < 12) return 'morning'
+  if (hour >= 12 && hour < 17) return 'afternoon'
+  if (hour >= 17 && hour < 21) return 'evening'
+  return 'night'
 }
 
 function InlineTimer({ label, seconds }: { label: string; seconds: number }) {

@@ -2,6 +2,7 @@ from typing import Annotated
 from langchain_core.tools import tool
 from langgraph.prebuilt import InjectedState
 from backend.db.postgres import get_supabase
+from backend.ownership import require_owned_record, written_row
 from datetime import datetime, timezone
 
 
@@ -51,17 +52,19 @@ async def manage_goal(
             "title": title,
             "urgency": urgency,
         }).execute()
-        return {"status": "created", "goal": res.data[0] if res.data else {}}
+        return {"status": "created", "goal": written_row(res)}
     elif action == "complete" and goal_id:
         # Scoped by user_id too, not just goal_id -- a goal_id alone doesn't
         # prove ownership (confirmed during the UUID/isolation audit that
         # this file previously relied on id alone, same pattern fixed in
         # update_person_tool).
-        db.table("goals").update({"status": "completed"}).eq("id", goal_id).eq("user_id", user_id).execute()
+        require_owned_record("goals", goal_id, user_id, db=db)
+        written_row(db.table("goals").update({"status": "completed"}).eq("id", goal_id).eq("user_id", user_id).execute())
         return {"status": "completed"}
     elif action == "touch" and goal_id:
-        db.table("goals").update({
+        require_owned_record("goals", goal_id, user_id, db=db)
+        written_row(db.table("goals").update({
             "last_touched_at": datetime.now(timezone.utc).isoformat()
-        }).eq("id", goal_id).eq("user_id", user_id).execute()
+        }).eq("id", goal_id).eq("user_id", user_id).execute())
         return {"status": "touched"}
     return {"error": "Invalid action or missing parameters. Actions: create, complete, touch."}

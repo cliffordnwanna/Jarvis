@@ -1,6 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException
 from backend.auth import get_current_user
 from backend.db.postgres import get_supabase
+from backend.ownership import ensure_conversation
+from uuid import UUID
 from livekit.api import AccessToken, VideoGrants
 import json
 import os
@@ -11,7 +13,7 @@ router = APIRouter()
 
 @router.get("/token")
 async def get_livekit_token(
-    conversation_id: str | None = None,
+    conversation_id: UUID | None = None,
     user_id: str = Depends(get_current_user),
 ):
     """
@@ -36,11 +38,12 @@ async def get_livekit_token(
         raise HTTPException(500, "LiveKit not configured")
 
     db = get_supabase()
+    resolved_conversation_id = str(conversation_id or uuid.uuid4())
+    ensure_conversation(resolved_conversation_id, user_id, "Voice conversation")
     profile = db.table("users").select("display_name").eq("id", user_id).maybe_single().execute()
-    user_name = (profile.data or {}).get("display_name") or user_id[:8]
+    user_name = ((profile.data if profile else None) or {}).get("display_name") or user_id[:8]
 
     room_name = f"jarvis-{user_id}"
-    resolved_conversation_id = conversation_id or str(uuid.uuid4())
 
     token = (
         AccessToken(livekit_api_key, livekit_api_secret)

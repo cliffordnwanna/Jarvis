@@ -4,6 +4,7 @@ from langchain_core.tools import tool
 from langgraph.prebuilt import InjectedState
 from backend.db.cache import cache_get
 from backend.db.postgres import get_supabase
+from backend.ownership import require_owned_record, written_row
 from datetime import datetime, timezone
 
 
@@ -77,24 +78,24 @@ async def set_named_location(
 
     lt = location_type.lower()
     if lt in ("home", "house"):
-        db.table("users").update({
+        written_row(db.table("users").update({
             "home_lat": resolved_lat,
             "home_lng": resolved_lng,
             "home_address": resolved_address,
-        }).eq("id", user_id).execute()
+        }).eq("id", user_id).execute())
     elif lt in ("work", "office", "job"):
-        db.table("users").update({
+        written_row(db.table("users").update({
             "work_lat": resolved_lat,
             "work_lng": resolved_lng,
             "work_address": resolved_address,
-        }).eq("id", user_id).execute()
+        }).eq("id", user_id).execute())
     else:
         try:
             existing = db.table("users").select("named_locations")\
                 .eq("id", user_id).maybe_single().execute()
             named = (existing.data or {}).get("named_locations") or {}
             named[lt] = {"lat": resolved_lat, "lng": resolved_lng, "address": resolved_address}
-            db.table("users").update({"named_locations": named}).eq("id", user_id).execute()
+            written_row(db.table("users").update({"named_locations": named}).eq("id", user_id).execute())
         except Exception as e:
             return {"error": f"Could not save custom location: {e}"}
 
@@ -184,8 +185,9 @@ async def send_nudge(
         "delivered_at": datetime.now(timezone.utc).isoformat(),
     }
     if person_id:
+        require_owned_record("people", person_id, user_id, db=db)
         data["person_id"] = person_id
-    db.table("nudge_history").insert(data).execute()
+    written_row(db.table("nudge_history").insert(data).execute())
     return {"status": "nudge_sent", "message": message}
 
 

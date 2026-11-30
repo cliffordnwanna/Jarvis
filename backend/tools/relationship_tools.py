@@ -1,13 +1,17 @@
 import os
 import re
 import json
+import logging
 from typing import Annotated
 from openai import AsyncOpenAI
 from langchain_core.tools import tool
 from langgraph.prebuilt import InjectedState
 from backend.db.postgres import get_supabase
+from backend.ownership import require_owned_record, written_row
+from fastapi import HTTPException
 
 client = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+logger = logging.getLogger(__name__)
 
 
 async def embed_text(text: str) -> list[float] | None:
@@ -53,15 +57,12 @@ async def generate_message_suggestion(person_id: str, user_id: str) -> str:
     """Generate a contextually appropriate first message to send to a person."""
     db = get_supabase()
 
-    person_res = db.table("people").select("*").eq("id", person_id).single().execute()
-    if not person_res.data:
-        return "Hey, just thinking of you. Hope you're doing well!"
-
-    person = person_res.data
+    person = require_owned_record("people", person_id, user_id, db=db)
 
     notes_res = db.table("relationship_notes") \
         .select("content, extracted_facts, created_at") \
         .eq("person_id", person_id) \
+        .eq("user_id", user_id) \
         .order("created_at", desc=True) \
         .limit(5) \
         .execute()
@@ -70,6 +71,7 @@ async def generate_message_suggestion(person_id: str, user_id: str) -> str:
     events_res = db.table("relationship_events") \
         .select("*") \
         .eq("person_id", person_id) \
+        .eq("user_id", user_id) \
         .is_("completed_at", "null") \
         .order("scheduled_at") \
         .limit(3) \
@@ -106,6 +108,15 @@ Upcoming events:
 import re as _re
 _UUID_RE = _re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', _re.I)
 
+
+def _owned_notes(rows: list[dict], user_id: str, db) -> list[dict]:
+    for row in rows:
+        note = require_owned_record("relationship_notes", row["id"], user_id, db=db)
+        if note.get("person_id") != row.get("person_id"):
+            raise HTTPException(404, "Record not found")
+    return rows
+
+
 async def hybrid_search_notes(query: str, user_id: str, person_id: str = None) -> list[dict]:
     """Hybrid search: semantic vector + keyword ranking combined (Vellum-style).
 
@@ -119,6 +130,11 @@ async def hybrid_search_notes(query: str, user_id: str, person_id: str = None) -
     db = get_supabase()
     resolved_person_id = person_id
     resolved_person_name = None
+    if person_id:
+        try:
+            require_owned_record("people", person_id, user_id, db=db)
+        except HTTPException as exc:
+            return [{"type": "error", "content": "Record not found" if exc.status_code in (404, 422) else "Storage unavailable"}]
 
     # Stage 1: Score-based person resolution from query text
     if not resolved_person_id:
@@ -157,6 +173,7 @@ async def hybrid_search_notes(query: str, user_id: str, person_id: str = None) -
             profile_res = db.table("people")\
                 .select("*")\
                 .eq("id", resolved_person_id)\
+                .eq("user_id", user_id)\
                 .single()\
                 .execute()
             if profile_res.data:
@@ -191,7 +208,7 @@ async def hybrid_search_notes(query: str, user_id: str, person_id: str = None) -
                     "match_count": 5,
                 }
                 res = db.rpc("hybrid_search_notes", params).execute()
-                notes = res.data or []
+                notes = _owned_notes(res.data or [], user_id, db)
                 results.extend(notes)
                 print(f"[search] {resolved_person_name}: {len(notes)} notes")
         except Exception as e:
@@ -222,7 +239,7 @@ async def hybrid_search_notes(query: str, user_id: str, person_id: str = None) -
             "match_count": 8,
         }
         res = db.rpc("hybrid_search_notes", params).execute()
-        results = res.data or []
+        results = _owned_notes(res.data or [], user_id, db)
         print(f"[search] General search: {len(results)} results for '{query[:50]}'")
         return results
     except Exception as e:
@@ -295,15 +312,17 @@ async def add_person(
                 }
                 if embedding:
                     note_row["embedding"] = embedding
-                db.table("relationship_notes").insert(note_row).execute()
+                written_row(db.table("relationship_notes").insert(note_row).execute())
             except Exception as e:
-                print(f"[add_person] note insert failed (non-fatal): {e}")
+                logger.error("Person saved but note write failed (%s)", type(e).__name__)
+                return {"status": "partial_failure", "person_id": person_id, "name": name,
+                        "detail": "Person created, but their note was not confirmed saved. Do not acknowledge the note as saved."}
 
         print(f"[add_person] Added {name} (id={person_id})")
         return {"status": "added", "person_id": person_id, "name": name}
     except Exception as e:
-        print(f"[add_person] error: {e}")
-        return {"status": "error", "detail": str(e)}
+        logger.error("Person write failed (%s)", type(e).__name__)
+        return {"status": "error", "detail": "Person storage failed."}
 
 
 @tool
@@ -344,11 +363,11 @@ async def add_note_for_person(
         }
         if embedding:
             note_row["embedding"] = embedding
-        db.table("relationship_notes").insert(note_row).execute()
+        written_row(db.table("relationship_notes").insert(note_row).execute())
         return {"status": "noted", "person": person["name"], "note": note}
     except Exception as e:
-        print(f"[add_note_for_person] error: {e}")
-        return {"status": "error", "detail": str(e)}
+        logger.error("Relationship note write failed (%s)", type(e).__name__)
+        return {"status": "error", "detail": "Relationship note storage failed."}
 
 
 @tool
@@ -393,11 +412,11 @@ async def update_person_tool(
         # isolation audit (person["id"] only ever comes from the user-
         # scoped SELECT above, so this wasn't exploitable, but it was the
         # one write here that didn't match the rest of the file's pattern).
-        db.table("people").update(updates).eq("id", person["id"]).eq("user_id", user_id).execute()
+        written_row(db.table("people").update(updates).eq("id", person["id"]).eq("user_id", user_id).execute())
         return {"status": "updated", "person_id": person["id"], "old_name": person["name"], "updates": updates}
     except Exception as e:
-        print(f"[update_person_tool] error: {e}")
-        return {"status": "error", "detail": str(e)}
+        logger.error("Person update failed (%s)", type(e).__name__)
+        return {"status": "error", "detail": "Person update failed."}
 
 
 @tool
@@ -464,7 +483,10 @@ async def create_reminder(
             if res.data:
                 person_id = res.data[0]["id"]
         except Exception as e:
-            print(f"[create_reminder] person lookup error: {e}")
+            logger.error("Reminder person lookup failed (%s)", type(e).__name__)
+            return {"status": "error", "detail": "Person lookup failed; reminder was not created."}
+        if not person_id:
+            return {"status": "error", "detail": "Person not found; reminder was not created."}
 
     # Guard: remap any unrecognised event_type to reminder
     VALID_EVENT_TYPES = {"birthday", "follow_up", "call", "meeting", "occasion", "check_in", "reminder", "task"}
@@ -483,12 +505,11 @@ async def create_reminder(
         if person_id:
             row["person_id"] = person_id
 
-        print(f"[create_reminder] inserting: {row}")
         res = db.table("relationship_events").insert(row).execute()
-        print(f"[create_reminder] result: {res.data}")
+        written_row(res)
     except Exception as e:
-        print(f"[create_reminder] INSERT ERROR: {e}")
-        return {"status": "error", "detail": str(e)}
+        logger.error("Reminder write failed (%s)", type(e).__name__)
+        return {"status": "error", "detail": "Reminder storage failed."}
 
     return {
         "status": "reminder_created",

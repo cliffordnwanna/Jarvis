@@ -1,69 +1,26 @@
-"""
-Conversation identity and persistence for voice sessions.
+"""Voice uses the same owned conversation and turn-write boundaries as text."""
+import json
 
-Reuses the existing conversations/messages tables exactly as text does --
-no new schema, no parallel persistence mechanism. A voice session's
-conversation_id is the LiveKit room name (stripped of the "jarvis-" prefix
-is the user_id; the conversation_id itself is a separate value passed
-through the room metadata / token, matching how main.py's /agent endpoint
-treats thread_id as the conversations.id primary key).
+from fastapi import HTTPException
+from backend.ownership import ensure_conversation, persist_turn, record_uuid, require_owned_record
 
-Per explicit correction: a reconnect is not necessarily a new conversation.
-get_or_create_voice_conversation() only creates a new row when the given
-conversation_id has no existing row -- the caller decides, from its own
-session state, whether a reconnect should reuse the prior conversation_id
-or start a new one.
-"""
-from __future__ import annotations
-from backend.db.postgres import get_supabase
+
+def validate_voice_identity(room_name: str, participant_identity: str, metadata_text: str) -> tuple[str, str]:
+    user_id = record_uuid(participant_identity)
+    try:
+        metadata = json.loads(metadata_text)
+    except (TypeError, ValueError):
+        raise HTTPException(403, "Invalid voice session") from None
+    if not isinstance(metadata, dict) or metadata.get("user_id") != user_id or room_name != f"jarvis-{user_id}":
+        raise HTTPException(403, "Invalid voice session")
+    conversation_id = record_uuid(metadata.get("conversation_id"))
+    require_owned_record("conversations", conversation_id, user_id)
+    return user_id, conversation_id
 
 
 async def get_or_create_voice_conversation(conversation_id: str, user_id: str) -> bool:
-    """
-    Ensure a conversations row exists for conversation_id. Mirrors
-    backend/main.py's get_or_create_conversation() exactly -- same table,
-    same insert shape -- so a voice conversation is indistinguishable from
-    a text one in the conversations table and appears in the sidebar.
-
-    Returns True if this call created the row (first turn of this voice
-    conversation), matching the text endpoint's is_first_message signal.
-    """
-    db = get_supabase()
-    try:
-        existing = db.table("conversations").select("id").eq("id", conversation_id).maybe_single().execute()
-        if existing and existing.data:
-            return False
-    except Exception as e:
-        print(f"[voice conversation] lookup error: {e}")
-
-    try:
-        db.table("conversations").insert({
-            "id": conversation_id,
-            "user_id": user_id,
-            "title": "Voice conversation",
-        }).execute()
-        return True
-    except Exception as e:
-        print(f"[voice conversation] create error (non-fatal): {e}")
-        return False
+    return ensure_conversation(conversation_id, user_id, "Voice conversation")
 
 
 async def persist_voice_turn(conversation_id: str, user_id: str, role: str, content: str) -> None:
-    """
-    Write one voice turn to the messages table -- the same table, same
-    shape, as backend/main.py's persist_message(). A voice turn and a text
-    turn are rows in the same table; the chat sidebar renders both the
-    same way with no special-casing.
-    """
-    if not content or not content.strip():
-        return
-    try:
-        db = get_supabase()
-        db.table("messages").insert({
-            "conversation_id": conversation_id,
-            "user_id": user_id,
-            "role": role,
-            "content": content,
-        }).execute()
-    except Exception as e:
-        print(f"[voice conversation] persist error (non-fatal): {e}")
+    persist_turn(conversation_id, user_id, role, content)

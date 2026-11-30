@@ -3,6 +3,7 @@ from pydantic import BaseModel
 from typing import Optional
 from backend.auth import get_current_user
 from backend.db.postgres import get_supabase
+from backend.ownership import written_row
 
 router = APIRouter()
 
@@ -25,7 +26,7 @@ async def update_profile(
     if not data:
         return {"status": "nothing to update"}
 
-    db.table("users").update(data).eq("id", user_id).execute()
+    written_row(db.table("users").update(data).eq("id", user_id).execute())
 
     # Clear profile cache so next agent call picks up new name
     try:

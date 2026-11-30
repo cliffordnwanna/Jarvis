@@ -5,7 +5,7 @@ import { Mic, PhoneOff, Loader2 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 
 interface VoiceModeProps {
-  onTranscript?: (text: string, role: 'user' | 'assistant') => void
+  onTranscript?: (text: string, role: 'user' | 'assistant', final: boolean) => void
   // The active text-chat conversation id (Phase 0's jarvis_thread_id).
   // Passed through so voice persists turns to the SAME conversation
   // instead of a separate one -- voice is another interface to the same
@@ -35,8 +35,12 @@ export function VoiceMode({ onTranscript, conversationId }: VoiceModeProps) {
   const [status, setStatus] = useState<VoiceStatus>('idle')
   const [error, setError] = useState<string | null>(null)
   const roomRef = useRef<any>(null)
+  const generation = useRef(0)
+  const audioElements = useRef<HTMLMediaElement[]>([])
 
   const connect = useCallback(async () => {
+    const attempt = ++generation.current
+    const isCurrent = () => attempt === generation.current
     setStatus('connecting')
     setError(null)
 
@@ -44,6 +48,7 @@ export function VoiceMode({ onTranscript, conversationId }: VoiceModeProps) {
       const { Room, RoomEvent, Track } = await import('livekit-client')
 
       const tokenData = await getRoomToken(conversationId)
+      if (!isCurrent()) return
       if (!tokenData) throw new Error('Failed to get room token')
 
       const room = new Room({
@@ -53,9 +58,11 @@ export function VoiceMode({ onTranscript, conversationId }: VoiceModeProps) {
       roomRef.current = room
 
       room.on(RoomEvent.TrackSubscribed, (track: any) => {
+        if (!isCurrent()) return
         if (track.kind === Track.Kind.Audio) {
           setStatus('speaking')
           const audio = track.attach()
+          audioElements.current.push(audio)
           document.body.appendChild(audio)
           audio.play().catch(console.error)
           track.on('ended', () => setStatus('connected'))
@@ -63,32 +70,39 @@ export function VoiceMode({ onTranscript, conversationId }: VoiceModeProps) {
       })
 
       room.on(RoomEvent.DataReceived, (data: Uint8Array) => {
+        if (!isCurrent()) return
         try {
           const msg = JSON.parse(new TextDecoder().decode(data))
           if (msg.type === 'transcript' && onTranscript) {
-            onTranscript(msg.text, msg.role)
+            onTranscript(msg.text, msg.role, msg.final !== false)
           }
         } catch {}
       })
 
       room.on(RoomEvent.Disconnected, () => {
-        setStatus('idle')
+        if (isCurrent()) setStatus('idle')
       })
 
       await room.connect(tokenData.url, tokenData.token)
+      if (!isCurrent()) { await room.disconnect(); return }
       await room.localParticipant.setMicrophoneEnabled(true)
-      setStatus('connected')
+      if (isCurrent()) setStatus('connected')
     } catch (err: any) {
+      if (!isCurrent()) return
+      await roomRef.current?.disconnect()
+      roomRef.current = null
       setError(err.message || 'Connection failed')
       setStatus('error')
     }
   }, [onTranscript, conversationId])
 
   const disconnect = useCallback(async () => {
-    if (roomRef.current) {
-      await roomRef.current.disconnect()
-      roomRef.current = null
-    }
+    generation.current += 1
+    const room = roomRef.current
+    roomRef.current = null
+    audioElements.current.forEach(audio => { audio.pause(); audio.remove() })
+    audioElements.current = []
+    if (room) await room.disconnect()
     setStatus('idle')
     setError(null)
   }, [])

@@ -17,6 +17,14 @@ Unlike traditional AI assistants that wait for instructions, JARVIS continuously
 
 **Live:** https://89.167.93.25.sslip.io
 
+## Phase 1 security and reliability
+
+See [the Phase 1 remediation report](PHASE1_REMEDIATION.md) for changes, isolated test commands, the endpoint/tool authorization inventory, and remaining database verification gates. Passing synthetic tests does **not** certify production multi-user isolation. No deployment or migration was performed.
+
+## Canonical conversation foundation (Milestone 1)
+
+The [canonical conversation contract](backend/db/CANONICAL_CONVERSATIONS.md) adds a dormant backend storage/reconstruction interface, draft additive migrations and focused tests. Existing text/voice routes and checkpoints are unchanged; shared mode is not enabled. SQL integration and migration/rollback verification require an explicitly isolated database. No production migration or deployment has been performed.
+
 ## Why I Built JARVIS
 
 Modern AI assistants are remarkably capable, yet they remain fundamentally reactive. They wait for users to ask questions before providing assistance, often without awareness of the user’s location, current environment, relationships, goals, schedule or changing circumstances.

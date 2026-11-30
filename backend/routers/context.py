@@ -9,6 +9,7 @@ from datetime import datetime
 from backend.auth import get_current_user
 from backend.db.cache import cache_set, cache_get
 from backend.db.postgres import get_supabase
+from backend.ownership import attach_owned_people
 from backend.nudge_engine import evaluate_nudges
 from backend.world_state import build_world_state
 
@@ -56,15 +57,16 @@ async def update_context(
         tz = pytz.timezone(payload.timezone or "Africa/Lagos")
         now_local = datetime.now(tz).isoformat()
         events_res = db.table("relationship_events") \
-            .select("*, people(name)") \
+            .select("*") \
             .eq("user_id", user_id) \
             .is_("completed_at", "null") \
             .gte("scheduled_at", now_local) \
             .order("scheduled_at") \
             .limit(10) \
             .execute()
-        upcoming_events = events_res.data or []
-    except Exception:
+        upcoming_events = attach_owned_people(events_res.data or [], user_id, db=db)
+    except Exception as exc:
+        print(f"[context] upcoming events unavailable ({type(exc).__name__})")
         upcoming_events = []
 
     world_state = await build_world_state(

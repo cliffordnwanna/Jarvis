@@ -2,6 +2,7 @@ import logging
 from datetime import datetime, timezone, timedelta
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from backend.db.postgres import get_supabase
+from backend.ownership import attach_owned_people, written_row
 
 logger = logging.getLogger(__name__)
 
@@ -16,7 +17,7 @@ async def check_due_events():
 
     try:
         events = db.table("relationship_events")\
-            .select("*, people(name, id)")\
+            .select("*")\
             .eq("nudge_sent", False)\
             .is_("completed_at", "null")\
             .lte("scheduled_at", window_end.isoformat())\
@@ -24,6 +25,7 @@ async def check_due_events():
 
         for event in (events.data or []):
             try:
+                attach_owned_people([event], event["user_id"], db=db)
                 person_name = (event.get("people") or {}).get("name", "someone")
                 event_type = event.get("event_type", "reminder")
                 title = event.get("title", "")
@@ -46,19 +48,20 @@ async def check_due_events():
                     message = f"⏰ Reminder: {title}"
                     priority = "medium"
 
-                db.table("nudge_history").insert({
+                written_row(db.table("nudge_history").insert({
                     "user_id": user_id,
                     "nudge_type": f"relationship_{event_type}",
                     "person_id": event.get("person_id"),
                     "message": message,
                     "priority": priority,
                     "delivered_at": now.isoformat(),
-                }).execute()
+                }).execute())
 
-                db.table("relationship_events")\
+                written_row(db.table("relationship_events")\
                     .update({"nudge_sent": True})\
                     .eq("id", event["id"])\
-                    .execute()
+                    .eq("user_id", user_id)\
+                    .execute())
 
                 logger.info(f"[scheduler] Nudge sent for event {event['id']}: {message[:60]}")
 
@@ -117,14 +120,14 @@ async def check_birthdays():
                     message = f"🎂 {person['name']}'s birthday is in 7 days."
                     priority = "low"
 
-                db.table("nudge_history").insert({
+                written_row(db.table("nudge_history").insert({
                     "user_id": person["user_id"],
                     "nudge_type": "relationship_birthday",
                     "person_id": person["id"],
                     "message": message,
                     "priority": priority,
                     "delivered_at": now.isoformat(),
-                }).execute()
+                }).execute())
 
                 logger.info(f"[scheduler] Birthday nudge: {person['name']} in {days_until} days")
 
@@ -139,7 +142,7 @@ async def recompute_strength_signals():
     """Runs nightly. Updates warm/cooling/cold signals for all people."""
     db = get_supabase()
     try:
-        people = db.table("people").select("id, last_contacted_at, contact_frequency_days").execute()
+        people = db.table("people").select("id, user_id, last_contacted_at, contact_frequency_days").execute()
         now = datetime.now(timezone.utc)
         updated = 0
         for person in (people.data or []):
@@ -157,10 +160,11 @@ async def recompute_strength_signals():
                         signal = "cooling"
                     else:
                         signal = "cold"
-                db.table("people")\
+                written_row(db.table("people")\
                     .update({"strength_signal": signal, "updated_at": now.isoformat()})\
                     .eq("id", person["id"])\
-                    .execute()
+                    .eq("user_id", person["user_id"])\
+                    .execute())
                 updated += 1
             except Exception as e:
                 logger.error(f"[scheduler] Strength signal error for {person.get('id')}: {e}")
@@ -400,13 +404,13 @@ async def morning_weather_briefing():
             final_message = f"{greeting}. " + raw
 
         try:
-            db.table("nudge_history").insert({
+            written_row(db.table("nudge_history").insert({
                 "user_id": user_id,
                 "nudge_type": "morning_briefing",
                 "message": final_message,
                 "priority": "high",
                 "delivered_at": now.isoformat(),
-            }).execute()
+            }).execute())
             logger.info(f"[scheduler] Morning briefing sent to {user_id}: {final_message[:100]}")
         except Exception as e:
             logger.error(f"[scheduler] morning_briefing insert error for {user_id}: {e}")

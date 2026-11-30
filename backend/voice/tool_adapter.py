@@ -65,7 +65,7 @@ def _build_voice_tool(tool, authenticated_user_id: str) -> Callable:
     # raw_schema=...) handler takes ONE positional dict argument
     # (raw_arguments), not **kwargs -- an earlier draft of this file
     # assumed **kwargs, which is wrong for this calling convention.
-    async def handler(raw_arguments: dict) -> str:
+    async def handler(raw_arguments: dict):
         kwargs = dict(raw_arguments)
         if has_user_id_field:
             kwargs["user_id"] = authenticated_user_id
@@ -79,8 +79,8 @@ def _build_voice_tool(tool, authenticated_user_id: str) -> Callable:
         try:
             return await tool.ainvoke(kwargs)
         except Exception as e:
-            logger.error(f"[voice tool] {tool.name} failed with args {kwargs}: {e}", exc_info=True)
-            return f"Tool error: {e}"
+            logger.error("Voice tool %s failed (%s)", tool.name, type(e).__name__)
+            return "Tool operation failed. Do not report success."
 
     handler.__name__ = tool.name
     handler.__doc__ = tool.description

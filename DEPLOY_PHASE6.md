@@ -20,11 +20,11 @@ doesn't match.
 
 **Important — shared database warning:** your local `.env` and the VPS's
 `.env` point at the SAME Supabase project (`bvvqgcqeruefbykytrtx`). This is
-not a separate dev database — anything done locally (including the memory
-wipe already run this session, clearing `memory_files`/`relationship_notes`/
-`people` for your account) already affects what the deployed app sees too,
-immediately, with no extra step. Keep this in mind before running any
-destructive command against this database from either side in the future.
+not a separate dev database — anything done locally (including testing
+against the live backend during this session) already affects what the
+deployed app sees too, immediately, with no extra step. Keep this in mind
+before running any destructive command against this database from either
+side in the future.
 
 ---
 
@@ -43,8 +43,8 @@ production:
 ```bash
 cd "C:\Users\Clifford.nwanna\Dev\Jarvis"
 git status
-git add backend/ TOOLS.md deploy/
-git commit -m "Add Phase 6 voice (LiveKit Agents SDK), unify tool list across text/voice, fix tool bugs found in audit"
+git add backend/ frontend/ TOOLS.md DEPLOY_PHASE6.md deploy/
+git commit -m "Add Phase 6 voice (LiveKit Agents SDK), unify tool list across text/voice, enforce server-side UUID isolation on every tool, add onboarding flow, fix PWA install, fix tool bugs found in audit"
 git push origin main
 ```
 
@@ -81,6 +81,13 @@ Add/update those 6 lines with the real values (same ones in your local
 separate dev/prod credentials). Save and exit (Ctrl+O, Enter, Ctrl+X in
 nano).
 
+**New this session:** the backend now fails fast at startup if
+`OPENAI_API_KEY` is missing (a deliberate change — previously a missing
+key only surfaced as a broken first chat request, not a startup error).
+If `jarvis-backend` won't stay `online` in step 10, check this first —
+it almost certainly already has this key from previous deploys, but
+confirm it's still present after editing this file.
+
 **Do not commit this file or paste it anywhere public** — it has your
 Supabase service role key and OpenAI key in it already.
 
@@ -89,7 +96,7 @@ Supabase service role key and OpenAI key in it already.
 This file is gitignored on purpose (per-environment) and doesn't exist on
 the VPS yet for a fresh value. Unlike the backend's `.env` which is read at
 runtime, Next.js bakes `NEXT_PUBLIC_*` values in at **build time** — so this
-must exist before step 7's `npm run build`.
+must exist before step 8's `npm run build`.
 
 ```bash
 nano /home/deploy/apps/jarvis/frontend/.env.local
@@ -99,9 +106,12 @@ Paste exactly this (production URL, not localhost):
 
 ```
 NEXT_PUBLIC_SUPABASE_URL=https://bvvqgcqeruefbykytrtx.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=<same anon key as your local frontend/.env.local>
+NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJ2dnFnY3FlcnVlZmJ5a3l0cnR4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI2Mzk5NDksImV4cCI6MjA5ODIxNTk0OX0.sLz-W0h0ufhwHPVxtZ88czZNf8b_vXvflCLr_fsBrQE
 NEXT_PUBLIC_JARVIS_URL=https://89.167.93.25.sslip.io/api
 ```
+
+(The anon key is a public/publishable key by design — safe to embed in a
+frontend bundle, not a secret like the service role key.)
 
 Note the `/api` suffix — that's what Caddy strips before forwarding to the
 backend (see `deploy/Caddyfile`). Using `localhost:8000` here (like local

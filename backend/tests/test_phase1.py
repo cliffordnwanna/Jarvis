@@ -1,0 +1,228 @@
+﻿import unittest
+from unittest.mock import AsyncMock, Mock, patch
+from types import SimpleNamespace
+
+from backend.tests.support import A, B, CONVERSATION, PERSON, Database, install_database, main, make_graph
+import httpx
+from backend.auth import get_current_user
+from backend.middleware import rate_limit
+from backend.memory import mem0_client, tools as memory_tools
+from backend.memory import memory_files
+from backend.tools import relationship_tools, search_tools
+
+
+class Phase1Tests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.db = Database()
+        install_database(self, self.db)
+        self.user = A
+        main.app.dependency_overrides[get_current_user] = lambda: self.user
+        self.addCleanup(main.app.dependency_overrides.clear)
+        rate_limit._request_counts.clear()
+        main.app.state.graph = make_graph()
+        self.enterContext(patch.object(main, "cache_get", AsyncMock(return_value={"temporal": {"timezone": "UTC"}})))
+        self.enterContext(patch.object(main, "get_user_profile", AsyncMock(return_value={})))
+        self.context = self.enterContext(patch.object(main, "build_context", AsyncMock(return_value=SimpleNamespace(text="offline instructions"))))
+        self.remember = self.enterContext(patch.object(main, "mem0_remember", AsyncMock(return_value={
+            "status": "no_change", "stored_count": 0, "detail": "No new memory was confirmed.",
+        })))
+        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app, raise_app_exceptions=False), base_url="http://offline.invalid")
+        self.addAsyncCleanup(self.client.aclose)
+
+    async def test_existing_owned_text_conversation_streams_and_persists(self):
+        response = await self.client.post("/agent", json={"thread_id": CONVERSATION, "messages": [{"role": "user", "content": "synthetic fact"}]})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("synthetic fact", response.text)
+        self.assertIn("data: [DONE]", response.text)
+        self.assertEqual([row["role"] for row in self.db.rows["messages"]], ["user", "assistant"])
+
+    async def _post_and_get_world_text(self, thread_id):
+        self.context.reset_mock()
+        response = await self.client.post("/agent", json={"thread_id": thread_id, "messages": [{"role": "user", "content": "hi"}]})
+        self.assertEqual(response.status_code, 200)
+        return self.context.await_args.kwargs["world_state_text"]
+
+    async def test_summary_never_crosses_conversations_for_same_user(self):
+        other = "00000000-0000-4000-8000-0000000000a2"
+        self.db.rows["conversations"][0]["summary"] = "ACTIVE-SUMMARY"
+        self.db.rows["conversations"].append(
+            {"id": other, "user_id": A, "title": "Other", "summary": "OTHER-SUMMARY", "updated_at": "2099-01-01"})
+        text = await self._post_and_get_world_text(CONVERSATION)
+        self.assertIn("ACTIVE-SUMMARY", text)
+        self.assertNotIn("OTHER-SUMMARY", text)
+
+    async def test_summary_omitted_when_active_conversation_has_none(self):
+        other = "00000000-0000-4000-8000-0000000000a2"
+        self.db.rows["conversations"].append(
+            {"id": other, "user_id": A, "title": "Other", "summary": "OTHER-SUMMARY", "updated_at": "2099-01-01"})
+        text = await self._post_and_get_world_text(CONVERSATION)
+        self.assertNotIn("OTHER-SUMMARY", text)
+        self.assertNotIn("CONVERSATION SUMMARY", text)
+
+    async def test_foreign_thread_blocked_at_real_langgraph_boundary(self):
+        graph = main.app.state.graph
+        await graph.ainvoke({"messages": [("user", "private A history")], "user_id": A, "system_prompt": "offline"}, {"configurable": {"thread_id": CONVERSATION}})
+        self.user = B
+        response = await self.client.post("/agent", json={"thread_id": CONVERSATION, "messages": [{"role": "user", "content": "show previous history"}]})
+        self.assertEqual(response.status_code, 404)
+        self.assertNotIn("private A history", response.text)
+        self.context.assert_not_awaited()
+
+    async def test_foreign_person_tool_rejects_before_embedding(self):
+        with patch.object(relationship_tools, "embed_text", AsyncMock(return_value=None)) as embed:
+            result = await relationship_tools.hybrid_search_notes_tool.ainvoke({"user_id": B, "query": "synthetic", "person_id": PERSON})
+            self.assertNotIn("Synthetic A", str(result))
+            embed.assert_not_awaited()
+
+    async def test_foreign_person_child_write_rejected(self):
+        self.user = B
+        response = await self.client.post(f"/people/{PERSON}/events", json={"event_type": "call", "title": "test", "scheduled_at": "2027-01-01T10:00:00Z"})
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(self.db.rows.get("relationship_events", []), [])
+
+    async def test_person_owner_cannot_be_patched(self):
+        response = await self.client.patch(f"/people/{PERSON}", json={"user_id": B})
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(self.db.rows["people"][0]["user_id"], A)
+
+    async def test_failed_memory_write_is_not_acknowledged(self):
+        memory = SimpleNamespace(add=lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("synthetic failure")))
+        with patch.object(mem0_client, "get_memory", return_value=memory):
+            result = await memory_tools.save_to_memory.ainvoke({"fact": "test fact", "user_id": A})
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["stored_count"], 0)
+
+    async def test_calculator_rejects_non_arithmetic(self):
+        result = await search_tools.calculate.ainvoke({"expression": "(1).__class__.__name__"})
+        self.assertIn("Could not calculate", result)
+
+    async def test_calculator_preserves_percentages(self):
+        result = await search_tools.calculate.ainvoke({"expression": "15% of 200"})
+        self.assertEqual(result, "15% of 200 = 30.0")
+
+    async def test_memory_distinguishes_confirmed_empty_and_invalid_results(self):
+        for payload, expected in [
+            ({"results": [{"id": "synthetic", "event": "ADD"}]}, "stored"),
+            ({"results": []}, "no_change"),
+            ({"results": [{"event": "ADD"}]}, "failed"),
+            ({}, "failed"), (None, "failed"),
+        ]:
+            with self.subTest(payload=payload), patch.object(mem0_client, "get_memory", return_value=SimpleNamespace(add=Mock(return_value=payload))):
+                result = await memory_tools.save_to_memory.ainvoke({"fact": "synthetic", "user_id": A})
+                self.assertEqual(result["status"], expected)
+
+    async def test_memory_failure_reaches_agent_stream_without_losing_reply(self):
+        self.remember.side_effect = mem0_client.remember
+        with patch.object(mem0_client, "get_memory", return_value=SimpleNamespace(add=Mock(side_effect=RuntimeError("private provider details")))):
+            response = await self.client.post("/agent", json={"thread_id": CONVERSATION, "messages": [{"role": "user", "content": "synthetic fact"}]})
+        self.assertIn('"memory_status": "failed"', response.text)
+        self.assertIn('"content": "synthetic fact"', response.text)
+        self.assertNotIn("private provider details", response.text)
+        self.assertLess(response.text.index('"memory_status"'), response.text.index("[DONE]"))
+
+    async def test_transcript_failure_never_reports_done(self):
+        with patch.object(main, "persist_message", AsyncMock(side_effect=RuntimeError("private database detail"))):
+            response = await self.client.post("/agent", json={"thread_id": CONVERSATION, "messages": [{"role": "user", "content": "synthetic fact"}]})
+        self.assertIn("Conversation history could not be saved", response.text)
+        self.assertNotIn("[DONE]", response.text)
+        self.assertNotIn("private database detail", response.text)
+        self.remember.assert_not_awaited()
+
+    async def test_token_whitespace_is_preserved_and_graph_errors_are_explicit(self):
+        from langchain_core.messages import AIMessageChunk
+
+        async def tokens(*args, **kwargs):
+            for token in ("Hello", " ", "world"):
+                yield AIMessageChunk(content=token), {"langgraph_node": "agent"}
+
+        with patch.object(main.app.state.graph, "astream", side_effect=tokens):
+            response = await self.client.post("/agent", json={"thread_id": CONVERSATION, "messages": [{"role": "user", "content": "hello"}]})
+        self.assertIn('"content": " "', response.text)
+        self.assertEqual(self.db.rows["messages"][-1]["content"], "Hello world")
+
+        async def failed(*args, **kwargs):
+            yield AIMessageChunk(content="Partial"), {"langgraph_node": "agent"}
+            raise RuntimeError("private provider details")
+
+        with patch.object(main.app.state.graph, "astream", side_effect=failed):
+            response = await self.client.post("/agent", json={"thread_id": CONVERSATION, "messages": [{"role": "user", "content": "hello"}]})
+        self.assertIn("The response was interrupted", response.text)
+        self.assertNotIn("[DONE]", response.text)
+        self.assertNotIn("private provider details", response.text)
+
+    async def test_unconfirmed_profile_and_location_writes_fail(self):
+        from backend.tools.world_tools import set_named_location
+        from fastapi import HTTPException
+
+        response = await self.client.patch("/users/profile", json={"display_name": "Synthetic"})
+        self.assertEqual(response.status_code, 503)
+        with self.assertRaises(HTTPException):
+            await set_named_location.ainvoke({"user_id": A, "location_type": "home", "lat": 1.0, "lng": 1.0})
+
+    async def test_cache_and_scheduled_nudges_require_confirmed_writes(self):
+        from backend.db import cache
+        from backend import scheduler
+        from fastapi import HTTPException
+
+        db = Mock()
+        query = Mock()
+        db.table.return_value = query
+        for method in ("select", "eq", "is_", "lte", "insert", "upsert"):
+            getattr(query, method).return_value = query
+        query.execute.return_value = SimpleNamespace(data=[])
+        with patch.object(cache, "get_supabase", return_value=db), self.assertRaises(HTTPException):
+            await cache.cache_set(A, {"synthetic": True})
+
+        query.execute.side_effect = [SimpleNamespace(data=[{
+            "id": CONVERSATION, "user_id": A, "person_id": None, "title": "synthetic", "event_type": "reminder",
+        }]), SimpleNamespace(data=[])]
+        with patch.object(scheduler, "get_supabase", return_value=db), self.assertLogs("backend.scheduler", level="ERROR"):
+            await scheduler.check_due_events()
+        query.update.assert_not_called()
+
+    async def test_unconfirmed_proactive_nudge_is_not_counted_as_delivered(self):
+        from backend import nudge_engine
+
+        db = Mock()
+        query = Mock()
+        db.table.return_value = query
+        query.not_ = query
+        for method in ("select", "eq", "is_", "in_", "gte", "limit", "insert"):
+            getattr(query, method).return_value = query
+        query.execute.return_value = SimpleNamespace(data=[])
+        with patch.object(nudge_engine, "get_supabase", return_value=db), self.assertLogs("backend.nudge_engine", level="ERROR"):
+            result = await nudge_engine.evaluate_nudges({"environment": {"weather": {"forecast_1h_rain_prob": 0.9}}}, A)
+        self.assertEqual(result, [])
+        query.insert.assert_called_once()
+
+    async def test_unconfirmed_structured_memory_create_is_not_success(self):
+        db = Mock()
+        db.table.return_value.insert.return_value.execute.return_value = SimpleNamespace(data=[])
+        with patch.object(memory_files, "get_supabase", return_value=db):
+            result = memory_files.create_memory_file(A, "synthetic", "facts", "Title", "Summary", "Fact")
+        self.assertNotIn("Created memory file", result)
+
+    async def test_unconfirmed_relationship_note_is_not_success(self):
+        db = Mock()
+        db.table.return_value.select.return_value.eq.return_value.ilike.return_value.limit.return_value.execute.return_value = SimpleNamespace(data=[{"id": PERSON, "name": "Synthetic A"}])
+        db.table.return_value.insert.return_value.execute.return_value = SimpleNamespace(data=[])
+        with patch.object(relationship_tools, "get_supabase", return_value=db), patch.object(relationship_tools, "embed_text", AsyncMock(return_value=None)):
+            result = await relationship_tools.add_note_for_person.ainvoke({"user_id": A, "person_name": "Synthetic A", "note": "synthetic"})
+        self.assertEqual(result["status"], "error")
+
+    async def test_rate_limit_is_429_with_cors(self):
+        from datetime import datetime
+        rate_limit._request_counts["127.0.0.1:default"] = [datetime.now()] * 60
+        response = await self.client.get("/world-state", headers={"Origin": "http://localhost:3000"})
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(response.headers.get("access-control-allow-origin"), "http://localhost:3000")
+
+    async def test_global_dev_endpoint_disabled(self):
+        with patch("backend.scheduler.morning_weather_briefing", AsyncMock()) as job:
+            response = await self.client.get("/test/morning-briefing")
+        self.assertEqual(response.status_code, 404)
+        job.assert_not_awaited()
+
+
+if __name__ == "__main__":
+    unittest.main()

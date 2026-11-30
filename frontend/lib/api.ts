@@ -13,7 +13,9 @@ async function authedFetch(path: string, init: RequestInit = {}): Promise<Respon
     headers['Authorization'] = `Bearer ${token}`
   }
 
-  return fetch(`${BASE}${path}`, { ...init, headers })
+  const response = await fetch(`${BASE}${path}`, { ...init, headers })
+  if (!response.ok) throw new Error(`Request failed (${response.status})`)
+  return response
 }
 
 export const api = {

@@ -19,8 +19,12 @@ plumbing of any kind, not even an untrusted one).
 from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Optional
+import logging
 
 from backend.db.postgres import get_supabase
+from backend.ownership import written_row
+
+logger = logging.getLogger(__name__)
 
 # Valid categories. Expand only when needed.
 CATEGORIES = {
@@ -94,7 +98,8 @@ def read_memory_file(
         updated = data.get("updated_at", "")[:10]
         return f"# {data['title']} [updated {updated}]\n\n{data['content']}"
     except Exception as e:
-        return f"[memory_files] read error: {e}"
+        logger.error("Memory file read failed (%s)", type(e).__name__)
+        return "Memory file read failed."
 
 
 def update_memory_file(
@@ -175,7 +180,8 @@ def update_memory_file(
             )
         return f"Updated memory file {category}/{slug}"
     except Exception as e:
-        return f"[memory_files] update error: {e}"
+        logger.error("Memory file update failed (%s)", type(e).__name__)
+        return "Memory file update failed; storage was not confirmed."
 
 
 def append_to_memory_file(
@@ -235,7 +241,8 @@ def append_to_memory_file(
             )
         return f"Appended to {category}/{slug}: {new_line}"
     except Exception as e:
-        return f"[memory_files] append error: {e}"
+        logger.error("Memory file append failed (%s)", type(e).__name__)
+        return "Memory file append failed; storage was not confirmed."
 
 
 def create_memory_file(
@@ -255,14 +262,15 @@ def create_memory_file(
 
     try:
         client = get_supabase()
-        client.table("memory_files").insert({
+        written_row(client.table("memory_files").insert({
             "user_id": user_id,
             "category": category,
             "slug": slug,
             "title": title,
             "summary": summary,
             "content": initial_content,
-        }).execute()
+        }).execute())
         return f"Created memory file {category}/{slug}"
     except Exception as e:
-        return f"[memory_files] create error: {e}"
+        logger.error("Memory file create failed (%s)", type(e).__name__)
+        return "Memory file creation failed; storage was not confirmed."

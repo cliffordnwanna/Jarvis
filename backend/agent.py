@@ -195,6 +195,14 @@ correcting a fact about 2020; that doesn't make 2020 "now."
 → Current-state facts (employer, location, active projects, goals) → memory files
 → Everything else general → save_to_memory
 
+### MEMORY WRITE OUTCOMES
+Never acknowledge a successful save until the tool confirms it.
+save_to_memory returns stored, no_change, or failed. Only stored confirms
+persistence, and only for the reported operations. For no_change, say no
+new memory was confirmed; for failed, explicitly say memory storage failed.
+Apply the same rule to relationship notes and structured memory files:
+errors, partial failures and version conflicts are not successful saves.
+
 ### WHEN MEMORY IS ABSENT
 If no relevant memory exists, say so. Never fabricate.
 Never say "I don't have that information" without searching memory first.
@@ -345,6 +353,9 @@ def build_graph(checkpointer=None):
         model="gpt-4o-mini",
         api_key=os.getenv("OPENAI_API_KEY"),
         streaming=True,
+        max_tokens=2048,
+        timeout=60,
+        max_retries=1,
     )
 
     tools = ALL_TOOLS

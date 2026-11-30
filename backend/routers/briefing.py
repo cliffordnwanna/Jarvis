@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends
 from backend.auth import get_current_user
 from backend.db.postgres import get_supabase
+from backend.ownership import attach_owned_people
 from datetime import datetime, timezone, timedelta
 from openai import AsyncOpenAI
 import os
@@ -46,12 +47,14 @@ async def morning_briefing(user_id: str = Depends(get_current_user)):
             })
 
     events = db.table("relationship_events") \
-        .select("*, people(name)") \
+        .select("*") \
         .eq("user_id", user_id) \
         .is_("completed_at", "null") \
         .gte("scheduled_at", now.isoformat()) \
         .lte("scheduled_at", (now + timedelta(hours=24)).isoformat()) \
         .execute()
+
+    events.data = attach_owned_people(events.data or [], user_id, db=db)
 
     goals = db.table("goals") \
         .select("title, urgency, last_touched_at") \

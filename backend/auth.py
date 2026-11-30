@@ -1,6 +1,7 @@
 import os
 from fastapi import Header, HTTPException
 from supabase import create_client
+from uuid import UUID
 
 _auth_client = None
 
@@ -38,8 +39,13 @@ async def get_current_user(authorization: str = Header(None)) -> str:
         res = client.auth.get_user(token)
         if not res or not res.user:
             raise HTTPException(status_code=401, detail="Invalid or expired token")
-        return res.user.id
+        return str(UUID(res.user.id))
     except HTTPException:
         raise
     except Exception:
         raise HTTPException(status_code=401, detail="Token validation failed")
+
+
+async def require_development_access():
+    if os.getenv("APP_ENV", "production") != "development" or os.getenv("ENABLE_DEBUG_ENDPOINTS") != "true":
+        raise HTTPException(404, "Not found")

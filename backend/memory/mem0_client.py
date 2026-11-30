@@ -38,12 +38,20 @@ loop.run_in_executor to avoid blocking the FastAPI event loop.
 from __future__ import annotations
 import asyncio
 import os
-from typing import Optional
+import logging
+from typing import Literal, Optional, TypedDict
 from mem0 import Memory
 
 USER_ID = "clifford"
 
 _memory: Optional[Memory] = None
+logger = logging.getLogger(__name__)
+
+
+class MemoryWriteResult(TypedDict):
+    status: Literal["stored", "no_change", "failed"]
+    stored_count: int
+    detail: str
 
 
 def _build_config() -> dict:
@@ -97,7 +105,7 @@ def get_memory() -> Memory:
     return _memory
 
 
-async def remember(messages: list[dict], user_id: str = USER_ID) -> None:
+async def remember(messages: list[dict], user_id: str = USER_ID) -> MemoryWriteResult:
     """
     Store memories from a conversation turn.
 
@@ -124,7 +132,8 @@ async def remember(messages: list[dict], user_id: str = USER_ID) -> None:
     until the supersession logic is redesigned and re-validated against
     real data without risk of further deletions.
 
-    Never raises to the caller -- all errors are caught and logged.
+    Returns confirmed writes, no confirmed change, or an explicit failure.
+    Callers must not turn no_change or failed into a save acknowledgement.
     """
     def _sync_add():
         return get_memory().add(messages, user_id=user_id)
@@ -133,14 +142,19 @@ async def remember(messages: list[dict], user_id: str = USER_ID) -> None:
         loop = asyncio.get_event_loop()
         result = await loop.run_in_executor(None, _sync_add)
 
-        extracted = result.get("results", [])
-        added = [r for r in extracted if r.get("event") == "ADD"]
-        other = [r for r in extracted if r.get("event") != "ADD"]
-        print(f"[mem0] extracted {len(extracted)} total: {len(added)} ADD, {len(other)} other")
-        for r in extracted:
-            print(f"  [{r.get('event')}] {r.get('memory', '')[:100]}")
+        if not isinstance(result, dict) or not isinstance(result.get("results"), list):
+            raise ValueError("Invalid memory write response")
+        extracted = result["results"]
+        if any(not isinstance(row, dict) or row.get("event") not in ("ADD", "UPDATE", "NONE")
+               or (row.get("event") != "NONE" and not row.get("id")) for row in extracted):
+            raise ValueError("Unconfirmed memory operation")
+        stored = sum(row["event"] in ("ADD", "UPDATE") for row in extracted)
+        if stored:
+            return {"status": "stored", "stored_count": stored, "detail": "Memory storage confirmed for the reported operations."}
+        return {"status": "no_change", "stored_count": 0, "detail": "No new memory was confirmed. Do not claim a new save."}
     except Exception as e:
-        print(f"[mem0] write error (non-fatal): {e}")
+        logger.error("Memory write failed (%s)", type(e).__name__)
+        return {"status": "failed", "stored_count": 0, "detail": "Memory storage failed. Do not claim this information was saved."}
 
 
 async def recall(query: str, user_id: str = USER_ID, top_k: int = 5) -> str:

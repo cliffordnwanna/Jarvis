@@ -7,9 +7,47 @@ import os
 from typing import Optional
 from psycopg_pool import AsyncConnectionPool
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from langgraph.graph.state import CompiledStateGraph
+from langchain_core.runnables import RunnableConfig
+from fastapi import HTTPException
+from backend.ownership import record_uuid, require_owned_record, require_safe_cascade
 
 _pool: Optional[AsyncConnectionPool] = None
 _checkpointer: Optional[AsyncPostgresSaver] = None
+
+
+async def owned_graph_config(graph: CompiledStateGraph, conversation_id: str, user_id: str) -> RunnableConfig:
+    conversation_id = record_uuid(conversation_id)
+    user_id = record_uuid(user_id)
+    require_owned_record("conversations", conversation_id, user_id)
+    scoped: RunnableConfig = {"configurable": {"thread_id": f"{user_id}:{conversation_id}", "user_id": user_id}, "recursion_limit": 16}
+    legacy: RunnableConfig = {"configurable": {"thread_id": conversation_id, "user_id": user_id}, "recursion_limit": 16}
+    # Existing owned checkpoints keep their original keys; new threads are
+    # namespaced. Never infer ownership of orphaned/legacy state from its ID.
+    for config in (scoped, legacy):
+        state = await graph.aget_state(config)
+        if state.values:
+            if state.values.get("user_id") != user_id:
+                raise HTTPException(404, "Record not found")
+            return config
+    return scoped
+
+
+async def delete_owned_conversation(graph: CompiledStateGraph, conversation_id: str, user_id: str) -> None:
+    from backend.db.postgres import get_supabase
+    conversation_id = record_uuid(conversation_id)
+    db = get_supabase()
+    require_owned_record("conversations", conversation_id, user_id, db=db)
+    require_safe_cascade("conversations", conversation_id, user_id, db=db)
+    for thread_id in (f"{user_id}:{conversation_id}", conversation_id):
+        state = await graph.aget_state({"configurable": {"thread_id": thread_id}})
+        if state.values and state.values.get("user_id") != user_id:
+            raise HTTPException(404, "Record not found")
+        if state.values:
+            await graph.checkpointer.adelete_thread(thread_id)
+    result = db.table("conversations").delete().eq("id", conversation_id).eq("user_id", user_id).execute()
+    if not result or not result.data:
+        raise HTTPException(404, "Record not found")
 
 
 async def get_checkpointer() -> AsyncPostgresSaver:

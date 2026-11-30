@@ -1,5 +1,9 @@
 import os
 import httpx
+import ast
+import math
+import operator
+import re
 from langchain_core.tools import tool
 
 
@@ -118,19 +122,62 @@ async def calculate(expression: str) -> str:
     expression: a mathematical expression as a string
     Examples: "2500 * 1650", "15% of 50000", "sqrt(144)"
     """
-    import ast
-    import math
-
     try:
-        allowed_names = {k: v for k, v in math.__dict__.items() if not k.startswith("_")}
-        allowed_names.update({"abs": abs, "round": round})
-
-        expr = expression.replace("%", "/100").replace(" of ", "*")
-        result = eval(
-            compile(ast.parse(expr, mode="eval"), "<string>", "eval"),
-            {"__builtins__": {}},
-            allowed_names,
-        )
+        result = _arithmetic(expression)
         return f"{expression} = {result}"
-    except Exception as e:
+    except (ValueError, SyntaxError, ArithmeticError, TypeError) as e:
         return f"Could not calculate '{expression}': {e}"
+
+
+def _arithmetic(expression: str) -> int | float:
+    if not expression.strip() or len(expression) > 512:
+        raise ValueError("Expression must contain 1-512 characters")
+    normalized = re.sub(r"%\s+of\s+", "/100 * ", expression.strip())
+    normalized = re.sub(r"%(?=\s*(?:$|\)))", "/100", normalized)
+    tree = ast.parse(normalized, mode="eval")
+    if sum(1 for _ in ast.walk(tree)) > 100:
+        raise ValueError("Expression is too complex")
+    functions = {
+        "abs": (abs, 1, 1), "round": (round, 1, 2), "sqrt": (math.sqrt, 1, 1),
+        "sin": (math.sin, 1, 1), "cos": (math.cos, 1, 1), "tan": (math.tan, 1, 1),
+        "log": (math.log, 1, 2), "log10": (math.log10, 1, 1),
+        "floor": (math.floor, 1, 1), "ceil": (math.ceil, 1, 1),
+    }
+    binary = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+              ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv, ast.Mod: operator.mod}
+
+    def bounded(value):
+        if type(value) not in (int, float) or not math.isfinite(value) or abs(value) > 1e100:
+            raise ValueError("Numeric result exceeds limit")
+        return value
+
+    def visit(node, depth=0):
+        if depth > 16:
+            raise ValueError("Expression nesting exceeds limit")
+        if isinstance(node, ast.Constant):
+            return bounded(node.value)
+        if isinstance(node, ast.Name) and node.id in ("pi", "e", "tau"):
+            return getattr(math, node.id)
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+            value = visit(node.operand, depth + 1)
+            return value if isinstance(node.op, ast.UAdd) else -value
+        if isinstance(node, ast.BinOp):
+            left, right = visit(node.left, depth + 1), visit(node.right, depth + 1)
+            if isinstance(node.op, ast.Pow):
+                if abs(right) > 100 or (left != 0 and abs(left) > 1 and right > 0 and math.log10(abs(left)) * right > 100):
+                    raise ValueError("Exponent exceeds limit")
+                return bounded(operator.pow(left, right))
+            operation = binary.get(type(node.op))
+            if operation:
+                return bounded(operation(left, right))
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in functions and not node.keywords:
+            function, minimum, maximum = functions[node.func.id]
+            if not minimum <= len(node.args) <= maximum:
+                raise ValueError("Unsupported argument count")
+            args = [visit(arg, depth + 1) for arg in node.args]
+            if node.func.id == "round" and len(args) == 2 and (type(args[1]) is not int or abs(args[1]) > 100):
+                raise ValueError("Rounding precision exceeds limit")
+            return bounded(function(*args))
+        raise ValueError("Only bounded arithmetic and approved mathematical functions are allowed")
+
+    return visit(tree.body)

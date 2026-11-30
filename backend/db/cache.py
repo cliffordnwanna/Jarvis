@@ -1,14 +1,15 @@
 from backend.db.postgres import get_supabase
+from backend.ownership import written_row
 from datetime import datetime, timezone
 
 
 async def cache_set(user_id: str, value: dict, ttl_seconds: int = 300):
     db = get_supabase()
-    db.table("world_state").upsert({
+    written_row(db.table("world_state").upsert({
         "user_id": user_id,
         "state": value,
         "updated_at": datetime.now(timezone.utc).isoformat(),
-    }, on_conflict="user_id").execute()
+    }, on_conflict="user_id").execute())
 
 
 async def cache_get(user_id: str, ttl_seconds: int = 300) -> dict | None:

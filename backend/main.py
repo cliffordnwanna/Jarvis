@@ -3,18 +3,25 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from fastapi import FastAPI, Depends, BackgroundTasks
+from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from typing import Literal
+from uuid import UUID, uuid4
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.routers import context, nudges, people, goals, memory, llm, briefing, voice, reminders, users, conversations
 from backend.scheduler import start_scheduler
-from backend.auth import get_current_user
+from backend.auth import get_current_user, require_development_access
 from backend.db.cache import cache_get
 from backend.middleware.rate_limit import rate_limit_middleware
+from backend.middleware.request_safety import RequestSafetyMiddleware
 
 app = FastAPI(title="JARVIS v3", version="3.0.0")
 
-# CORS first — Starlette executes middleware in reverse registration order,
-# so registering CORS first means it runs outermost (handles OPTIONS preflight)
+app.middleware("http")(rate_limit_middleware)
+app.add_middleware(RequestSafetyMiddleware)
+
+# Last registered is outermost: CORS must wrap validation and error responses.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -29,9 +36,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-# Rate limit registered after — runs inside CORS
-app.middleware("http")(rate_limit_middleware)
 
 app.include_router(context.router, prefix="/context", tags=["context"])
 app.include_router(nudges.router, prefix="/nudges", tags=["nudges"])
@@ -49,13 +53,17 @@ app.include_router(conversations.router, prefix="/conversations", tags=["convers
 from fastapi import Request
 from fastapi.responses import StreamingResponse
 from backend.agent import build_graph
-from backend.db.checkpointer import get_checkpointer, close_checkpointer
+from backend.db.checkpointer import get_checkpointer, close_checkpointer, owned_graph_config
+from backend.ownership import ensure_conversation, persist_turn, require_owned_record, written_row
 from backend.context.builder import build_context, _count_tokens
 from backend.utils.titles import generate_title
 from backend.memory.mem0_client import remember as mem0_remember, get_all_authoritative as mem0_get_all, delete_all as mem0_delete_all
 from openai import AsyncOpenAI
 import asyncio
 import json
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 @app.on_event("startup")
@@ -167,21 +175,22 @@ async def get_user_profile(user_id: str) -> dict:
         return {}
 
 
-async def persist_message(conversation_id: str, user_id: str, role: str, content: str) -> None:
-    """Fire-and-forget: write one turn to the messages table. Non-fatal on failure."""
-    if not content or not content.strip():
-        return
+def load_active_conversation_summary(conversation_id: str, user_id: str) -> str | None:
+    """Summary of the ACTIVE conversation only. Any doubt -> omit, never fall back
+    to another conversation's summary."""
     try:
-        from backend.db.postgres import get_supabase
-        db = get_supabase()
-        db.table("messages").insert({
-            "conversation_id": conversation_id,
-            "user_id": user_id,
-            "role": role,
-            "content": content,
-        }).execute()
-    except Exception as e:
-        print(f"[messages] persist error (non-fatal): {e}")
+        row = require_owned_record("conversations", conversation_id, user_id)
+    except Exception as exc:
+        logger.warning("Summary omitted; conversation not verified (%s)", type(exc).__name__)
+        return None
+    if row.get("id") != conversation_id or row.get("user_id") != user_id:
+        return None
+    summary = row.get("summary")
+    return summary if isinstance(summary, str) and summary.strip() else None
+
+
+async def persist_message(conversation_id: str, user_id: str, role: str, content: str) -> None:
+    persist_turn(conversation_id, user_id, role, content)
 
 
 async def get_or_create_conversation(conversation_id: str, user_id: str) -> bool:
@@ -195,45 +204,45 @@ async def get_or_create_conversation(conversation_id: str, user_id: str) -> bool
     message in the conversation) — the signal used to trigger title
     generation, which is more reliable than counting messages afterward.
     """
-    from backend.db.postgres import get_supabase
-    db = get_supabase()
-    try:
-        existing = db.table("conversations").select("id").eq("id", conversation_id).maybe_single().execute()
-        if existing and existing.data:
-            return False
-    except Exception as e:
-        print(f"[conversations] lookup error: {e}")
-
-    try:
-        db.table("conversations").insert({
-            "id": conversation_id,
-            "user_id": user_id,
-            "title": "New conversation",
-        }).execute()
-        return True
-    except Exception as e:
-        print(f"[conversations] create error (non-fatal): {e}")
-        return False
+    return ensure_conversation(conversation_id, user_id)
 
 
-async def _update_title_async(conversation_id: str, first_message: str) -> None:
+async def _update_title_async(conversation_id: str, user_id: str, first_message: str) -> None:
     """Fire-and-forget: generate and save a real title. Non-fatal on failure."""
     try:
         from backend.db.postgres import get_supabase
+        require_owned_record("conversations", conversation_id, user_id)
         title = await generate_title(first_message)
         db = get_supabase()
-        db.table("conversations").update({"title": title}).eq("id", conversation_id).execute()
-        print(f"[title] set '{title}' for conversation {conversation_id}")
+        written_row(db.table("conversations").update({"title": title}).eq("id", conversation_id).eq("user_id", user_id).execute())
     except Exception as e:
-        print(f"[title] update failed (non-fatal): {e}")
+        print(f"[title] update failed ({type(e).__name__})")
+
+
+class ChatMessageInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=16000)
+
+
+class AgentInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    messages: list[ChatMessageInput] = Field(min_length=1, max_length=100)
+    thread_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def validate_user_turn(self):
+        if self.messages[-1].role != "user" or not self.messages[-1].content.strip():
+            raise ValueError("The last message must be a nonempty user turn")
+        return self
 
 
 @app.post("/agent")
-async def agent_endpoint(request: Request, background_tasks: BackgroundTasks, user_id: str = Depends(get_current_user)):
-    body = await request.json()
-    raw_messages = body.get("messages", [])
-    thread_id = body.get("thread_id") or f"default-{user_id}"
+async def agent_endpoint(body: AgentInput, background_tasks: BackgroundTasks, user_id: str = Depends(get_current_user)):
+    raw_messages = [message.model_dump() for message in body.messages]
+    thread_id = str(body.thread_id or uuid4())
     is_first_message = await get_or_create_conversation(thread_id, user_id)
+    graph_config = await owned_graph_config(app.state.graph, thread_id, user_id)
 
     # The checkpointer owns conversation history for this thread — only the
     # newest user message needs to go to the graph; LangGraph replays the
@@ -244,9 +253,7 @@ async def agent_endpoint(request: Request, background_tasks: BackgroundTasks, us
     messages = [user_turn] if user_turn else []
 
     if is_first_message and user_turn and user_turn.get("content"):
-        background_tasks.add_task(_update_title_async, thread_id, user_turn["content"])
-
-    print(f"[agent] called by user={user_id}, thread={thread_id}, last_message={messages[-1] if messages else 'none'}")
+        background_tasks.add_task(_update_title_async, thread_id, user_id, user_turn["content"])
 
     from datetime import datetime, timezone, timedelta
     from zoneinfo import ZoneInfo
@@ -344,26 +351,13 @@ async def agent_endpoint(request: Request, background_tasks: BackgroundTasks, us
     # On a fresh session (no checkpointed history yet for this thread), load
     # the last saved conversation summary as a bridge for continuity
     conversation_context = ""
-    if len(messages) <= 1:
-        try:
-            from backend.db.postgres import get_supabase
-            db = get_supabase()
-            result = db.table("conversations")\
-                .select("summary, updated_at")\
-                .eq("user_id", user_id)\
-                .order("updated_at", desc=True)\
-                .limit(1)\
-                .maybe_single()\
-                .execute()
-            if result and result.data and result.data.get("summary"):
-                conversation_context = (
-                    "PREVIOUS CONVERSATION CONTEXT:\n"
-                    + result.data["summary"]
-                    + "\n\n(New session — use this context to continue naturally.)\n\n"
-                )
-                print(f"[agent] Loaded previous conversation summary for {user_id}")
-        except Exception as e:
-            print(f"[agent] Failed to load conversation summary: {e}")
+    summary = load_active_conversation_summary(thread_id, user_id)
+    if summary:
+        conversation_context = (
+            "CONVERSATION SUMMARY (this conversation only):\n"
+            + summary
+            + "\n\n"
+        )
 
     # Pre-formatted profile text (name + home/work route-tool hints) — kept
     # as rich text from the existing logic rather than build_context()'s
@@ -407,55 +401,46 @@ async def agent_endpoint(request: Request, background_tasks: BackgroundTasks, us
     async def stream():
         graph = app.state.graph
         assistant_content = ""
-        async for chunk in graph.astream(
-            {"messages": messages, "system_prompt": system_prompt, "user_id": user_id},
-            config={"configurable": {"thread_id": thread_id, "user_id": user_id}},
-        ):
-            print(f"[agent] chunk keys: {list(chunk.keys())}")
-            for node_key in chunk:
-                if node_key == "tools":
-                    continue  # never yield raw tool results
-                node_output = chunk[node_key]
-                if not isinstance(node_output, dict):
-                    continue
-                for msg in node_output.get("messages", []):
+        try:
+            async with asyncio.timeout(120):
+                async for chunk in graph.astream(
+                    {"messages": messages, "system_prompt": system_prompt, "user_id": user_id},
+                    config=graph_config,
+                    stream_mode="messages",
+                ):
+                    msg, metadata = chunk
+                    if metadata.get("langgraph_node") == "tools":
+                        continue  # never yield raw tool results
                     content = msg.content if hasattr(msg, "content") else str(msg)
-                    if not isinstance(content, str) or not content.strip():
+                    # Preserve standalone whitespace in token-level streaming.
+                    if not isinstance(content, str) or not content:
                         continue
-                    # Skip raw JSON tool results that leaked through
                     stripped = content.strip()
                     if stripped.startswith('{"error"') or stripped.startswith('[{'):
                         continue
-                    print(f"[agent] yielding: {content[:80]}")
                     assistant_content += content
                     yield f"data: {json.dumps({'content': content})}\n\n"
-        yield "data: [DONE]\n\n"
+        except Exception as exc:
+            logger.error("Agent stream failed (%s)", type(exc).__name__)
+            yield f"data: {json.dumps({'error': 'The response was interrupted. It has not been confirmed saved.'})}\n\n"
+            return
+        try:
+            await persist_message(thread_id, user_id, "user", user_turn_content)
+            await persist_message(thread_id, user_id, "assistant", assistant_content)
+        except Exception as exc:
+            logger.error("Conversation persistence failed (%s)", type(exc).__name__)
+            yield f"data: {json.dumps({'error': 'Conversation history could not be saved. The response may not be available after reloading.'})}\n\n"
+            return
 
-        print(f"[agent] post-stream: persisting + extracting memory for thread={thread_id}")
-        await persist_message(thread_id, user_id, "user", user_turn_content)
-        await persist_message(thread_id, user_id, "assistant", assistant_content)
-
-        # Mem0 extraction — only after the assistant message is fully
-        # assembled (post-stream), never mid-stream. Awaited directly here
-        # rather than via asyncio.create_task(): by this point the client
-        # has already received the full "data: [DONE]" stream, so this adds
-        # no perceived latency, and — critically — a bare create_task()
-        # scheduled this late has no guaranteed lifetime once the generator
-        # (and the StreamingResponse closing it) finishes; it can be
-        # silently cancelled before it ever runs. Confirmed this was
-        # happening: a direct conflict-resolution test (telling JARVIS a
-        # new fact that should supersede an old one) showed the new fact
-        # never reached Mem0 at all, with no error logged — the task was
-        # being dropped, not failing loudly. Awaiting it here is what
-        # actually guarantees execution.
+        # Extraction remains awaited and non-destructive. DONE confirms the
+        # turn was persisted; failures are reported before stream completion.
         if user_turn_content and assistant_content:
-            await mem0_remember([
+            outcome = await mem0_remember([
                 {"role": "user", "content": user_turn_content},
                 {"role": "assistant", "content": assistant_content},
             ], user_id=user_id)
-            print(f"[agent] post-stream: mem0_remember() returned for thread={thread_id}")
-        else:
-            print(f"[agent] post-stream: skipped mem0_remember (empty user_turn_content or assistant_content)")
+            yield f"data: {json.dumps({'memory_status': outcome['status'], 'detail': outcome['detail']})}\n\n"
+        yield "data: [DONE]\n\n"
 
     return StreamingResponse(stream(), media_type="text/event-stream")
 
@@ -467,9 +452,8 @@ async def health():
 
 @app.get("/test/morning-briefing")
 async def test_morning_briefing():
-    from backend.scheduler import morning_weather_briefing
-    await morning_weather_briefing()
-    return {"status": "done"}
+    # Global jobs are never callable from the public API, even in development.
+    raise HTTPException(404, "Not found")
 
 
 @app.get("/world-state")
@@ -481,7 +465,7 @@ async def get_world_state(user_id: str = Depends(get_current_user)):
 
 
 # TEMPORARY — debug/dev endpoints. Remove before Phase 3.
-@app.get("/debug/context")
+@app.get("/debug/context", dependencies=[Depends(require_development_access)])
 async def debug_context(user_id: str = Depends(get_current_user)):
     from backend.db.postgres import get_supabase
     result = await build_context(
@@ -502,7 +486,7 @@ async def debug_context(user_id: str = Depends(get_current_user)):
     }
 
 
-@app.get("/debug/memories")
+@app.get("/debug/memories", dependencies=[Depends(require_development_access)])
 async def debug_memories(user_id: str = Depends(get_current_user)):
     """
     List all stored Mem0 memories via direct Postgres — development only.
@@ -516,7 +500,7 @@ async def debug_memories(user_id: str = Depends(get_current_user)):
     }
 
 
-@app.delete("/debug/memories")
+@app.delete("/debug/memories", dependencies=[Depends(require_development_access)])
 async def clear_all_memories(user_id: str = Depends(get_current_user)):
     """Wipe all Mem0 memories — use to start fresh."""
     deleted = await mem0_delete_all(user_id)

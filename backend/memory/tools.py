@@ -13,7 +13,7 @@ import asyncio
 from typing import Annotated
 from langchain_core.tools import tool
 from langgraph.prebuilt import InjectedState
-from backend.memory.mem0_client import get_memory, remember
+from backend.memory.mem0_client import get_memory, remember, MemoryWriteResult
 
 
 @tool
@@ -51,7 +51,7 @@ async def search_my_memory(query: str, user_id: Annotated[str, InjectedState("us
 
 
 @tool
-async def save_to_memory(fact: str, user_id: Annotated[str, InjectedState("user_id")]) -> str:
+async def save_to_memory(fact: str, user_id: Annotated[str, InjectedState("user_id")]) -> MemoryWriteResult:
     """
     Save an important fact, preference, goal, or decision to long-term memory.
 
@@ -64,7 +64,8 @@ async def save_to_memory(fact: str, user_id: Annotated[str, InjectedState("user_
     Do NOT use this for person-specific details -- those go in
     relationship_notes via the add_note_for_person tool.
 
-    Always confirm to Clifford when something has been saved.
+    Confirm a save only when status is stored. For no_change, explain that
+    no new memory was confirmed. For failed, explicitly report the failure.
     """
     # Routed through remember() rather than calling get_memory().add()
     # directly, so there's one single write path into Mem0 to reason about
@@ -75,8 +76,4 @@ async def save_to_memory(fact: str, user_id: Annotated[str, InjectedState("user_
     # now, deliberately. Current-state facts that can change (employer,
     # location, etc.) belong in memory_files, not here, precisely because
     # Mem0 has no safe update/supersede mechanism.
-    try:
-        await remember([{"role": "user", "content": fact}], user_id=user_id)
-        return f"Saved to memory: {fact}"
-    except Exception as e:
-        return f"Memory save error: {e}"
+    return await remember([{"role": "user", "content": fact}], user_id=user_id)

@@ -1,5 +1,9 @@
 from datetime import datetime, timezone, timedelta
 from backend.db.postgres import get_supabase
+from backend.ownership import written_row
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 async def evaluate_nudges(world_state: dict, user_id: str) -> list[dict]:
@@ -100,12 +104,12 @@ async def evaluate_nudges(world_state: dict, user_id: str) -> list[dict]:
                 .limit(1) \
                 .execute()
             if not recent.data:
-                db.table("nudge_history").insert({
+                written_row(db.table("nudge_history").insert({
                     **nudge,
                     "delivered_at": now.isoformat(),
-                }).execute()
+                }).execute())
                 inserted.append(nudge)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.error("Nudge persistence failed (%s)", type(exc).__name__)
 
     return inserted
