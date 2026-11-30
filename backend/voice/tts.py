@@ -1,7 +1,7 @@
 """Text-to-speech provider for the voice worker, switchable by environment variable (no code change).
 
     VOICE_TTS_PROVIDER=deepgram            (default)  streaming Aura TTS
-        VOICE_TTS_DEEPGRAM_MODEL           default aura-2-thalia-en   (the voice; pick from the samples)
+        VOICE_TTS_DEEPGRAM_MODEL           default aura-2-orion-en    (chosen by the owner by listening)
     VOICE_TTS_PROVIDER=openai              ONE-VARIABLE ROLLBACK to the previous behaviour
         VOICE_TTS_OPENAI_MODEL             default gpt-4o-mini-tts
         VOICE_TTS_OPENAI_VOICE             default alloy
@@ -15,7 +15,7 @@ import os
 
 from livekit.plugins import deepgram, openai
 
-DEFAULT_DEEPGRAM_MODEL = "aura-2-thalia-en"
+DEFAULT_DEEPGRAM_MODEL = "aura-2-orion-en"
 
 
 def build_tts():

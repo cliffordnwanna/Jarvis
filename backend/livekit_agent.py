@@ -59,6 +59,7 @@ from backend.db.cache import cache_get
 from backend.voice.tool_adapter import get_voice_tools
 from backend.voice.context import build_voice_system_prompt
 from backend.voice.tts import build_tts
+from backend.voice.pronunciation import tts_text_transforms
 from backend.voice.conversation import validate_voice_identity, persist_voice_turn
 from backend.models import CHAT_MODEL
 
@@ -123,6 +124,8 @@ async def entrypoint(ctx: JobContext):
             ),
             llm=openai.LLM(model=CHAT_MODEL),
             tts=build_tts(),  # provider/voice from env (backend/voice/tts.py); VOICE_TTS_PROVIDER=openai is the rollback
+            # Same two SDK default filters as before; VOICE_PRONUNCIATION (default off) adds a name respeller (backend/voice/pronunciation.py).
+            tts_text_transforms=tts_text_transforms(),
             # Silero 1.8.5 durations are seconds; activation_threshold is
             # its supported threshold name. This stack has no noise
             # cancellation beyond Silero VAD.
