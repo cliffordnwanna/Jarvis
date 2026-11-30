@@ -349,7 +349,7 @@ def _dynamic_prompt(state: JarvisState) -> list:
     return [SystemMessage(content=prompt_text)] + state["messages"]
 
 
-def build_graph(checkpointer=None):
+def build_graph(checkpointer=None, tools=None):
     llm = ChatOpenAI(
         model=CHAT_MODEL,
         api_key=os.getenv("OPENAI_API_KEY"),
@@ -359,7 +359,8 @@ def build_graph(checkpointer=None):
         max_retries=1,
     )
 
-    tools = ALL_TOOLS
+    # Default = the full production tool set. The eval endpoint passes a read-only subset.
+    tools = ALL_TOOLS if tools is None else tools
 
     if checkpointer is None:
         from langgraph.checkpoint.memory import MemorySaver

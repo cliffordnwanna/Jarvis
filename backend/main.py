@@ -10,7 +10,7 @@ from typing import Literal
 from uuid import UUID, uuid4
 from fastapi.middleware.cors import CORSMiddleware
 
-from backend.routers import context, nudges, people, goals, memory, llm, briefing, voice, reminders, users, conversations, internal
+from backend.routers import context, nudges, people, goals, memory, llm, briefing, voice, reminders, users, conversations, internal, eval_api
 from backend.scheduler import start_scheduler
 from backend.auth import get_current_user, require_development_access
 from backend.db.cache import cache_get
@@ -52,6 +52,7 @@ app.include_router(reminders.router, prefix="/reminders", tags=["reminders"])
 app.include_router(users.router, prefix="/users", tags=["users"])
 app.include_router(conversations.router, prefix="/conversations", tags=["conversations"])
 app.include_router(internal.router, prefix="/internal", tags=["internal"])
+app.include_router(eval_api.router, prefix="/internal/eval", tags=["eval"])
 
 
 from fastapi import Request
@@ -246,24 +247,10 @@ class AgentInput(BaseModel):
         return self
 
 
-@app.post("/agent")
-async def agent_endpoint(body: AgentInput, background_tasks: BackgroundTasks, user_id: str = Depends(get_current_user)):
-    raw_messages = [message.model_dump() for message in body.messages]
-    thread_id = str(body.thread_id or uuid4())
-    is_first_message = await get_or_create_conversation(thread_id, user_id)
-    graph_config = await owned_graph_config(app.state.graph, thread_id, user_id)
-
-    # The checkpointer owns conversation history for this thread — only the
-    # newest user message needs to go to the graph; LangGraph replays the
-    # rest from Postgres via thread_id. prepare_messages()'s summarization
-    # logic operated on a full client-sent array, which no longer applies
-    # here; it's left in place but unused by this endpoint.
-    user_turn = raw_messages[-1] if raw_messages else None
-    messages = [user_turn] if user_turn else []
-
-    if is_first_message and user_turn and user_turn.get("content"):
-        background_tasks.add_task(_update_title_async, thread_id, user_id, user_turn["content"])
-
+async def build_turn_system_prompt(user_id: str, thread_id: str, user_turn_content: str):
+    """Everything the /agent endpoint injects into the system prompt (world state, profile, active-conversation
+    summary, layered context). Moved out of agent_endpoint unchanged so the eval endpoint uses the exact
+    production prompt. Returns (system_prompt, context_result)."""
     from datetime import datetime, timezone, timedelta
     from zoneinfo import ZoneInfo
 
@@ -393,7 +380,6 @@ async def agent_endpoint(body: AgentInput, background_tasks: BackgroundTasks, us
                      + name_line + home_line + work_line) or None
     world_state_text = (conversation_context + world_context) or None
 
-    user_turn_content = user_turn.get("content", "") if user_turn else ""
 
     from backend.db.postgres import get_supabase
     context_result = await build_context(
@@ -406,6 +392,29 @@ async def agent_endpoint(body: AgentInput, background_tasks: BackgroundTasks, us
         world_state_text=world_state_text,
     )
     system_prompt = context_result.text
+    return system_prompt, context_result
+
+
+@app.post("/agent")
+async def agent_endpoint(body: AgentInput, background_tasks: BackgroundTasks, user_id: str = Depends(get_current_user)):
+    raw_messages = [message.model_dump() for message in body.messages]
+    thread_id = str(body.thread_id or uuid4())
+    is_first_message = await get_or_create_conversation(thread_id, user_id)
+    graph_config = await owned_graph_config(app.state.graph, thread_id, user_id)
+
+    # The checkpointer owns conversation history for this thread — only the
+    # newest user message needs to go to the graph; LangGraph replays the
+    # rest from Postgres via thread_id. prepare_messages()'s summarization
+    # logic operated on a full client-sent array, which no longer applies
+    # here; it's left in place but unused by this endpoint.
+    user_turn = raw_messages[-1] if raw_messages else None
+    messages = [user_turn] if user_turn else []
+
+    if is_first_message and user_turn and user_turn.get("content"):
+        background_tasks.add_task(_update_title_async, thread_id, user_id, user_turn["content"])
+
+    user_turn_content = user_turn.get("content", "") if user_turn else ""
+    system_prompt, context_result = await build_turn_system_prompt(user_id, thread_id, user_turn_content)
 
     async def stream():
         graph = app.state.graph

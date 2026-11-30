@@ -1,0 +1,146 @@
+"""Eval-only endpoint: runs the REAL production agent path for one fixed user and returns the answer plus what
+was retrieved, so retrieval and answers can be scored. Never writes.
+
+Safety:
+  * Disabled (401) unless EVAL_SECRET (>= 24 chars) AND EVAL_USER_ID are set. Remove the env var to switch it off.
+  * Bearer EVAL_SECRET, constant-time compare. Not a user API: no user JWT is accepted.
+  * Write tools are NOT given to the agent; nothing is persisted (in-memory checkpointer, random thread id,
+    no conversation row, no Mem0 extraction).
+  * Returned snippets mask long digit runs (phone numbers).
+"""
+import asyncio
+import hmac
+import logging
+import os
+import re
+import time
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, Depends, Header, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+
+logger = logging.getLogger(__name__)
+router = APIRouter()
+
+# Everything that can change stored data or trigger side effects. The agent never sees these in eval mode.
+WRITE_TOOLS = {
+    "send_nudge", "manage_goal", "add_person", "add_note_for_person", "update_person_tool",
+    "set_named_location", "create_reminder", "save_to_memory", "update_memory_file_tool",
+    "append_to_memory_file_tool", "create_memory_file_tool",
+}
+_graph = None
+
+
+class EvalTurn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: str = Field(pattern="^(user|assistant)$")
+    content: str = Field(min_length=1, max_length=2000)
+
+
+class EvalAsk(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    question: str = Field(min_length=1, max_length=500)
+    history: list[EvalTurn] = Field(default_factory=list, max_length=6)
+
+
+def _mask(text: str, limit: int) -> str:
+    text = re.sub(r"\d{7,}", "<digits>", re.sub(r"\s+", " ", text or ""))
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _authorize(authorization: str | None) -> str:
+    secret = os.getenv("EVAL_SECRET", "")
+    user_id = os.getenv("EVAL_USER_ID", "")
+    supplied = (authorization or "").removeprefix("Bearer ").strip()
+    if len(secret) < 24 or not user_id or not hmac.compare_digest(supplied.encode(), secret.encode()):
+        raise HTTPException(401, "Unauthorized")
+    try:
+        return str(UUID(user_id))
+    except ValueError:
+        raise HTTPException(503, "Eval user not configured") from None
+
+
+def eval_tools() -> list:
+    from backend.agent import ALL_TOOLS
+    return [t for t in ALL_TOOLS if t.name not in WRITE_TOOLS]
+
+
+def _get_graph():
+    global _graph
+    if _graph is None:
+        from langgraph.checkpoint.memory import MemorySaver
+        from backend.agent import build_graph
+        _graph = build_graph(checkpointer=MemorySaver(), tools=eval_tools())
+    return _graph
+
+
+async def _mem0_hits(question: str, user_id: str) -> list[dict]:
+    """Same search the context builder runs (top_k=5, filtered to the user), with ids and scores."""
+    from backend.memory.mem0_client import get_memory
+
+    def _search():
+        return get_memory().search(question, filters={"user_id": user_id}, top_k=5)
+
+    try:
+        rows = (await asyncio.get_event_loop().run_in_executor(None, _search)).get("results", [])
+    except Exception as exc:
+        logger.error("eval mem0 search failed (%s)", type(exc).__name__)
+        return []
+    return [{"id": str(r.get("id"))[:8], "score": round(float(r.get("score") or 0), 3),
+             "text": _mask(r.get("memory", ""), 200)} for r in rows]
+
+
+async def _run_agent(question: str, history: list[dict], user_id: str, system_prompt: str) -> dict:
+    graph = _get_graph()
+    thread_id = str(uuid4())
+    messages = [{"role": h["role"], "content": h["content"]} for h in history] + [{"role": "user", "content": question}]
+    result = await asyncio.wait_for(graph.ainvoke(
+        {"messages": messages, "system_prompt": system_prompt, "user_id": user_id},
+        config={"configurable": {"thread_id": thread_id, "user_id": user_id}, "recursion_limit": 16},
+    ), timeout=90)
+    answer, tools, tokens_in, tokens_out, cached = "", [], 0, 0, 0
+    pending = {}
+    for m in result["messages"]:
+        kind = m.__class__.__name__
+        if kind == "AIMessage":
+            usage = getattr(m, "usage_metadata", None) or {}
+            tokens_in += usage.get("input_tokens", 0)
+            tokens_out += usage.get("output_tokens", 0)
+            cached += (usage.get("input_token_details") or {}).get("cache_read", 0)
+            for call in getattr(m, "tool_calls", None) or []:
+                entry = {"name": call["name"], "output": ""}
+                tools.append(entry)
+                pending[call["id"]] = entry
+            if isinstance(m.content, str) and m.content.strip():
+                answer = m.content
+        elif kind == "ToolMessage":
+            entry = pending.get(getattr(m, "tool_call_id", None))
+            if entry is not None:
+                entry["output"] = _mask(str(m.content), 700)
+    return {"answer": answer, "tools": tools, "usage": {"input": tokens_in, "output": tokens_out, "cached": cached}}
+
+
+def _authorize_dep(authorization: str | None = Header(default=None)) -> str:
+    # As a dependency, auth runs BEFORE request-body validation (an unauthenticated empty body gets 401, not 422).
+    return _authorize(authorization)
+
+
+@router.post("/ask")
+async def ask(body: EvalAsk, user_id: str = Depends(_authorize_dep)):
+    from backend import main as app_main  # lazy: main imports this router
+    started = time.perf_counter()
+    thread_id = str(uuid4())
+    system_prompt, context = await app_main.build_turn_system_prompt(user_id, thread_id, body.question)
+    hits, run = await asyncio.gather(
+        _mem0_hits(body.question, user_id),
+        _run_agent(body.question, [h.model_dump() for h in body.history], user_id, system_prompt),
+    )
+    return {
+        "answer": run["answer"],
+        "mem0_hits": hits,
+        "tools": run["tools"],
+        "context_tokens": context.total_tokens,
+        "usage": run["usage"],
+        "latency_ms": int((time.perf_counter() - started) * 1000),
+        "tools_offered": len(eval_tools()),
+    }

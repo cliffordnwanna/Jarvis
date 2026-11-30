@@ -1,0 +1,68 @@
+import os
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import httpx
+
+from backend.middleware import rate_limit
+from backend.routers import eval_api
+from backend.tests.support import main
+
+SECRET = "e" * 32
+USER = "00000000-0000-4000-8000-0000000000e1"
+
+
+class EvalEndpointTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        rate_limit._request_counts.clear()
+        self.client = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=main.app, raise_app_exceptions=False), base_url="http://offline.invalid")
+        self.addAsyncCleanup(self.client.aclose)
+
+    def _env(self, **values):
+        return patch.dict(os.environ, values, clear=False)
+
+    async def _ask(self, token=SECRET, question="who is my sister?"):
+        headers = {"Authorization": f"Bearer {token}"} if token is not None else {}
+        return await self.client.post("/internal/eval/ask", json={"question": question}, headers=headers)
+
+    async def test_disabled_unless_both_env_vars_set(self):
+        with self._env(EVAL_SECRET="", EVAL_USER_ID=USER):
+            self.assertEqual((await self._ask()).status_code, 401)
+        with self._env(EVAL_SECRET=SECRET, EVAL_USER_ID=""):
+            self.assertEqual((await self._ask()).status_code, 401)
+
+    async def test_wrong_or_missing_secret_rejected_and_nothing_runs(self):
+        run = AsyncMock()
+        with self._env(EVAL_SECRET=SECRET, EVAL_USER_ID=USER), patch.object(eval_api, "_run_agent", run):
+            self.assertEqual((await self._ask(token="nope")).status_code, 401)
+            self.assertEqual((await self._ask(token=None)).status_code, 401)
+            self.assertEqual((await self._ask(token="eyJ.user.jwt")).status_code, 401)
+        run.assert_not_awaited()
+
+    async def test_write_tools_are_never_offered(self):
+        from backend.agent import ALL_TOOLS
+        names = {t.name for t in ALL_TOOLS}
+        self.assertTrue(eval_api.WRITE_TOOLS <= names, "WRITE_TOOLS names drifted from the real tool names")
+        offered = {t.name for t in eval_api.eval_tools()}
+        self.assertFalse(offered & eval_api.WRITE_TOOLS)
+        self.assertIn("search_my_memory", offered)  # read tools stay available
+
+    async def test_happy_path_returns_answer_hits_and_tools_without_persisting(self):
+        fake_ctx = SimpleNamespace(total_tokens=1234)
+        with self._env(EVAL_SECRET=SECRET, EVAL_USER_ID=USER), \
+             patch.object(main, "build_turn_system_prompt", AsyncMock(return_value=("PROMPT", fake_ctx))), \
+             patch.object(eval_api, "_mem0_hits", AsyncMock(return_value=[{"id": "abc12345", "score": 0.5, "text": "hit"}])), \
+             patch.object(eval_api, "_run_agent", AsyncMock(return_value={"answer": "Cherry", "tools": [], "usage": {"input": 1, "output": 1, "cached": 0}})) as run:
+            r = await self._ask()
+        self.assertEqual(r.status_code, 200)
+        body = r.json()
+        self.assertEqual(body["answer"], "Cherry")
+        self.assertEqual(body["context_tokens"], 1234)
+        self.assertEqual(body["mem0_hits"][0]["id"], "abc12345")
+        self.assertEqual(run.await_args.args[2], USER)  # always the configured eval user, never request-supplied
+
+    def test_snippets_mask_long_digit_runs(self):
+        self.assertNotIn("09012345678", eval_api._mask("call 09012345678 now", 100))
+        self.assertIn("<digits>", eval_api._mask("call 09012345678 now", 100))

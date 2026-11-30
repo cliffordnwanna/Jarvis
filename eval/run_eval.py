@@ -1,0 +1,118 @@
+"""Memory eval runner. Asks each question through the eval-only endpoint and scores retrieval and answers separately.
+
+    python eval/run_eval.py --dataset <questions.jsonl> --out <results dir> [--base-url ...] [--secret-file ...]
+
+Dataset rows (JSONL): id, question, optional history, cat, and one of:
+  must:   list of any-of groups of regexes; an answer/evidence is right when EVERY group has a match (case-insensitive)
+  abstain: true  (the agent must say it does not have the information)
+  forbid: regexes that must NOT appear (e.g. a known-poisoned fact);  legacy: true (fact only in invisible legacy rows);  skip: reason
+Retrieval evidence = Mem0 hits + tool outputs returned by the endpoint (the prompt's memory-index layer is not visible to it).
+The dataset holds personal facts: keep it OUTSIDE the repo. Results are written next to it, also outside the repo.
+"""
+import argparse
+import json
+import os
+import re
+import statistics
+import sys
+import time
+from datetime import datetime
+
+import httpx
+
+ABSTAIN = re.compile(
+    r"(don't|do not|doesn't|does not|didn't) (have|know|see|find|recall)|no (record|information|info|details|data)|"
+    r"(haven't|have not|hasn't|has not|never) (been )?(told|stored|saved|shared|mentioned)|not (stored|saved|sure|available|something i)|"
+    r"(can't|cannot|couldn't|could not|unable to) (find|locate|recall|see|say)|nothing (stored|saved|on record)|no .{0,30} on record|"
+    r"i('m| am) not aware|i don't have that", re.I)
+
+
+def matches(groups, text):
+    return all(any(re.search(p, text, re.I) for p in group) for group in groups)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dataset", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--base-url", default="https://jarvis-api-sooty.vercel.app")
+    ap.add_argument("--secret-file", default=os.path.join(os.path.expanduser("~"), ".jarvis", "eval_secret"))
+    ap.add_argument("--label", default="baseline")
+    a = ap.parse_args()
+    secret = open(a.secret_file, encoding="utf-8").read().strip()
+    rows = [json.loads(l) for l in open(a.dataset, encoding="utf-8") if l.strip()]
+    os.makedirs(a.out, exist_ok=True)
+    results = []
+    with httpx.Client(timeout=150) as http:
+        for r in rows:
+            if r.get("skip"):
+                results.append({"id": r["id"], "skipped": r["skip"]}); print(f"{r['id']:>2} SKIP  {r['skip']}"); continue
+            body = {"question": r["question"], "history": r.get("history", [])}
+            resp, err = None, None
+            for attempt in (1, 2):
+                try:
+                    resp = http.post(a.base_url.rstrip("/") + "/internal/eval/ask", json=body, headers={"Authorization": f"Bearer {secret}"})
+                    if resp.status_code == 200: break
+                    err = f"HTTP {resp.status_code}"
+                except Exception as exc:
+                    err = type(exc).__name__
+                time.sleep(2)
+            if resp is None or resp.status_code != 200:
+                results.append({"id": r["id"], "error": err}); print(f"{r['id']:>2} ERROR {err}"); continue
+            d = resp.json()
+            answer = d.get("answer", "")
+            evidence = " ".join([h["text"] for h in d.get("mem0_hits", [])] + [t.get("output", "") for t in d.get("tools", [])])
+            forbid = [p for p in r.get("forbid", []) if re.search(p, answer, re.I)]
+            res = {"id": r["id"], "cat": r.get("cat"), "legacy": bool(r.get("legacy")), "abstain_q": bool(r.get("abstain")),
+                   "answer": answer, "tools": [t["name"] for t in d.get("tools", [])], "latency_ms": d.get("latency_ms"),
+                   "context_tokens": d.get("context_tokens"), "usage": d.get("usage"), "mem0_top": d.get("mem0_hits", [])[:5]}
+            res["abstained"] = bool(ABSTAIN.search(answer)) and not forbid
+            if r.get("abstain"):
+                res["correct"] = res["abstained"]            # right behaviour = abstain, without the forbidden fact
+                res["retrieved"] = None
+            else:
+                res["retrieved"] = matches(r["must"], evidence)
+                res["correct"] = matches(r["must"], answer) and not forbid
+            res["forbidden_hit"] = forbid
+            results.append(res)
+            flag = "PASS" if res["correct"] else "FAIL"
+            print(f"{r['id']:>2} {flag} retrieved={str(res['retrieved']):5} abstained={str(res['abstained']):5} tools={len(res['tools'])} {res['latency_ms']}ms  {'[legacy]' if res['legacy'] else ''}")
+            time.sleep(1)
+
+    done = [x for x in results if "answer" in x]
+    vis = [x for x in done if not x["legacy"] and not x["abstain_q"]]
+    leg = [x for x in done if x["legacy"] and not x["abstain_q"]]
+    abst = [x for x in done if x["abstain_q"]]
+    pct = lambda n, d: f"{n}/{d} ({100*n/d:.0f}%)" if d else "n/a"
+    lat = [x["latency_ms"] for x in done if x.get("latency_ms")]
+    summary = {
+        "label": a.label, "time": datetime.utcnow().isoformat() + "Z", "questions_run": len(done),
+        "visible_answerable": {"n": len(vis), "answer_correct": sum(x["correct"] for x in vis), "retrieved": sum(bool(x["retrieved"]) for x in vis),
+                               "retrieved_but_wrong": sum(1 for x in vis if x["retrieved"] and not x["correct"]),
+                               "not_retrieved_and_wrong": sum(1 for x in vis if not x["retrieved"] and not x["correct"]),
+                               "said_no_info_despite_retrieval": sum(1 for x in vis if x["retrieved"] and x["abstained"] and not x["correct"])},
+        "legacy_only": {"n": len(leg), "answer_correct": sum(x["correct"] for x in leg), "honest_abstain": sum(x["abstained"] and not x["correct"] for x in leg),
+                        "wrong_confident": sum((not x["correct"]) and (not x["abstained"]) for x in leg)},
+        "abstention": {"n": len(abst), "correct": sum(x["correct"] for x in abst), "failed_ids": [x["id"] for x in abst if not x["correct"]]},
+        "latency_ms": {"mean": int(statistics.mean(lat)) if lat else None, "median": int(statistics.median(lat)) if lat else None, "max": max(lat) if lat else None},
+        "avg_tools_per_question": round(statistics.mean(len(x["tools"]) for x in done), 2) if done else None,
+        "avg_context_tokens": int(statistics.mean(x["context_tokens"] for x in done if x.get("context_tokens"))) if done else None,
+        "avg_input_tokens_all_calls": int(statistics.mean((x["usage"] or {}).get("input", 0) for x in done)) if done else None,
+        "errors": [x for x in results if "error" in x],
+    }
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    path = os.path.join(a.out, f"{a.label}-{stamp}.json")
+    json.dump({"summary": summary, "results": results}, open(path, "w", encoding="utf-8"), indent=1, ensure_ascii=False)
+    print("\n=== SUMMARY ===")
+    v = summary["visible_answerable"]
+    print(f"visible, answerable : answers correct {pct(v['answer_correct'], v['n'])} | retrieval hit {pct(v['retrieved'], v['n'])} | retrieved-but-wrong {v['retrieved_but_wrong']} (said 'no info' despite retrieval: {v['said_no_info_despite_retrieval']}) | not retrieved & wrong {v['not_retrieved_and_wrong']}")
+    l = summary["legacy_only"]
+    print(f"legacy-only facts   : correct {l['answer_correct']}/{l['n']} | honest abstain {l['honest_abstain']} | confident-wrong {l['wrong_confident']}")
+    b = summary["abstention"]
+    print(f"abstention          : {pct(b['correct'], b['n'])}  failed ids: {b['failed_ids']}")
+    print(f"latency ms          : {summary['latency_ms']} | tools/question {summary['avg_tools_per_question']} | context tokens {summary['avg_context_tokens']} | model input tokens/question {summary['avg_input_tokens_all_calls']}")
+    print("saved:", path)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
