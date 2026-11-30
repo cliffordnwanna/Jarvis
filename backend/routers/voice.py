@@ -14,6 +14,7 @@ router = APIRouter()
 @router.get("/token")
 async def get_livekit_token(
     conversation_id: UUID | None = None,
+    ptt: bool = False,
     user_id: str = Depends(get_current_user),
 ):
     """
@@ -52,6 +53,8 @@ async def get_livekit_token(
         .with_metadata(json.dumps({
             "user_id": user_id,
             "conversation_id": resolved_conversation_id,
+            # Push-to-talk mode, requested by the page; the worker reads it so both sides always agree.
+            "ptt": bool(ptt),
         }))
         .with_grants(VideoGrants(
             room_join=True,

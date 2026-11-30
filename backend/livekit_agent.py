@@ -45,6 +45,7 @@ derail this phase.
 import os
 import asyncio
 import logging
+import time
 from dotenv import load_dotenv
 load_dotenv()
 
@@ -58,6 +59,7 @@ from backend.db.postgres import get_supabase
 from backend.db.cache import cache_get
 from backend.voice.tool_adapter import get_voice_tools
 from backend.voice.context import build_voice_system_prompt, shared_context_texts
+from backend.voice.ptt import IdleWatchdog, PttController, idle_seconds, parse_control, ptt_allowed
 from backend.voice.tts import build_tts
 from backend.voice.pronunciation import tts_text_transforms
 from backend.voice.conversation import validate_voice_identity, persist_voice_turn, load_voice_history
@@ -109,6 +111,12 @@ async def entrypoint(ctx: JobContext):
         user_id, conversation_id = await asyncio.to_thread(
             validate_voice_identity, ctx.room.name, participant.identity, participant.metadata,
         )
+
+        # Push-to-talk is requested by the page through the token metadata, so page and worker always agree.
+        try:
+            ptt_mode = bool(json.loads(participant.metadata).get("ptt")) and ptt_allowed()
+        except (TypeError, ValueError, AttributeError):
+            ptt_mode = False
 
         shared = await shared_context_texts(user_id)
         system_prompt = await build_voice_system_prompt(user_id, shared=shared)
@@ -165,6 +173,8 @@ async def entrypoint(ctx: JobContext):
             # __annotations__.
             turn_handling=TurnHandlingOptions(
                 interruption=InterruptionOptions(enabled=True, mode="vad"),
+                # Push-to-talk: the turn ends only when the page says "end" (commit_user_turn).
+                **({"turn_detection": "manual"} if ptt_mode else {}),
             ),
         )
 
@@ -289,7 +299,48 @@ async def entrypoint(ctx: JobContext):
             logger.info("[voice-metrics] tools_executed names=%s", [c.name for c in event.function_calls])
 
         await session.start(room=ctx.room, agent=agent)
-        logger.info("[livekit] Session started; waiting for user input")
+        logger.info("[livekit] Session started; waiting for user input (ptt=%s)", ptt_mode)
+
+        # ---- Push-to-talk and idle auto-disconnect (backend/voice/ptt.py) ----
+        async def _on_idle():
+            logger.info("[livekit] idle for %ss: leaving the room", idle_seconds())
+            await _publish_control({"type": "idle_disconnect"})
+            await session.aclose()
+            ctx.shutdown(reason="idle")
+
+        async def _publish_control(payload: dict) -> None:
+            try:
+                await ctx.room.local_participant.publish_data(json.dumps(payload).encode(), reliable=True)
+            except Exception:
+                logger.exception("[livekit] control publish failed")
+
+        watchdog = IdleWatchdog(
+            idle_seconds(), _on_idle,
+            busy=lambda: session.agent_state in ("thinking", "speaking") or session.user_state == "speaking",
+        )
+        watchdog.start()
+        async def _stop_watchdog():
+            watchdog.stop()
+
+        ctx.add_shutdown_callback(_stop_watchdog)
+        session.on("user_state_changed", lambda _e: watchdog.touch())
+        session.on("agent_state_changed", lambda _e: watchdog.touch())
+
+        if ptt_mode:
+            ptt = PttController(session, on_activity=watchdog.touch)
+            ptt.mute()                    # nothing is transcribed until the button is held
+
+            def _on_data(packet):
+                if packet.participant is None or packet.participant.identity != user_id:
+                    return                # only the owner of this room can drive the turn
+                state = parse_control(packet.data)
+                if state is None:
+                    return
+                if state == "end":
+                    marks["user_stopped"] = time.time()   # release = end of the user's turn, for time_to_first_audio
+                asyncio.create_task(ptt.handle(state))
+
+            ctx.room.on("data_received", _on_data)
 
     except Exception as e:
         logger.error(f"[livekit] Entrypoint crashed: {e}", exc_info=True)
