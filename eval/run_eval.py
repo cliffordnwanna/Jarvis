@@ -24,10 +24,16 @@ ABSTAIN = re.compile(
     r"(don't|do not|doesn't|does not|didn't) (have|know|see|find|recall)|no (record|information|info|details|data)|"
     r"(haven't|have not|hasn't|has not|never) (been )?(told|stored|saved|shared|mentioned)|not (stored|saved|sure|available|something i)|"
     r"(can't|cannot|couldn't|could not|unable to) (find|locate|recall|see|say)|nothing (stored|saved|on record)|no .{0,30} on record|"
-    r"i('m| am) not aware|i don't have that", re.I)
+    r"i('m| am) not aware|i don't have that|(isn't|is not|aren't|are not|wasn't) (in|on|stored|saved|recorded)( in)?( my| your)? ?(notes|memory|memories|record|records)?|not in my (notes|memory|memories|records)", re.I)
+
+
+def norm(text):
+    """Models emit typographic apostrophes (I don’t); patterns use straight ones. Normalise before matching."""
+    return (text or "").replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
 
 
 def matches(groups, text):
+    text = norm(text)
     return all(any(re.search(p, text, re.I) for p in group) for group in groups)
 
 
@@ -40,7 +46,7 @@ def main():
     ap.add_argument("--label", default="baseline")
     a = ap.parse_args()
     secret = open(a.secret_file, encoding="utf-8").read().strip()
-    rows = [json.loads(l) for l in open(a.dataset, encoding="utf-8") if l.strip()]
+    rows = [json.loads(l) for l in open(a.dataset, encoding="utf-8-sig") if l.strip()]
     os.makedirs(a.out, exist_ok=True)
     results = []
     with httpx.Client(timeout=150) as http:
@@ -62,11 +68,12 @@ def main():
             d = resp.json()
             answer = d.get("answer", "")
             evidence = " ".join([h["text"] for h in d.get("mem0_hits", [])] + [t.get("output", "") for t in d.get("tools", [])])
-            forbid = [p for p in r.get("forbid", []) if re.search(p, answer, re.I)]
+            answer_n = norm(answer)
+            forbid = [p for p in r.get("forbid", []) if re.search(p, answer_n, re.I)]
             res = {"id": r["id"], "cat": r.get("cat"), "legacy": bool(r.get("legacy")), "abstain_q": bool(r.get("abstain")),
                    "answer": answer, "tools": [t["name"] for t in d.get("tools", [])], "latency_ms": d.get("latency_ms"),
                    "context_tokens": d.get("context_tokens"), "usage": d.get("usage"), "mem0_top": d.get("mem0_hits", [])[:5]}
-            res["abstained"] = bool(ABSTAIN.search(answer)) and not forbid
+            res["abstained"] = bool(ABSTAIN.search(answer_n)) and not forbid
             if r.get("abstain"):
                 res["correct"] = res["abstained"]            # right behaviour = abstain, without the forbidden fact
                 res["retrieved"] = None
