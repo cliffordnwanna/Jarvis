@@ -22,6 +22,18 @@ abstention pattern in `eval/run_eval.py` does not match that wording, so criteri
 | Run 2 | 1-5 | 6 missed (web guesses + legacy rows under the wrong user id) |
 | Run 3 | 1, 2, 4, 5 | 3 missed (Q38 phrasing, see above); 6 missed (Atlas web lookup, 3 of 3 passes) |
 
+## Changes after Run 3 (a full Run 4 must be read with these in mind)
+Bundled on purpose, each aimed at a different failing question; the dev subsets show which one moved.
+1. Prompt rule (52 tokens): own people/projects with nothing in memory -> "not recorded", no web search unless asked (Atlas, Q26).
+2. Data: Mem0 row "User's name is Mark Anthony" deleted; 17 legacy rows re-keyed from user id `clifford` to the real user id; 3 stale
+   Abuja rows deleted (all backed up outside the repo). 5 rows held pending owner answers; 7 excluded by rule.
+   Effect: Q18, Q26, Q27 are no longer "legacy-only" in practice, they are answerable from memory. Q28 and Q29 remain honest abstentions.
+3. Dev subsets (Q1, Q12, Q38 + all legacy-flagged rows, 3 passes each, about $0.04 per pass):
+   - before re-key (Atlas rule only, 3 valid passes): Atlas clean in 2 of 3 (one pass still web-searched but said "I don't have a record that
+     this is your Atlas"); before the rule it was web-misattributed in 3 of 3.
+   - after re-key: Q1, Q12, Q18, Q26, Q27, Q35, Q38 correct in 3 of 3; Q28 and Q29 honest abstentions in 3 of 3; 0 failed attempts.
+   Note: a Vercel function stalled for about 10 minutes mid-session; one pass was voided (7 timeouts) and rerun as `dev1-pass1b`.
+
 ## Cost control (added after Run 3)
 Measured over all 15 result files (465 answers): 6.12M input tokens (4.05M cached), 27.9k output tokens, about $2 in total,
 roughly $0.17 per full 40-question pass at the published gpt-5.4-mini rates. `eval/run_eval.py` now has `--ids`, `--legacy`,
