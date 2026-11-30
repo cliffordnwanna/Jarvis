@@ -2,6 +2,13 @@
 
     python eval/run_eval.py --dataset <questions.jsonl> --out <results dir> [--base-url ...] [--secret-file ...]
 
+Cost control (the dataset itself is frozen and is never edited):
+  --ids 1,12,26   run only these question ids          --legacy   add every row marked legacy
+  --subset N      run N evenly spaced questions (deterministic)       (selectors combine; none = all questions)
+  --max-usd 1.00  stop and save when the ESTIMATED model cost of this run reaches the cap (default 1.00; 0 = no cap)
+  Estimate = usage tokens x price per 1M (env PRICE_IN/PRICE_CACHED/PRICE_OUT, defaults 0.75/0.075/4.50 = published gpt-5.4-mini
+  rates); it counts the agent's model calls only. Retries are counted and reported in the summary.
+
 Dataset rows (JSONL): id, question, optional history, cat, and one of:
   must:   list of any-of groups of regexes; an answer/evidence is right when EVERY group has a match (case-insensitive)
   abstain: true  (the agent must say it does not have the information)
@@ -37,6 +44,24 @@ def matches(groups, text):
     return all(any(re.search(p, text, re.I) for p in group) for group in groups)
 
 
+def estimate_usd(usage):
+    """Estimated model cost of one answer from its token usage (cached input is billed at the cached rate)."""
+    p_in, p_c, p_out = (float(os.getenv(k, d)) for k, d in (("PRICE_IN", "0.75"), ("PRICE_CACHED", "0.075"), ("PRICE_OUT", "4.50")))
+    inp, cached, out = usage.get("input", 0), usage.get("cached", 0), usage.get("output", 0)
+    return ((inp - cached) * p_in + cached * p_c + out * p_out) / 1_000_000
+
+
+def select_rows(rows, ids, legacy, subset):
+    """Pick a subset without touching the dataset. ids + legacy select explicitly; subset N picks N evenly spaced rows."""
+    wanted = {int(i) for i in ids.split(",") if i.strip()}
+    if wanted or legacy:
+        rows = [r for r in rows if r["id"] in wanted or (legacy and r.get("legacy"))]
+    if subset and 0 < subset < len(rows):
+        step = len(rows) / subset
+        rows = [rows[int(i * step)] for i in range(subset)]
+    return rows
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dataset", required=True)
@@ -44,17 +69,26 @@ def main():
     ap.add_argument("--base-url", default="https://jarvis-api-sooty.vercel.app")
     ap.add_argument("--secret-file", default=os.path.join(os.path.expanduser("~"), ".jarvis", "eval_secret"))
     ap.add_argument("--label", default="baseline")
+    ap.add_argument("--ids", default="")
+    ap.add_argument("--legacy", action="store_true")
+    ap.add_argument("--subset", type=int, default=0)
+    ap.add_argument("--max-usd", type=float, default=1.00)
     a = ap.parse_args()
     secret = open(a.secret_file, encoding="utf-8").read().strip()
     rows = [json.loads(l) for l in open(a.dataset, encoding="utf-8-sig") if l.strip()]
+    rows = select_rows(rows, a.ids, a.legacy, a.subset)
     os.makedirs(a.out, exist_ok=True)
     results = []
+    retries, spent = 0, 0.0
+    print(f"running {len(rows)} question(s); cost cap ${a.max_usd:.2f} (estimate)")
     with httpx.Client(timeout=150) as http:
         for r in rows:
             if r.get("skip"):
                 results.append({"id": r["id"], "skipped": r["skip"]}); print(f"{r['id']:>2} SKIP  {r['skip']}"); continue
             body = {"question": r["question"], "history": r.get("history", [])}
             resp, err = None, None
+            if a.max_usd and spent >= a.max_usd:
+                print(f"COST CAP reached (${spent:.3f} >= ${a.max_usd:.2f}): stopping early"); break
             for attempt in (1, 2):
                 try:
                     resp = http.post(a.base_url.rstrip("/") + "/internal/eval/ask", json=body, headers={"Authorization": f"Bearer {secret}"})
@@ -62,10 +96,12 @@ def main():
                     err = f"HTTP {resp.status_code}"
                 except Exception as exc:
                     err = type(exc).__name__
+                retries += 1                      # every failed attempt (a server may still have spent tokens on it)
                 time.sleep(2)
             if resp is None or resp.status_code != 200:
                 results.append({"id": r["id"], "error": err}); print(f"{r['id']:>2} ERROR {err}"); continue
             d = resp.json()
+            spent += estimate_usd(d.get("usage") or {})
             answer = d.get("answer", "")
             evidence = " ".join([h["text"] for h in d.get("mem0_hits", [])] + [t.get("output", "") for t in d.get("tools", [])])
             answer_n = norm(answer)
@@ -106,6 +142,7 @@ def main():
         "avg_context_tokens": int(statistics.mean(x["context_tokens"] for x in done if x.get("context_tokens"))) if done else None,
         "avg_input_tokens_all_calls": int(statistics.mean((x["usage"] or {}).get("input", 0) for x in done)) if done else None,
         "errors": [x for x in results if "error" in x],
+        "failed_attempts": retries, "estimated_usd": round(spent, 4), "cost_cap_usd": a.max_usd,
     }
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     path = os.path.join(a.out, f"{a.label}-{stamp}.json")
