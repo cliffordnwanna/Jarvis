@@ -50,6 +50,7 @@ load_dotenv()
 
 from livekit import agents
 from livekit.agents import AgentSession, Agent, JobContext, WorkerOptions, TurnHandlingOptions, cli
+from livekit.agents import stt as lk_stt
 from livekit.agents.voice.turn import InterruptionOptions
 from livekit.plugins import deepgram, openai, silero
 
@@ -62,6 +63,23 @@ from backend.models import CHAT_MODEL
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
+
+
+class JarvisVoiceAgent(Agent):
+    """Same agent as before; the only difference is that it logs speech-to-text confidence."""
+
+    async def stt_node(self, audio, model_settings):
+        # Pass every speech event through untouched; just record how sure Deepgram was about each final
+        # transcript. Numbers and lengths only: the transcript text itself is never logged here.
+        async for event in Agent.default.stt_node(self, audio, model_settings):
+            try:
+                if getattr(event, "type", None) == lk_stt.SpeechEventType.FINAL_TRANSCRIPT and event.alternatives:
+                    alt = event.alternatives[0]
+                    logger.info("[voice-metrics] stt_final confidence=%.2f speaker=%s chars=%d language=%s",
+                                alt.confidence or 0.0, alt.speaker_id, len(alt.text or ""), alt.language)
+            except Exception:
+                logger.exception("[voice-metrics] stt confidence logging failed")
+            yield event
 
 
 async def entrypoint(ctx: JobContext):
@@ -79,7 +97,7 @@ async def entrypoint(ctx: JobContext):
         logger.info(f"[livekit] System prompt built: {len(system_prompt)} chars")
 
         tools = get_voice_tools(user_id)
-        agent = Agent(instructions=system_prompt, tools=tools)
+        agent = JarvisVoiceAgent(instructions=system_prompt, tools=tools)
 
         session = AgentSession(
             stt=deepgram.STT(
@@ -124,10 +142,10 @@ async def entrypoint(ctx: JobContext):
 
         transcript_publish_lock = asyncio.Lock()
 
-        async def _publish_transcript(transcript_text: str, is_final: bool) -> None:
+        async def _publish_transcript(transcript_text: str, is_final: bool, role: str = "user") -> None:
             payload = json.dumps({
                 "type": "transcript",
-                "role": "user",
+                "role": role,
                 "text": transcript_text,
                 "final": is_final,
             }).encode()
@@ -163,6 +181,9 @@ async def entrypoint(ctx: JobContext):
             text = item.text_content
             if text:
                 persist_queue.put_nowait((item.role, text))
+                if item.role == "assistant":
+                    # The page already renders any final transcript by role; until now only the user's lines were sent.
+                    asyncio.create_task(_publish_transcript(text, True, "assistant"))
 
         # One serialized writer per session: DB calls run in a thread (never on the audio loop) and turns
         # are saved in the order they happened. Drained on shutdown so the last turn is not lost.
@@ -194,26 +215,44 @@ async def entrypoint(ctx: JobContext):
 
         @session.on("user_state_changed")
         def _on_user_state(event):
-            if event.old_state == "speaking" and event.new_state != "speaking":
+            if event.new_state == "speaking":
+                marks["user_stopped"] = None          # the user (or someone nearby) is still talking: restart the clock
+            elif event.old_state == "speaking":
                 marks["user_stopped"] = event.created_at
 
         @session.on("agent_state_changed")
         def _on_agent_state(event):
-            if event.new_state == "speaking" and marks["user_stopped"] is not None:
+            # Only a fresh reply counts (thinking -> speaking). The old version fired on every speaking
+            # transition, which produced three identical 2,707 ms readings.
+            if event.new_state == "speaking" and event.old_state == "thinking" and marks["user_stopped"] is not None:
                 ms = int((event.created_at - marks["user_stopped"]) * 1000)
-                logger.info("[voice-metrics] time_to_first_audio_ms=%d", ms)
+                logger.info("[voice-metrics] time_to_first_audio_ms=%d (user stopped -> agent starts speaking)", ms)
                 marks["user_stopped"] = None
+
+        # Second, independent estimate per reply: end-of-utterance delay + first LLM token + first TTS byte
+        # (each reported by the SDK for the same speech_id). Excludes tool time and playout buffering.
+        parts: dict = {}
 
         @session.on("metrics_collected")
         def _on_metrics(event):
             m = event.metrics
             kind = getattr(m, "type", "")
+            sid = getattr(m, "speech_id", None)
+            rec = parts.setdefault(sid, {}) if sid else {}
             if kind == "llm_metrics":
+                rec["llm"] = m.ttft or 0
                 logger.info("[voice-metrics] llm ttft_ms=%d prompt_tokens=%s cached=%s completion_tokens=%s",
                             int((m.ttft or 0) * 1000), m.prompt_tokens, m.prompt_cached_tokens, m.completion_tokens)
             elif kind == "tts_metrics":
+                rec["tts"] = m.ttfb or 0
                 logger.info("[voice-metrics] tts ttfb_ms=%d audio_s=%.1f", int((m.ttfb or 0) * 1000), m.audio_duration or 0)
+                if {"eou", "llm", "tts"} <= rec.keys():
+                    logger.info("[voice-metrics] reply_latency_estimate_ms=%d (eou %d + llm %d + tts %d)",
+                                int(sum(rec[k] for k in ("eou", "llm", "tts")) * 1000),
+                                int(rec["eou"] * 1000), int(rec["llm"] * 1000), int(rec["tts"] * 1000))
+                    parts.pop(sid, None)
             elif kind == "eou_metrics":
+                rec["eou"] = m.end_of_utterance_delay or 0
                 logger.info("[voice-metrics] end_of_utterance_delay_ms=%d transcription_delay_ms=%d",
                             int((m.end_of_utterance_delay or 0) * 1000), int((m.transcription_delay or 0) * 1000))
 
