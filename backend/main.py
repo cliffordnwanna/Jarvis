@@ -249,13 +249,9 @@ class AgentInput(BaseModel):
 
 async def build_turn_system_prompt(user_id: str, thread_id: str, user_turn_content: str):
     """Everything the /agent endpoint injects into the system prompt (world state, profile, active-conversation
-    summary, layered context). Moved out of agent_endpoint unchanged so the eval endpoint uses the exact
-    production prompt. Returns (system_prompt, context_result)."""
-    from datetime import datetime, timezone, timedelta
-    from zoneinfo import ZoneInfo
-
-    now_utc = datetime.now(timezone.utc)
-    tomorrow_str = (now_utc + timedelta(days=1)).strftime("%Y-%m-%d")
+    summary, layered context). The text formatting lives in backend/context/turn_prompt.py so voice shares it.
+    Returns (system_prompt, context_result)."""
+    from backend.context.turn_prompt import format_turn_texts
 
     world_state = await cache_get(user_id)
 
@@ -266,133 +262,26 @@ async def build_turn_system_prompt(user_id: str, thread_id: str, user_turn_conte
         await _asyncio.sleep(2)
         world_state = await cache_get(user_id)
 
-    # Use user's local timezone from cached world state if available
-    user_tz_str = "UTC"
-    if world_state:
-        user_tz_str = world_state.get("temporal", {}).get("timezone", "UTC") or "UTC"
-    try:
-        user_tz = ZoneInfo(user_tz_str)
-        now_local = datetime.now(user_tz)
-    except Exception:
-        now_local = now_utc
-
-    today_str = now_local.strftime("%A, %B %d, %Y")
-    time_str = now_local.strftime("%H:%M")
-    tomorrow_str = (now_local + timedelta(days=1)).strftime("%Y-%m-%d")
-
-    day_after_str = (now_local + timedelta(days=2)).strftime("%Y-%m-%d")
-
-    if world_state:
-        temporal = world_state.get("temporal", {})
-        location = world_state.get("location", {})
-        weather  = world_state.get("environment", {}).get("weather", {})
-
-        time_of_day = temporal.get("time_of_day", "")
-        district    = location.get("district", "")
-        city        = location.get("city", "")
-        state       = location.get("state", "")
-        country     = location.get("country", "")
-        _loc_parts = []
-        if district and district.lower() != city.lower():
-            _loc_parts.append(district)
-        if city:
-            _loc_parts.append(city)
-        if state and state.lower() != city.lower():
-            _loc_parts.append(state)
-        if country:
-            _loc_parts.append(country)
-        location_str = ", ".join(_loc_parts)
-
-        temp_c         = weather.get("temp_c")
-        feels_like     = weather.get("feels_like_c")
-        condition      = weather.get("condition", "")
-        description    = weather.get("description", "") or condition
-        rain_1h        = weather.get("forecast_1h_rain_prob", 0) or 0
-        precip_mm      = weather.get("precipitation_mm", 0) or 0
-        is_raining     = precip_mm > 0.1
-        tomorrow_rain  = weather.get("tomorrow_rain_prob", 0) or 0
-        tomorrow_cond  = weather.get("tomorrow_condition", "")
-        uv             = weather.get("uv_index", 0)
-        humidity       = weather.get("humidity_pct", 0)
-        wind           = weather.get("wind_speed_kmh", 0)
-
-        if is_raining:
-            rain_status = f"Raining now ({precip_mm}mm). {int(rain_1h * 100)}% chance next hour."
-        elif rain_1h > 0.5:
-            rain_status = f"No rain now but {int(rain_1h * 100)}% chance in the next hour."
-        else:
-            rain_status = f"No rain. {int(rain_1h * 100)}% chance next hour."
-
-        lat = location.get("lat") or world_state.get("_meta", {}).get("lat")
-        lng = location.get("lng") or world_state.get("_meta", {}).get("lng")
-        coords_line = f"GPS coordinates: {lat}, {lng}\n" if lat and lng else ""
-
-        world_context = (
-            f"DATE: {today_str} | TIME: {time_str} ({user_tz_str}) | {time_of_day}\n"
-            f"Today ISO: {now_local.strftime('%Y-%m-%d')} | Tomorrow: {tomorrow_str} | Day after: {day_after_str}\n"
-            f"For dates beyond tomorrow, calculate from today's ISO date and day-of-week.\n"
-            f"LOCATION: {location_str}{(' | GPS: ' + str(lat) + ', ' + str(lng)) if lat and lng else ''}\n"
-            f"WEATHER: {temp_c}°C (feels {feels_like}°C), {description}. {rain_status} Tomorrow: {tomorrow_cond} {int(tomorrow_rain * 100)}% rain.\n"
-        )
-    else:
-        world_context = (
-            f"DATE: {today_str} | TIME: {time_str}\n"
-            f"Today ISO: {now_local.strftime('%Y-%m-%d')} | Tomorrow: {tomorrow_str} | Day after: {day_after_str}\n"
-            "Location/weather not available — user needs to grant location permission.\n"
-        )
-
     profile = await get_user_profile(user_id)
-    user_name = profile.get("display_name") or ""
 
-    # On a fresh session (no checkpointed history yet for this thread), load
-    # the last saved conversation summary as a bridge for continuity
-    conversation_context = ""
+    # Summary of the ACTIVE conversation only (a bridge for continuity on a fresh session).
     summary = load_active_conversation_summary(thread_id, user_id)
-    if summary:
-        conversation_context = (
-            "CONVERSATION SUMMARY (this conversation only):\n"
-            + summary
-            + "\n\n"
-        )
 
     # Turns spoken by voice in this conversation that the text agent's own history does not contain.
+    extra_context = ""
     try:
         from backend.ownership import recent_turns, voice_turns_missing_from_text
         voice_turns = voice_turns_missing_from_text(await asyncio.to_thread(recent_turns, thread_id, user_id, 12))
     except Exception:
         voice_turns = []
     if voice_turns:
-        conversation_context += (
+        extra_context = (
             "RECENT VOICE EXCHANGE (spoken in this same conversation; continue naturally from it):\n"
             + "\n".join(f"{'User' if t['role'] == 'user' else 'You'}: {t['content'][:400]}" for t in voice_turns[-8:])
             + "\n\n"
         )
 
-    # Pre-formatted profile text (name + home/work route-tool hints) — kept
-    # as rich text from the existing logic rather than build_context()'s
-    # simpler internal formatter, so proactive traffic/weather tool-call
-    # guidance isn't silently lost.
-    name_line = f"USER'S NAME: {user_name} — address them by this name.\n" if user_name else ""
-    home_lat  = profile.get("home_lat")
-    home_lng  = profile.get("home_lng")
-    home_addr = profile.get("home_address") or "Home"
-    work_lat  = profile.get("work_lat")
-    work_lng  = profile.get("work_lng")
-    work_addr = profile.get("work_address") or "Work"
-    home_line = (
-        f"Home: {home_addr} (coordinates: {home_lat}, {home_lng})\n"
-        f"→ For directions home: get_route_and_traffic(user_id, dest_lat={home_lat}, dest_lng={home_lng}, destination_label='Home')\n"
-        if home_lat and home_lng else ""
-    )
-    work_line = (
-        f"Work: {work_addr} (coordinates: {work_lat}, {work_lng})\n"
-        f"→ For directions to work: get_route_and_traffic(user_id, dest_lat={work_lat}, dest_lng={work_lng}, destination_label='Work')\n"
-        if work_lat and work_lng else ""
-    )
-    profile_text = (f"USER ID (use this exact UUID for ALL tool calls that need user_id): {user_id}\n"
-                     + name_line + home_line + work_line) or None
-    world_state_text = (conversation_context + world_context) or None
-
+    profile_text, world_state_text = format_turn_texts(user_id, world_state, profile, summary, extra_context)
 
     from backend.db.postgres import get_supabase
     context_result = await build_context(

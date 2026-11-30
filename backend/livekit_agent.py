@@ -57,7 +57,7 @@ from livekit.plugins import deepgram, openai, silero
 from backend.db.postgres import get_supabase
 from backend.db.cache import cache_get
 from backend.voice.tool_adapter import get_voice_tools
-from backend.voice.context import build_voice_system_prompt
+from backend.voice.context import build_voice_system_prompt, shared_context_texts
 from backend.voice.tts import build_tts
 from backend.voice.pronunciation import tts_text_transforms
 from backend.voice.conversation import validate_voice_identity, persist_voice_turn, load_voice_history
@@ -69,6 +69,21 @@ logging.basicConfig(level=logging.INFO)
 
 class JarvisVoiceAgent(Agent):
     """Same agent as before; the only difference is that it logs speech-to-text confidence."""
+
+    def __init__(self, *args, user_id: str = "", **kwargs):
+        super().__init__(*args, **kwargs)
+        self._user_id = user_id
+
+    async def on_user_turn_completed(self, turn_ctx, new_message):
+        """Runs after the user's turn ends and before the model answers: add labelled memory facts for THIS turn
+        only (turn_ctx is a per-turn copy). Bounded by VOICE_RETRIEVAL_BUDGET_MS; failures never block the reply."""
+        from backend.voice.retrieval import retrieve_for_turn
+        try:
+            block, _status, _ms = await retrieve_for_turn(new_message.text_content or "", self._user_id)
+            if block:
+                turn_ctx.add_message(role="system", content=block)
+        except Exception:
+            logger.exception("[voice-metrics] per-turn retrieval hook failed")
 
     async def stt_node(self, audio, model_settings):
         # Pass every speech event through untouched; just record how sure Deepgram was about each final
@@ -95,7 +110,9 @@ async def entrypoint(ctx: JobContext):
             validate_voice_identity, ctx.room.name, participant.identity, participant.metadata,
         )
 
-        system_prompt = await build_voice_system_prompt(user_id)
+        shared = await shared_context_texts(user_id)
+        system_prompt = await build_voice_system_prompt(user_id, shared=shared)
+        logger.info("[livekit] shared text/voice context: %s", "on" if shared else "off")
         logger.info(f"[livekit] System prompt built: {len(system_prompt)} chars")
 
         tools = get_voice_tools(user_id)
@@ -106,7 +123,7 @@ async def entrypoint(ctx: JobContext):
         for turn in history:
             chat_ctx.add_message(role=turn["role"], content=turn["content"])
         logger.info("[livekit] seeded %d earlier turn(s) into the voice session", len(history))
-        agent = JarvisVoiceAgent(instructions=system_prompt, tools=tools, chat_ctx=chat_ctx)
+        agent = JarvisVoiceAgent(instructions=system_prompt, tools=tools, chat_ctx=chat_ctx, user_id=user_id)
 
         session = AgentSession(
             stt=deepgram.STT(
