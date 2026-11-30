@@ -81,6 +81,31 @@ class PersistAndReadTests(unittest.TestCase):
             self.assertEqual(ow.recent_turns(CONV, USER), [])
 
 
+class TokenCapTests(unittest.TestCase):
+    def test_keeps_newest_turns_that_fit(self):
+        turns = [{"role": "user", "content": "a" * 400}, {"role": "assistant", "content": "b" * 400},
+                 {"role": "user", "content": "c" * 400}]            # about 100 tokens each
+        got = vc.trim_to_token_budget(turns, 250)
+        self.assertEqual([t["content"][0] for t in got], ["b", "c"])
+
+    def test_zero_budget_is_no_history(self):
+        self.assertEqual(vc.trim_to_token_budget([{"role": "user", "content": "x"}], 0), [])
+
+    def test_one_huge_newest_turn_is_shortened_not_dropped(self):
+        got = vc.trim_to_token_budget([{"role": "assistant", "content": "z" * 10000}], 100)
+        self.assertEqual(len(got), 1)
+        self.assertLessEqual(len(got[0]["content"]), 400)
+
+
+class FallbackCounterTests(unittest.TestCase):
+    def test_counts_questions_with_no_relationship_word(self):
+        from backend.memory import preretrieve as pr
+        before = pr._fallback["no_relation_word"]
+        pr.format_block("Where do I work?", [{"memory": "Works at Acme."}], [])
+        pr.format_block("When is my mum's birthday?", [{"memory": "Mum: Aug 22."}], [])
+        self.assertEqual(pr._fallback["no_relation_word"], before + 1)
+
+
 class VoiceHistoryTests(unittest.IsolatedAsyncioTestCase):
     async def test_off_when_zero(self):
         with patch.dict(os.environ, {"VOICE_HISTORY_TURNS": "0"}), patch.object(vc, "recent_turns") as rt:

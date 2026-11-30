@@ -46,6 +46,7 @@ RELATION_WORDS: dict[str, tuple[str, ...]] = {
 }
 _WORD_TO_GROUP = {w: g for g, words in RELATION_WORDS.items() for w in words}
 _WORD_RE = re.compile(r"[a-z]+")
+_fallback = {"lookups": 0, "no_relation_word": 0}   # per process; the label word list is hardcoded debt (see docs)
 
 
 def relations_in(text: str) -> list[str]:
@@ -61,6 +62,12 @@ def relations_in(text: str) -> list[str]:
 def format_block(question: str, mem_rows: list[dict], note_rows: list[dict]) -> str:
     """Pure function: the text injected into the system prompt. Empty string when nothing was retrieved."""
     asked = relations_in(question)
+    if not asked:
+        # Counted so the hardcoded word list can be judged on data. Numbers only: the question text is never logged.
+        _fallback["no_relation_word"] += 1
+        logger.info("[preretrieve] label_fallback no_relation_word=%d of %d lookups",
+                    _fallback["no_relation_word"], _fallback["lookups"] + 1)
+    _fallback["lookups"] += 1
     about_asked: list[str] = []
     about_other: list[str] = []
     unlabelled: list[str] = []

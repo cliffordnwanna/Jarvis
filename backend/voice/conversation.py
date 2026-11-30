@@ -28,11 +28,35 @@ async def persist_voice_turn(conversation_id: str, user_id: str, role: str, cont
     await asyncio.to_thread(persist_turn, conversation_id, user_id, role, content, "voice")
 
 
+def _est_tokens(text: str) -> int:
+    return max(1, len(text) // 4)  # rough (about 4 characters per token); this is a guard rail, not billing
+
+
+def trim_to_token_budget(turns: list[dict], max_tokens: int) -> list[dict]:
+    """Keep the NEWEST turns that fit max_tokens (a single over-long turn is shortened, never dropped silently
+    to nothing). Returns oldest-first. max_tokens <= 0 means no history."""
+    if max_tokens <= 0:
+        return []
+    kept, used = [], 0
+    for turn in reversed(turns):
+        cost = _est_tokens(turn["content"])
+        if used + cost > max_tokens:
+            room = max_tokens - used
+            if not kept and room > 20:        # even the newest turn is too long: keep its tail end that fits
+                kept.append({**turn, "content": turn["content"][-room * 4:]})
+            break
+        kept.append(turn)
+        used += cost
+    return list(reversed(kept))
+
+
 async def load_voice_history(conversation_id: str, user_id: str, limit: int | None = None) -> list[dict]:
     """Earlier turns of this conversation (text and voice), oldest first, so a voice session continues a text chat
-    instead of starting blind. VOICE_HISTORY_TURNS (default 12; 0 = off) sets how many."""
+    instead of starting blind. Bounded two ways: VOICE_HISTORY_TURNS (default 12; 0 = off) and
+    VOICE_HISTORY_MAX_TOKENS (default 1500), so long replies cannot quietly grow every later model call."""
     import os
     n = limit if limit is not None else int(os.getenv("VOICE_HISTORY_TURNS", "12") or 0)
     if n <= 0:
         return []
-    return await asyncio.to_thread(recent_turns, conversation_id, user_id, n)
+    turns = await asyncio.to_thread(recent_turns, conversation_id, user_id, n)
+    return trim_to_token_budget(turns, int(os.getenv("VOICE_HISTORY_MAX_TOKENS", "1500") or 0))
