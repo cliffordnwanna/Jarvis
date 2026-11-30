@@ -106,7 +106,7 @@ Paste exactly this (production URL, not localhost):
 
 ```
 NEXT_PUBLIC_SUPABASE_URL=https://bvvqgcqeruefbykytrtx.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJ2dnFnY3FlcnVlZmJ5a3l0cnR4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI2Mzk5NDksImV4cCI6MjA5ODIxNTk0OX0.sLz-W0h0ufhwHPVxtZ88czZNf8b_vXvflCLr_fsBrQE
+NEXT_PUBLIC_SUPABASE_ANON_KEY=<your Supabase anon (public) key: Supabase dashboard > Project Settings > API>
 NEXT_PUBLIC_JARVIS_URL=https://89.167.93.25.sslip.io/api
 ```
 
