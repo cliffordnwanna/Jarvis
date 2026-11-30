@@ -1,0 +1,9 @@
+.env
+.env.*
+**/__pycache__
+tests
+scripts
+*.md
+Dockerfile
+.dockerignore
+livekit.toml

@@ -13,6 +13,10 @@ foreach ($k in 'OPENAI_API_KEY','DEEPGRAM_API_KEY','SUPABASE_URL','SUPABASE_ANON
                'DATABASE_URL','TOMTOM_API_KEY','TAVILY_API_KEY') {
   if ($envMap[$k]) { $lines += "$k=$($envMap[$k])"; Write-Host "included $k" } else { Write-Warning "not in .env, skipped: $k" }
 }
+# Optional model overrides (code defaults live in backend/models.py): include only if set in .env
+foreach ($k in 'JARVIS_CHAT_MODEL','JARVIS_BACKGROUND_MODEL','JARVIS_MEMORY_MODEL') {
+  if ($envMap[$k]) { $lines += "$k=$($envMap[$k])"; Write-Host "included $k" }
+}
 $lines += 'APP_ENV=production'; Write-Host 'included APP_ENV'
 [IO.File]::WriteAllText($out, ($lines -join "`n") + "`n")
 Write-Host "Wrote $out"

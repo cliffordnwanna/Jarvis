@@ -1,4 +1,4 @@
-# JARVIS on Vercel + LiveKit Cloud: runbook (you run these)
+﻿# JARVIS on Vercel + LiveKit Cloud: runbook (you run these)
 
 Status: DRAFT. Nothing here has been deployed. Do not push the WIP branch.
 PowerShell, from the repo root `C:\Users\Clifford.nwanna\Dev\Jarvis` unless stated.
@@ -64,7 +64,7 @@ Pass = all four. On failure: Vercel -> `jarvis-api` -> Logs; paste me the error 
 ```powershell
 .\deploy\livekit\make-worker-secrets.ps1               # writes %TEMP%\jarvis-worker.secrets (names printed only)
 lk project list; lk project set-default "<your jarvis project name>"   # the project whose URL is jarvis-atee52sm.livekit.cloud
-lk agent create --region eu-central --secrets-file $env:TEMP\jarvis-worker.secrets .
+lk agent create --region eu-central --secrets-file $env:TEMP\jarvis-worker.secrets --yes backend
 Remove-Item $env:TEMP\jarvis-worker.secrets
 lk agent status
 lk agent logs                                           # expect the worker to register; paste me errors
@@ -100,7 +100,7 @@ Idle 30+ minutes, then time the first text reply (send -> first token) and the f
   Do not add a `functions` block (its patterns are matched against an `api/` folder and fail the build).
 - Vercel's filesystem is read-only: Mem0 creates `~/.mem0` at import time and crashes. `app.py` sets `MEM0_DIR=/tmp/.mem0` and
   `MEM0_TELEMETRY=False` before importing anything.
-- Windows PowerShell 5.1 pipes add a hidden byte-order mark to the value (`"﻿1"`): never pipe values into `vercel env add`; use `--value`.
+- Windows PowerShell 5.1 pipes add a hidden byte-order mark to the value (`"ï»¿1"`): never pipe values into `vercel env add`; use `--value`.
 - Runtime logs: `npx vercel logs -n 5 -x --no-color --environment production` (project-level; per-deployment `-d` returned nothing; entries lag ~1 min).
 - The frontend project has Root Directory `frontend`, so it cannot be deployed from `frontend/` itself, and the repo-root `.vercelignore` drops
   `frontend/`. It was deployed from a clean temp copy `X\frontend\...` with `VERCEL_ORG_ID`/`VERCEL_PROJECT_ID` set to the `jarvis` project.
