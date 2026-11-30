@@ -60,7 +60,9 @@ def _build_config() -> dict:
     Uses OpenAI for both the LLM (fact extraction/conflict resolution) and
     the embedder (text-embedding-3-small, already used elsewhere in JARVIS).
     """
-    db_url = os.getenv("DATABASE_URL", "")
+    # MEM0_DATABASE_URL lets Mem0 use a different endpoint (e.g. the session pooler :5432) if its
+    # prepared statements do not work on the transaction pooler (:6543).
+    db_url = os.getenv("MEM0_DATABASE_URL") or os.getenv("DATABASE_URL", "")
     conn_string = (
         db_url
         .replace("postgresql+asyncpg://", "postgresql://")
@@ -74,6 +76,10 @@ def _build_config() -> dict:
                 "connection_string": conn_string,
                 "collection_name": "jarvis_memories",
                 "embedding_model_dims": 1536,
+                # Mem0 opens its own psycopg pool (default 1-5). Keep it small: it shares the Supabase
+                # session-pooler client limit with every API instance and the voice worker.
+                "minconn": 1,
+                "maxconn": int(os.getenv("MEM0_POOL_MAX", "2")),
             }
         },
         "llm": {

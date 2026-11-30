@@ -69,10 +69,17 @@ async def get_checkpointer() -> AsyncPostgresSaver:
 
     _pool = AsyncConnectionPool(
         conninfo=conn_string,
-        max_size=10,
+        # Serverless hosts run many short-lived instances: keep each pool tiny via env
+        # (DB_POOL_MIN=1, DB_POOL_MAX=2). Defaults keep the previous ceiling of 10.
+        min_size=int(os.getenv("DB_POOL_MIN", "4")),
+        max_size=int(os.getenv("DB_POOL_MAX", "10")),
         kwargs={
             "autocommit": True,
-            "prepare_threshold": 0,
+            # In psycopg, 0 means "prepare EVERY statement on first use" (fine on a direct or
+            # session-pooler connection) and None means "never prepare". The Supabase transaction
+            # pooler (:6543) rejects named prepared statements ("_pg3_1 already exists"), so set
+            # DB_DISABLE_PREPARE=1 whenever DATABASE_URL points at :6543.
+            "prepare_threshold": None if os.getenv("DB_DISABLE_PREPARE") == "1" else 0,
         },
         open=False,
     )

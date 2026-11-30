@@ -9,7 +9,7 @@ from typing import Literal
 from uuid import UUID, uuid4
 from fastapi.middleware.cors import CORSMiddleware
 
-from backend.routers import context, nudges, people, goals, memory, llm, briefing, voice, reminders, users, conversations
+from backend.routers import context, nudges, people, goals, memory, llm, briefing, voice, reminders, users, conversations, internal
 from backend.scheduler import start_scheduler
 from backend.auth import get_current_user, require_development_access
 from backend.db.cache import cache_get
@@ -31,6 +31,8 @@ app.add_middleware(
         "http://127.0.0.1:3001",
         "https://89.167.93.25.sslip.io",
         "https://jarvis-eta-self.vercel.app",
+        # Comma-separated extra origins (e.g. the new Vercel frontend domain), set via env.
+        *[o.strip() for o in os.getenv("EXTRA_CORS_ORIGINS", "").split(",") if o.strip()],
     ],
     allow_credentials=True,
     allow_methods=["*"],
@@ -48,6 +50,7 @@ app.include_router(voice.router, prefix="/voice", tags=["voice"])
 app.include_router(reminders.router, prefix="/reminders", tags=["reminders"])
 app.include_router(users.router, prefix="/users", tags=["users"])
 app.include_router(conversations.router, prefix="/conversations", tags=["conversations"])
+app.include_router(internal.router, prefix="/internal", tags=["internal"])
 
 
 from fastapi import Request
@@ -75,8 +78,13 @@ async def startup_event():
     if not os.getenv("OPENAI_API_KEY"):
         raise RuntimeError("OPENAI_API_KEY is not set -- the agent cannot start without it.")
 
-    start_scheduler()
-    print("✓ Background scheduler started")
+    # On hosts without a long-lived process (Vercel) set DISABLE_INPROCESS_SCHEDULER=1 and
+    # drive the jobs through POST /internal/jobs/{name} (pg_cron). Never run both.
+    if os.getenv("DISABLE_INPROCESS_SCHEDULER") == "1":
+        print("✓ In-process scheduler disabled (external trigger expected)")
+    else:
+        start_scheduler()
+        print("✓ Background scheduler started")
 
     checkpointer = await get_checkpointer()
     app.state.graph = build_graph(checkpointer=checkpointer)

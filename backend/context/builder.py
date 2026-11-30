@@ -12,9 +12,16 @@ from the PostgresSaver checkpointer via thread_id.
 from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Optional
+import os
 import tiktoken
 
 from backend.agent import BASE_SYSTEM_PROMPT
+
+# Bundled vocabulary cache (backend/.tiktoken_cache) so a cold start on a serverless host
+# never downloads it. Falls back to tiktoken's normal download/cache if the folder is absent.
+_bundled_cache = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".tiktoken_cache")
+if os.path.isdir(_bundled_cache):
+    os.environ.setdefault("TIKTOKEN_CACHE_DIR", _bundled_cache)
 
 _enc = tiktoken.encoding_for_model("gpt-4o")
 

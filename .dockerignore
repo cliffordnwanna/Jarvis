@@ -1,0 +1,17 @@
+.git
+.claude
+.vscode
+.env
+.env.*
+venv
+.venv
+node_modules
+frontend
+archive
+deploy
+**/__pycache__
+backend/tests
+*.dump
+*.backup
+*.copybin
+*.md

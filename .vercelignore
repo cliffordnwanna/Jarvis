@@ -1,0 +1,16 @@
+.env
+.env.*
+.git
+.claude
+.vscode
+venv
+.venv
+node_modules
+frontend
+archive
+**/__pycache__
+*.dump
+*.backup
+*.copybin
+jarvis-backups
+backend/tests
