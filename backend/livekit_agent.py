@@ -58,6 +58,7 @@ from backend.db.postgres import get_supabase
 from backend.db.cache import cache_get
 from backend.voice.tool_adapter import get_voice_tools
 from backend.voice.context import build_voice_system_prompt
+from backend.voice.tts import build_tts
 from backend.voice.conversation import validate_voice_identity, persist_voice_turn
 from backend.models import CHAT_MODEL
 
@@ -121,7 +122,7 @@ async def entrypoint(ctx: JobContext):
                 api_key=os.getenv("DEEPGRAM_API_KEY"),
             ),
             llm=openai.LLM(model=CHAT_MODEL),
-            tts=openai.TTS(voice="alloy", speed=1.0),
+            tts=build_tts(),  # provider/voice from env (backend/voice/tts.py); VOICE_TTS_PROVIDER=openai is the rollback
             # Silero 1.8.5 durations are seconds; activation_threshold is
             # its supported threshold name. This stack has no noise
             # cancellation beyond Silero VAD.
