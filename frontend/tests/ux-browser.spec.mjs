@@ -157,6 +157,9 @@ test.describe('login page', () => {
     await page.waitForTimeout(800)
     expect(await page.evaluate(() => window.__cls)).toBeLessThan(0.1)
     expect(notFound).toEqual([])
+    // The sign-in form must fit inside the space reserved for it, or the card grows and shifts when the form mounts.
+    const fit = await page.evaluate(() => { const form = document.querySelector('form#auth-sign-in'); const wrapper = form.closest('div[class*="min-h-"]'); return { reserved: Math.round(parseFloat(getComputedStyle(wrapper).minHeight)), actual: Math.round(wrapper.getBoundingClientRect().height) } })
+    expect(fit.actual).toBe(fit.reserved)
     // every tappable control on the sign-in form is at least 44 px tall
     const controls = await collectControls(page)
     expect(controls.length).toBeGreaterThanOrEqual(5)

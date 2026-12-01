@@ -9,7 +9,8 @@ import { supabase } from '../../lib/supabase'
 // The Supabase Auth UI mounts after hydration and used to push the card down (layout shift 0.143 on mobile).
 // Its height is reserved up front, which is enough to prevent the shift. (A skeleton gated on a "mounted" flag was tried: it removed the
 // shift but delayed the first meaningful paint until JavaScript ran, so the median mobile LCP rose from about 1.2 s to 2.2 s.)
-const AUTH_MIN_HEIGHT = 'min-h-[27rem]'
+// Measured on the live page: the real sign-in form is 481 px (30.06 rem) tall; reserve a little more. (27rem was too small: the card re-centred and shifted.)
+const AUTH_MIN_HEIGHT = 'min-h-[30.5rem]'
 
 export default function LoginPage() {
   const router = useRouter()
