@@ -70,6 +70,7 @@ export function ReadAloudButton({ text, getToken, onError }: Props) {
         const audio = new Audio(url)
         audioRef.current = audio
         const finished = new Promise<void>((resolve, reject) => { audio.onended = () => resolve(); audio.onerror = () => reject(new Error('audio')) })
+        finished.catch(() => {})                               // if play() itself fails first, this promise must not become an unhandled rejection
         await audio.play()
         if (mine === requestId.current) setState('playing')
         await finished

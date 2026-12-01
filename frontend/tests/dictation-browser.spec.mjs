@@ -147,6 +147,21 @@ test('tapping stop while reading cancels the remaining pieces', async ({ page })
   expect(seen.speak.length).toBeLessThanOrEqual(countAtStop + 1)                     // at most the one already in flight
   await expect(page.getByRole('button', { name: 'Read this reply aloud' })).toBeVisible()
 })
+test('unplayable read-aloud audio shows a message and raises no unhandled error', async ({ page }) => {
+  const pageErrors = []
+  page.on('pageerror', e => pageErrors.push(String(e)))
+  await setup(page)
+  await page.unroute('**/*')
+  await page.route('**/*', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname === '/speak') return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }, contentType: 'audio/wav', body: 'this is not audio' })
+    return route.fallback()
+  })
+  await page.getByRole('button', { name: 'Read this reply aloud' }).click()
+  await expect(page.locator('p[role="alert"]')).toContainText('Read aloud failed')
+  await expect(page.getByRole('button', { name: 'Read this reply aloud' })).toBeVisible()
+  expect(pageErrors).toEqual([])
+})
 test('a failed transcription shows a message and leaves the composer untouched', async ({ page }) => {
   const seen = await setup(page)
   await page.unroute('**/*')

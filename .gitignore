@@ -62,3 +62,5 @@ open-webui-data/
 jarvis-backups/
 .vercel
 .env*
+
+frontend/audit/results/
