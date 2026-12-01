@@ -68,6 +68,21 @@ Recommended order: tools, base prompt (one static system message), then history,
 before the user turn. That keeps tools + prompt + history cacheable. Cost note: cached input is $0.075 per million against $0.75 (a tenth), so up to
 about 7k static tokens per call is worth about $0.005 per call if reliably cached (estimate).
 
+### 3a. Follow-up measurements (2026-12-01, measured)
+
+**Cross-question cache test** (4 no-tool questions, original then the same question with only the user turn changed, 10 s later, live API):
+cached tokens on the first call 0, 0, 0, 0; on the second call 0, 0, **4,864 of 5,011**, 0. One hit in four. The hit proves the prefix is stable
+(base prompt, world state and tools unchanged, only the user turn differs), so a mis-ordered static prefix is **not** why hits are rare: the cache is best-effort
+and sparse traffic (a few requests per minute) rarely lands on the same cache host. Consequence: **reordering the prefix is not worth doing for the
+single-turn path**; it only matters for making history cacheable. Untested cheap lever: OpenAI's `prompt_cache_key` request parameter (routes requests
+with the same key to the same cache). Expect the real bill to track uncached tokens, so token cuts are worth more than cache tuning.
+
+**Real thread length** (read-only, 43 threads, 442 messages; no content read). Stored messages: median thread 65 tokens, p90 1,325, max 3,345; mean
+31 tokens per message. The checkpointer also holds tool outputs, so the latest checkpoint per thread is larger (40 threads, estimated from stored bytes at
+3.5 bytes per token, so rough): median about 850 tokens, p90 about 3,250, **one thread about 26,500**, 5 threads over 3k, 1 over 10k, none over 30k.
+**History is small for nearly every real thread today**, so a history budget saves little on average and is insurance against the one long
+thread. This lowers its priority below the tool-registry fix.
+
 ## 4. Retrieval eval design (replaces the keyword proxy)
 
 Current proxy (**measured**, 25 visible questions, Run 8): Mem0's top 8 contains an answer keyword for 23 (92%), MRR 0.81, context precision 0.67.
