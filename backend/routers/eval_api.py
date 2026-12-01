@@ -29,6 +29,7 @@ WRITE_TOOLS = {
     "append_to_memory_file_tool", "create_memory_file_tool",
 }
 _graph = None
+_graph_production = None
 
 
 class EvalTurn(BaseModel):
@@ -40,7 +41,9 @@ class EvalTurn(BaseModel):
 class EvalAsk(BaseModel):
     model_config = ConfigDict(extra="forbid")
     question: str = Field(min_length=1, max_length=500)
-    history: list[EvalTurn] = Field(default_factory=list, max_length=6)
+    history: list[EvalTurn] = Field(default_factory=list, max_length=30)
+    # "eval" (default): 13 read tools, as in every run so far. "production": all 24 tool schemas, write tools stubbed (nothing is written).
+    shape: str = Field(default="eval", pattern="^(eval|production)$")
 
 
 def _mask(text: str, limit: int) -> str:
@@ -65,11 +68,32 @@ def eval_tools() -> list:
     return [t for t in ALL_TOOLS if t.name not in WRITE_TOOLS]
 
 
-def _get_graph():
-    global _graph
+DRY_RUN_REPLY = "Stored (dry run: nothing was written)."
+
+
+def production_tools() -> list:
+    """All of ALL_TOOLS with the SAME names, descriptions and argument schemas the model sees in production, but write tools
+    replaced by stubs that only return a fixed string. The model's input tokens and tool choices match production; nothing is written."""
+    from langchain_core.tools import StructuredTool
+    from backend.agent import ALL_TOOLS
+
+    def stub(t):
+        async def _dry(**_kwargs):
+            return DRY_RUN_REPLY
+        return StructuredTool(name=t.name, description=t.description, args_schema=t.args_schema, coroutine=_dry)
+
+    return [stub(t) if t.name in WRITE_TOOLS else t for t in ALL_TOOLS]
+
+
+def _get_graph(shape: str = "eval"):
+    global _graph, _graph_production
+    from langgraph.checkpoint.memory import MemorySaver
+    from backend.agent import build_graph
+    if shape == "production":
+        if _graph_production is None:
+            _graph_production = build_graph(checkpointer=MemorySaver(), tools=production_tools())
+        return _graph_production
     if _graph is None:
-        from langgraph.checkpoint.memory import MemorySaver
-        from backend.agent import build_graph
         _graph = build_graph(checkpointer=MemorySaver(), tools=eval_tools())
     return _graph
 
@@ -90,8 +114,8 @@ async def _mem0_hits(question: str, user_id: str) -> list[dict]:
              "text": _mask(r.get("memory", ""), 200)} for r in rows]
 
 
-async def _run_agent(question: str, history: list[dict], user_id: str, system_prompt: str) -> dict:
-    graph = _get_graph()
+async def _run_agent(question: str, history: list[dict], user_id: str, system_prompt: str, shape: str = "eval") -> dict:
+    graph = _get_graph(shape)
     thread_id = str(uuid4())
     messages = [{"role": h["role"], "content": h["content"]} for h in history] + [{"role": "user", "content": question}]
     result = await asyncio.wait_for(graph.ainvoke(
@@ -136,7 +160,7 @@ async def ask(body: EvalAsk, user_id: str = Depends(_authorize_dep)):
     context_ms = int((time.perf_counter() - started) * 1000)   # world state + profile + retrieval + prompt assembly (what /agent pays before the model starts)
     hits, run = await asyncio.gather(
         _mem0_hits(body.question, user_id),
-        _run_agent(body.question, [h.model_dump() for h in body.history], user_id, system_prompt),
+        _run_agent(body.question, [h.model_dump() for h in body.history], user_id, system_prompt, body.shape),
     )
     return {
         "answer": run["answer"],
@@ -147,5 +171,5 @@ async def ask(body: EvalAsk, user_id: str = Depends(_authorize_dep)):
         "timings": timing.snapshot(),   # ms per step; overlapping steps can sum to more than context_ms
         "usage": run["usage"],
         "latency_ms": int((time.perf_counter() - started) * 1000),
-        "tools_offered": len(eval_tools()),
+        "tools_offered": len(production_tools() if body.shape == "production" else eval_tools()),
     }

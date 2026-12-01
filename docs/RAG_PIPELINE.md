@@ -83,6 +83,21 @@ with the same key to the same cache). Expect the real bill to track uncached tok
 **History is small for nearly every real thread today**, so a history budget saves little on average and is insurance against the one long
 thread. This lowers its priority below the tool-registry fix.
 
+**Correction and breakdown of the replayed history** (read-only; the latest checkpoint of each of the 40 threads decoded and counted by message type;
+no content printed). The byte-based estimate above overstated it. Measured: **median 142 tokens per thread, maximum 9,065, 31,563 tokens in all**.
+By type: **tool outputs 21,967 (70%)**, assistant text 7,792 (25%), user text 1,804 (6%), plus 9,748 tokens of tool-call arguments on assistant
+messages. So the replayed bulk is old tool results (memory-file dumps, note searches), as suspected, but in absolute terms it is small today:
+a typical thread replays about 150 tokens, one replays about 9k. Fix 4 (stub old tool outputs) is correct in direction and low in payoff right now.
+**Duplication check:** the "recent turns" context layer is not a second copy of the text history. `ownership.voice_turns_missing_from_text` returns
+only voice-origin turns after the last text assistant turn, i.e. exactly what the text checkpoint lacks. No duplication on text-only threads.
+
+**Production-shaped eval mode (built, not deployed).** `POST /internal/eval/ask` accepts `"shape": "production"`: all 24 tool schemas with
+the same names, descriptions and argument schemas the model sees in production (test proves the JSON is identical), and the 11 write tools replaced by
+stubs that return a fixed "dry run" string, so nothing is written. History fixtures: up to 30 turns in the request. Use `eval/run_eval.py --shape production`.
+It needs the API to be deployed from `main` to be usable (the endpoint is secret-guarded and off unless EVAL_SECRET is set).
+**Gold labels:** candidate list for hand labelling is at `Backups\jarvis\eval\gold_candidates.md` (not in the repo: personal data). Labelling is the owner's;
+nothing is auto-matched.
+
 ## 4. Retrieval eval design (replaces the keyword proxy)
 
 Current proxy (**measured**, 25 visible questions, Run 8): Mem0's top 8 contains an answer keyword for 23 (92%), MRR 0.81, context precision 0.67.

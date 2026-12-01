@@ -49,6 +49,19 @@ class EvalEndpointTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(offered & eval_api.WRITE_TOOLS)
         self.assertIn("search_my_memory", offered)  # read tools stay available
 
+    async def test_production_shape_has_the_same_schemas_but_writes_are_stubs(self):
+        import json
+        from langchain_core.utils.function_calling import convert_to_openai_tool
+        from backend.agent import ALL_TOOLS
+        prod = eval_api.production_tools()
+        self.assertEqual([t.name for t in prod], [t.name for t in ALL_TOOLS])             # all 24, same order
+        for real, shaped in zip(ALL_TOOLS, prod):                                         # identical schema = identical input tokens
+            self.assertEqual(json.dumps(convert_to_openai_tool(real), sort_keys=True), json.dumps(convert_to_openai_tool(shaped), sort_keys=True))
+        for t in prod:
+            if t.name in eval_api.WRITE_TOOLS:                                            # a write tool never reaches the real implementation
+                self.assertIsNone(t.func)
+                self.assertEqual(await t.coroutine(), eval_api.DRY_RUN_REPLY)
+
     async def test_happy_path_returns_answer_hits_and_tools_without_persisting(self):
         fake_ctx = SimpleNamespace(total_tokens=1234)
         with self._env(EVAL_SECRET=SECRET, EVAL_USER_ID=USER), \
