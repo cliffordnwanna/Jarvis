@@ -1,4 +1,4 @@
-﻿import { test, expect } from '@playwright/test'
+import { test, expect } from '@playwright/test'
 
 // Real Chromium with a FAKE microphone (flags in playwright.config.mjs): the genuine MediaRecorder / getUserMedia path runs, while the
 // API is mocked. Proves: record -> upload -> text in the composer, the API is prewarmed, tab-hidden releases the mic and uploads nothing,
@@ -51,7 +51,7 @@ async function setup(page, { transcript = 'who is my sister' } = {}) {
     if (url.pathname === '/users/profile') return json({ display_name: 'Account A' })
     if (url.pathname === '/conversations') return json([{ id: aThread, title: 'Thread A' }])
     if (url.pathname === `/conversations/${aThread}`) return json({ id: aThread })
-    if (url.pathname === `/conversations/${aThread}/messages`) return json({ messages: [{ role: 'assistant', content: 'Your sister is **Dalia**. See https://example.invalid/x' }] })
+    if (url.pathname === `/conversations/${aThread}/messages`) return json({ messages: [{ role: 'assistant', content: 'Your sister is **Dalia**. She works at City General Hospital in Springfield, and her birthday is in October. You last spoke to her two weeks ago, so a call might be nice. See https://example.invalid/x' }] })
     if (url.pathname === '/context/update') return json({ status: 'ok' })
     if (url.pathname === '/world-state') return json({ temporal: {}, location: {}, environment: {} })
     if (url.pathname === '/nudges') return json([])
@@ -124,17 +124,29 @@ test('"send immediately" sends the dictated text as a normal chat message', asyn
   await expect(page.getByLabel('Send dictated messages immediately')).toBeChecked()   // remembered in this browser
 })
 
-test('read aloud sends clean-able text on demand and plays; nothing is requested before the tap', async ({ page }) => {
+test('read aloud plays in pieces: a short first piece, then the rest; nothing is requested before the tap', async ({ page }) => {
   const seen = await setup(page)
   await page.waitForTimeout(500)
   expect(seen.speak).toEqual([])
   await page.getByRole('button', { name: 'Read this reply aloud' }).click()
-  await expect.poll(() => seen.speak.length).toBe(1)
-  expect(seen.speak[0].text).toContain('Dalia')
-  await expect(page.getByRole('button', { name: 'Read this reply aloud' })).toBeVisible()   // back to idle when playback ends
+  await expect.poll(() => seen.speak.length).toBeGreaterThanOrEqual(2)           // first piece, then the prefetched next one
+  expect(seen.speak[0].text).toBe('Your sister is **Dalia**.')                       // short first piece (the server strips the markdown)
+  expect(seen.speak[1].text).toContain('City General Hospital')
+  expect(seen.speak.map(s => s.text).join(' ')).not.toContain('example.invalid/x\n')
+  await expect(page.getByRole('button', { name: 'Read this reply aloud' })).toBeVisible({ timeout: 15000 })   // back to idle after the last piece
   await expect(page.locator('p[role="alert"]')).toHaveCount(0)
 })
 
+test('tapping stop while reading cancels the remaining pieces', async ({ page }) => {
+  const seen = await setup(page)
+  await page.getByRole('button', { name: 'Read this reply aloud' }).click()
+  await expect.poll(() => seen.speak.length).toBeGreaterThanOrEqual(1)
+  await page.getByRole('button', { name: /Stop reading|Read this reply aloud/ }).click()
+  const countAtStop = seen.speak.length
+  await page.waitForTimeout(1200)
+  expect(seen.speak.length).toBeLessThanOrEqual(countAtStop + 1)                     // at most the one already in flight
+  await expect(page.getByRole('button', { name: 'Read this reply aloud' })).toBeVisible()
+})
 test('a failed transcription shows a message and leaves the composer untouched', async ({ page }) => {
   const seen = await setup(page)
   await page.unroute('**/*')
