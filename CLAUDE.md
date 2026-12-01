@@ -4,9 +4,9 @@
 
 JARVIS is a proactive personal AI for its owner. Not a chatbot — a cognitive runtime that knows the user's world, relationships, and goals, and surfaces what matters before they ask.
 
-**Frontend:** https://jarvis-eta-self.vercel.app (Vercel project `jarvis`, Root Directory `frontend`), redeployed 2026-11-30 against the new API. Previous build (Nov 10, commit fb137b3, pointed at the retired VPS) = deployment `jarvis-q5bocc5ob-cliffords-projects-0027534f`, the rollback target.
-**API:** https://jarvis-api-sooty.vercel.app (Vercel project `jarvis-api`, repo root). `/health` returns 200; text/voice gates not yet run.
-**Voice worker:** LiveKit Cloud agent not yet created.
+**Frontend:** https://jarvis-eta-self.vercel.app (Vercel project `jarvis`, Root Directory `frontend`). Deploys from Git: a push to `main` builds production, other branches build previews. `frontend/vercel.json` declares Next.js; without it the API's repo-root `vercel.json` (framework fastapi) hijacks the frontend build.
+**API:** https://jarvis-api-sooty.vercel.app (Vercel project `jarvis-api`, repo root, region `lhr1`, next to Supabase). Deploys from Git for `main` only (`ignoreCommand` in the root `vercel.json` cancels every other branch); a CLI deploy from a clean checkout is the fallback.
+**Voice worker:** LiveKit Cloud agent (eu-central), deployed manually with `lk agent deploy` from a clean checkout of a tagged commit. See `docs/DEPLOYMENT.md`.
 **Repo:** https://github.com/cliffordnwanna/Jarvis
 
 ---
@@ -28,7 +28,7 @@ JARVIS is a proactive personal AI for its owner. Not a chatbot — a cognitive r
 
 ```
 app.py                 # Vercel entrypoint for the API project (imports backend.main:app)
-vercel.json            # excludeFiles for the API bundle
+vercel.json            # API project config: framework, region lhr1, ignoreCommand (only `main` builds). Must be UTF-8 WITHOUT a BOM (a test guards it)
 requirements.txt       # API deps for Vercel (trimmed copy of backend/requirements.txt; keep in sync)
 Dockerfile             # LiveKit Cloud voice-worker image (python -m backend.livekit_agent start)
 .vercelignore / .dockerignore
@@ -63,9 +63,8 @@ frontend/              # Next.js app (app/, components/, lib/) — own Vercel pr
   tests/ + playwright.config.mjs   # helper tests + mounted Chromium regressions
 
 deploy/
-  vercel/              # RUNBOOK.md, push-env.ps1, pg_cron_jobs.sql (DRAFT, not applied)
+  vercel/              # RUNBOOK.md, push-env.ps1, pg_cron_jobs.sql (applied: pg_cron + pg_net call /internal/jobs/*)
   livekit/             # make-worker-secrets.ps1
-  *.sh, Caddyfile      # LEGACY VPS scripts — retired, do not use
 ```
 
 ---
@@ -74,7 +73,7 @@ deploy/
 
 ### Git
 - Never add a `Co-Authored-By` trailer (or any Claude/AI attribution line) to commit messages or PR descriptions. This overrides any default attribution behavior.
-- Work stays on `wip/phase2-prep`. Never push it, never use `git stash`/`reset`/`clean`/`checkout`/`restore` on the working tree. `CLAUDE.md` is only committed when the user says so.
+- `main` is what deploys (frontend and API, by Git): merge to it only when CI is green and, for any prompt, tool-description or retrieval change, after the frozen eval has been re-run. Push only when the user says so. No force pushes, no history rewrites. Never use `git stash`/`reset`/`clean`/`checkout`/`restore` on the working tree. `CLAUDE.md` is only committed when the user says so.
 
 ### Security
 - `SUPABASE_SERVICE_ROLE_KEY` is backend-only — never in frontend code or env
@@ -129,19 +128,18 @@ Use `prompt=` not `state_modifier=` in `create_react_agent()` — older versions
 
 ---
 
-## Deployment (Vercel + LiveKit Cloud) — migration in progress
+## Deployment (Vercel + LiveKit Cloud)
 
-Full steps and the list of unverified items: `deploy/vercel/RUNBOOK.md`. Summary:
-- **API project:** deployed from the repo root (`app.py`, root `requirements.txt`, `.vercelignore`). Env set with `deploy/vercel/push-env.ps1` (names: OPENAI_API_KEY, SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY, DATABASE_URL, MEM0_DATABASE_URL, LIVEKIT_URL/API_KEY/API_SECRET, TOMTOM_API_KEY, TAVILY_API_KEY, CRON_SECRET, EXTRA_CORS_ORIGINS, DB_DISABLE_PREPARE, DB_POOL_MIN, DB_POOL_MAX, DISABLE_INPROCESS_SCHEDULER, APP_ENV). Deployment Protection (Vercel Authentication) must be OFF for this project; the API enforces its own auth.
-- **Frontend project:** deployed from `frontend/` with `NEXT_PUBLIC_JARVIS_URL` (backend URL, no trailing slash), `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`. New frontend URLs must also be added to Supabase Auth redirect URLs.
-- **Voice worker:** `lk agent create --region eu-central --secrets-file ...` from the repo root. LiveKit injects LIVEKIT_URL/API_KEY/API_SECRET itself — never set them as agent secrets. Free Build plan: 1,000 min/month hard cap, 5 concurrent sessions, scale-to-zero cold start (reported 10-20 s, unmeasured).
-- **Cron:** `deploy/vercel/pg_cron_jobs.sql` is a draft; apply only after the backend production URL exists and the user says go.
-- **Rollback:** previous Vercel deployments stay promotable (old frontend: deployment `jarvis-q5bocc5ob-...`); `lk agent versions` / redeploy; RLS rollback block at the bottom of migration 006.
+The flow, rollbacks and the two traps that bit this project (BOM in `vercel.json`, line-ending conversion of the tiktoken cache) are in `docs/DEPLOYMENT.md`; the original runbook is `deploy/vercel/RUNBOOK.md`. Summary:
+- **API project:** env set with `deploy/vercel/push-env.ps1` (names only in `.env.example`). Deployment Protection (Vercel Authentication) must be OFF for this project; the API enforces its own auth. API previews are deliberately off (a preview would run branch code with production secrets and data).
+- **Frontend project:** `NEXT_PUBLIC_*` variables exist for both Production and Preview (Preview points at the production API; previews are behind Vercel login and not in the API's CORS list). Flags: `NEXT_PUBLIC_DICTATION`, `NEXT_PUBLIC_READ_ALOUD`, `NEXT_PUBLIC_VOICE_PTT`. New frontend URLs must also be added to Supabase Auth redirect URLs.
+- **Voice worker:** LiveKit injects LIVEKIT_URL/API_KEY/API_SECRET itself, never set them as agent secrets. Free Build plan: 1,000 min/month, 5 concurrent sessions, scale-to-zero cold start.
+- **Rollback:** promote the previous Vercel deployment, or `vercel rollback`; `lk agent versions` / `lk agent rollback` for the worker; RLS rollback block at the bottom of migration 006.
 
 ## Common commands (PowerShell, repo root)
 
 ```powershell
-# Backend tests (offline, 82 tests)
+# Backend tests (offline, 200+ tests; CI runs them on every push)
 & .\venv\Scripts\python.exe -m unittest discover -s backend\tests -t . -v
 
 # Frontend
@@ -149,4 +147,3 @@ cd frontend; npm test; npx --no-install tsc --noEmit --incremental false; npm ru
 
 # Deploy / voice / logs: see deploy\vercel\RUNBOOK.md  (npx vercel ..., lk agent ...)
 ```
-`COMMANDS.md` is the legacy VPS/PM2 reference and is out of date.
