@@ -1,0 +1,2 @@
+# The bundled tiktoken vocabulary is hash-checked at load time: line-ending conversion (core.autocrlf on Windows) corrupts it, tiktoken deletes it and re-downloads it on every cold start.
+backend/.tiktoken_cache/* -text
