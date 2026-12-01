@@ -10,6 +10,7 @@ Layer 7 (recent messages) is NOT assembled here — LangGraph replays it
 from the PostgresSaver checkpointer via thread_id.
 """
 from __future__ import annotations
+import asyncio
 from dataclasses import dataclass, field
 from typing import Optional
 import os
@@ -115,6 +116,21 @@ async def build_context(
     # Layer 1: Base instructions — always included, never truncated
     _try_add("instructions", BASE_SYSTEM_PROMPT, required=True)
 
+    # Independent database reads (goals, memory-file index, summary) start NOW and run alongside the retrieval below, instead of one
+    # after another: each is a network round trip. Their results are still added in the original layer order, so the prompt is unchanged.
+    from backend.memory.memory_files import get_memory_index
+
+    async def _background(name: str, fn, *args):
+        def run():
+            with timing.span(name):
+                return fn(*args)
+        return await asyncio.to_thread(run)
+
+    goals_task = asyncio.create_task(_background("ctx_goals", _get_active_goals, user_id, supabase)) if supabase else None
+    index_task = asyncio.create_task(_background("ctx_memory_index", get_memory_index, user_id))
+    summary_task = (asyncio.create_task(_background("ctx_summary", _get_conversation_summary, conversation_id, user_id, supabase))
+                    if supabase else None)
+
     # Layer 2: User profile — caller-supplied formatted text takes priority;
     # falls back to real users table columns only
     if profile_text is not None:
@@ -137,8 +153,7 @@ async def build_context(
 
     # Layer 4: Active goals — real goals table columns only
     if supabase:
-        with timing.span("ctx_goals"):
-            goals_text = _get_active_goals(user_id, supabase)
+        goals_text = await goals_task
         _try_add("goals", goals_text)
     else:
         layers.append(LayerResult("goals", False, 0, "no supabase client"))
@@ -155,7 +170,6 @@ async def build_context(
     # hints (Mem0 + the index); the agent itself decides which structured
     # file to read via read_memory_file_tool, matching the explicit principle
     # that the agent reasons about relevance, not a pre-filter.
-    from backend.memory.memory_files import get_memory_index
     from backend.memory.mem0_client import recall as mem0_recall
 
     # 5a: Mem0 semantic search -- the one retrieval call in this layer
@@ -178,16 +192,14 @@ async def build_context(
     # 5b: Memory index -- unchanged from Phase 2, always injected. The agent
     # reads this, identifies which file (if any) is relevant, and calls
     # read_memory_file_tool itself -- no file content is pre-loaded here.
-    with timing.span("ctx_memory_index"):
-        memory_index = get_memory_index(user_id)
+    memory_index = await index_task
     _try_add("memory_index", memory_index)
 
     # Layer 6: Conversation summary — conversation_summaries table does not
     # exist yet (Phase 3 creates it). Returns None until then; never create
     # the table or generate a summary here.
     if supabase:
-        with timing.span("ctx_summary"):
-            summary = _get_conversation_summary(conversation_id, user_id, supabase)
+        summary = await summary_task
         if summary:
             _try_add("summary", summary)
         else:

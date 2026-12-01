@@ -68,6 +68,38 @@ def require_owned_record(table: str, record_id: str, user_id: str, *, db=None) -
     return result.data
 
 
+def require_owned_notes(rows: list[dict], user_id: str, *, db=None) -> list[dict]:
+    """Batch form of require_owned_record("relationship_notes", id, user_id) for a whole result set, with the same strictness:
+    every note must exist AND belong to user_id, its stored person must match the row's person, and that person must belong to
+    user_id. Two queries in total (the per-note form needed two EACH). Anything off -> 404, a storage error -> 503."""
+    if not rows:
+        return rows
+    db = db if db is not None else get_supabase()
+    ids = [record_uuid(row["id"]) for row in rows]
+    try:
+        notes = db.table("relationship_notes").select("id, person_id").in_("id", ids).eq("user_id", user_id).execute().data or []
+    except Exception as exc:
+        logger.error("Ownership lookup failed for relationship_notes (%s)", type(exc).__name__)
+        raise HTTPException(503, "Storage unavailable") from None
+    by_id = {str(note["id"]): note for note in notes}
+    person_ids: set[str] = set()
+    for row, row_id in zip(rows, ids):
+        note = by_id.get(row_id)
+        if note is None or note.get("person_id") != row.get("person_id"):
+            raise HTTPException(404, "Record not found")
+        if note.get("person_id"):
+            person_ids.add(record_uuid(note["person_id"]))
+    if person_ids:
+        try:
+            people = db.table("people").select("id").in_("id", sorted(person_ids)).eq("user_id", user_id).execute().data or []
+        except Exception as exc:
+            logger.error("Ownership lookup failed for people (%s)", type(exc).__name__)
+            raise HTTPException(503, "Storage unavailable") from None
+        if {str(person["id"]) for person in people} != person_ids:
+            raise HTTPException(404, "Record not found")
+    return rows
+
+
 def ensure_conversation(conversation_id: str, user_id: str, title: str = "New conversation") -> bool:
     conversation_id = record_uuid(conversation_id)
     db = get_supabase()

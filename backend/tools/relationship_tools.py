@@ -1,4 +1,5 @@
 from backend.models import CHAT_MODEL, out_limit
+import asyncio
 import os
 import re
 import json
@@ -8,7 +9,7 @@ from openai import AsyncOpenAI
 from langchain_core.tools import tool
 from langgraph.prebuilt import InjectedState
 from backend.db.postgres import get_supabase
-from backend.ownership import require_owned_record, written_row
+from backend.ownership import require_owned_notes, require_owned_record, written_row
 from fastapi import HTTPException
 
 client = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
@@ -113,11 +114,9 @@ _UUID_RE = _re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 
 
 def _owned_notes(rows: list[dict], user_id: str, db) -> list[dict]:
-    for row in rows:
-        note = require_owned_record("relationship_notes", row["id"], user_id, db=db)
-        if note.get("person_id") != row.get("person_id"):
-            raise HTTPException(404, "Record not found")
-    return rows
+    # Same check as before (every note and its person must belong to this user, and the note's person must match), but in 2 queries
+    # for the whole result set instead of 2 per note.
+    return require_owned_notes(rows, user_id, db=db)
 
 
 async def hybrid_search_notes(query: str, user_id: str, person_id: str = None) -> list[dict]:
@@ -136,7 +135,7 @@ async def hybrid_search_notes(query: str, user_id: str, person_id: str = None) -
     resolved_person_name = None
     if person_id:
         try:
-            require_owned_record("people", person_id, user_id, db=db)
+            await asyncio.to_thread(require_owned_record, "people", person_id, user_id, db=db)
         except HTTPException as exc:
             return [{"type": "error", "content": "Record not found" if exc.status_code in (404, 422) else "Storage unavailable"}]
 
@@ -144,7 +143,7 @@ async def hybrid_search_notes(query: str, user_id: str, person_id: str = None) -
     if not resolved_person_id:
         try:
             with timing.span("retr_notes_people"):
-                people = db.table("people").select("id, name").eq("user_id", user_id).execute()
+                people = await asyncio.to_thread(lambda: db.table("people").select("id, name").eq("user_id", user_id).execute())
             query_lower = query.lower()
             best_match = None
             best_score = 0
@@ -175,12 +174,8 @@ async def hybrid_search_notes(query: str, user_id: str, person_id: str = None) -
 
         # Always fetch their profile
         try:
-            profile_res = db.table("people")\
-                .select("*")\
-                .eq("id", resolved_person_id)\
-                .eq("user_id", user_id)\
-                .single()\
-                .execute()
+            profile_res = await asyncio.to_thread(lambda: db.table("people")
+                .select("*").eq("id", resolved_person_id).eq("user_id", user_id).single().execute())
             if profile_res.data:
                 p = profile_res.data
                 parts = [f"{p['name']} is your {p['relationship_type']}"]
@@ -213,8 +208,8 @@ async def hybrid_search_notes(query: str, user_id: str, person_id: str = None) -
                     "match_count": 5,
                 }
                 with timing.span("retr_notes_rpc"):
-                    res = db.rpc("hybrid_search_notes", params).execute()
-                notes = _owned_notes(res.data or [], user_id, db)
+                    res = await asyncio.to_thread(lambda: db.rpc("hybrid_search_notes", params).execute())
+                notes = await asyncio.to_thread(_owned_notes, res.data or [], user_id, db)
                 results.extend(notes)
                 print(f"[search] {resolved_person_name}: {len(notes)} notes")
         except Exception as e:
@@ -245,8 +240,8 @@ async def hybrid_search_notes(query: str, user_id: str, person_id: str = None) -
             "match_count": 8,
         }
         with timing.span("retr_notes_rpc"):
-            res = db.rpc("hybrid_search_notes", params).execute()
-        results = _owned_notes(res.data or [], user_id, db)
+            res = await asyncio.to_thread(lambda: db.rpc("hybrid_search_notes", params).execute())
+        results = await asyncio.to_thread(_owned_notes, res.data or [], user_id, db)
         print(f"[search] General search: {len(results)} results for '{query[:50]}'")
         return results
     except Exception as e:

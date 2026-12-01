@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from backend.routers import context, nudges, people, goals, memory, llm, briefing, voice, reminders, users, conversations, internal, eval_api, transcribe
 from backend.scheduler import start_scheduler
 from backend.auth import get_current_user, require_development_access
-from backend.db.cache import cache_get
+from backend.db.cache import cache_get, cache_get_or_recent
 from backend.middleware.rate_limit import rate_limit_middleware
 from backend.middleware.request_safety import RequestSafetyMiddleware
 
@@ -256,33 +256,28 @@ async def build_turn_system_prompt(user_id: str, thread_id: str, user_turn_conte
     from backend.context.turn_prompt import format_turn_texts
     from backend.utils import timing
 
-    with timing.span("world_state_get"):
-        world_state = await cache_get(user_id)
+    async def _timed(name, awaitable):
+        with timing.span(name):
+            return await awaitable
 
-    # If cache is empty, the frontend may still be posting /context/update —
-    # wait briefly and retry once before building the system prompt
-    if not world_state:
-        import asyncio as _asyncio
-        with timing.span("world_state_wait_sleep"):
-            await _asyncio.sleep(2)
-        with timing.span("world_state_get"):
-            world_state = await cache_get(user_id)
-
-    with timing.span("profile"):
-        profile = await get_user_profile(user_id)
-
-    # Summary of the ACTIVE conversation only (a bridge for continuity on a fresh session).
-    with timing.span("summary_lookup"):
-        summary = load_active_conversation_summary(thread_id, user_id)
-
-    # Turns spoken by voice in this conversation that the text agent's own history does not contain.
-    extra_context = ""
-    try:
+    def _voice_turns_for_text():
         from backend.ownership import recent_turns, voice_turns_missing_from_text
-        with timing.span("recent_turns"):
-            voice_turns = voice_turns_missing_from_text(await asyncio.to_thread(recent_turns, thread_id, user_id, 12))
-    except Exception:
-        voice_turns = []
+        try:
+            return voice_turns_missing_from_text(recent_turns(thread_id, user_id, 12))
+        except Exception:
+            return []
+
+    # The four lookups are independent, so they run together instead of one after another (each is a network round trip).
+    #  - world state: fresh cache, else a short bounded wait for the page's /context/update, else a recent (<=1 h) value. Never a fixed sleep.
+    #  - profile (process-cached), summary of the ACTIVE conversation only (any doubt -> omit), and turns spoken by voice in this
+    #    conversation that the text agent's own history does not contain.
+    world_state, profile, summary, voice_turns = await asyncio.gather(
+        _timed("world_state", cache_get_or_recent(user_id, get=cache_get)),
+        _timed("profile", get_user_profile(user_id)),
+        _timed("summary_lookup", asyncio.to_thread(load_active_conversation_summary, thread_id, user_id)),
+        _timed("recent_turns", asyncio.to_thread(_voice_turns_for_text)),
+    )
+    extra_context = ""
     if voice_turns:
         extra_context = (
             "RECENT VOICE EXCHANGE (spoken in this same conversation; continue naturally from it):\n"
