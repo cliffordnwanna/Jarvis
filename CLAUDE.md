@@ -4,99 +4,100 @@
 
 JARVIS is a proactive personal AI for Clifford. Not a chatbot — a cognitive runtime that knows the user's world, relationships, and goals, and surfaces what matters before they ask.
 
-**Live:** https://89.167.93.25.sslip.io
+**Frontend:** https://jarvis-eta-self.vercel.app (Vercel project `jarvis`, Root Directory `frontend`), redeployed 2026-11-30 against the new API. Previous build (Nov 10, commit fb137b3, pointed at the retired VPS) = deployment `jarvis-q5bocc5ob-cliffords-projects-0027534f`, the rollback target.
+**API:** https://jarvis-api-sooty.vercel.app (Vercel project `jarvis-api`, repo root). `/health` returns 200; text/voice gates not yet run.
+**Voice worker:** LiveKit Cloud agent not yet created.
 **Repo:** https://github.com/cliffordnwanna/Jarvis
 
 ---
 
 ## Stack
 
-- **Backend:** FastAPI + LangGraph ReAct agent (`gpt-4o`), Python 3.12, uvicorn
+- **Backend:** FastAPI + LangGraph ReAct agent, Python 3.12
+- **Models:** all names live in `backend/models.py`, overridable by env: `JARVIS_CHAT_MODEL` (default `gpt-5.4-mini`: chat, tools, voice, briefing/nudges), `JARVIS_BACKGROUND_MODEL` (`gpt-5.4-nano`: titles, summaries, lifecycle checks), `JARVIS_MEMORY_MODEL` (Mem0 extraction, defaults to the chat model). GPT-5 models reject `max_tokens`: use `out_limit()`. GPT-4o/4o-mini shut down Jan 14, 2027; OpenAI TTS models (`tts-1`, `gpt-4o-mini-tts`) are listed for Jan 6, 2027 — voice TTS needs a replacement before then. Rollback: set both JARVIS_* model vars to `gpt-4o-mini` and redeploy.
 - **Frontend:** Next.js 14, TypeScript, Tailwind CSS, PWA
-- **DB:** Supabase PostgreSQL + pgvector (SERVICE_ROLE_KEY on backend — bypasses RLS)
+- **Voice:** LiveKit Agents SDK 1.8.5 worker (Deepgram STT, `CHAT_MODEL` LLM, OpenAI TTS, Silero VAD) on LiveKit Cloud project `jarvis-atee52sm`
+- **DB:** Supabase PostgreSQL 17 + pgvector (project ref `bvvqgcqeruefbykytrtx`, Free plan, eu-west-2). Backend uses SERVICE_ROLE_KEY (bypasses RLS); direct SQL (LangGraph checkpoints, Mem0) connects as `postgres` (BYPASSRLS)
 - **Auth:** Supabase JWT — validated in `backend/auth.py`, user_id never trusted from client
-- **Deploy:** PM2 + Caddy on VPS at 89.167.93.25, no Docker
-- **Scheduler:** APScheduler (AsyncIOScheduler) — reminders every 5min, birthdays 8am UTC, strength signals midnight
+- **Deploy:** Vercel (frontend project + backend API project) and LiveKit Cloud (voice worker). **The VPS is retired — never connect to it.**
+- **Scheduler:** the four jobs in `backend/scheduler.py` (due-event reminders every 5 min, birthdays 08:00 UTC, strength signals 00:00 UTC, morning weather 02:00 UTC). In-process APScheduler only where there is a long-lived process; on Vercel it is disabled (`DISABLE_INPROCESS_SCHEDULER=1`) and Supabase `pg_cron` + `pg_net` call `POST /internal/jobs/{name}` with `CRON_SECRET`. Never run both.
 
 ---
 
 ## Project structure
 
 ```
+app.py                 # Vercel entrypoint for the API project (imports backend.main:app)
+vercel.json            # excludeFiles for the API bundle
+requirements.txt       # API deps for Vercel (trimmed copy of backend/requirements.txt; keep in sync)
+Dockerfile             # LiveKit Cloud voice-worker image (python -m backend.livekit_agent start)
+.vercelignore / .dockerignore
+
 backend/
-  main.py              # FastAPI app, CORS, agent endpoint, scheduler startup
-  agent.py             # LangGraph ReAct agent, BASE_SYSTEM_PROMPT, build_graph()
+  main.py              # FastAPI app, CORS, agent SSE endpoint, startup (graph + optional scheduler)
+  agent.py             # LangGraph ReAct agent, BASE_SYSTEM_PROMPT, build_graph(), ALL_TOOLS
   auth.py              # JWT validation, get_current_user() Depends
-  scheduler.py         # APScheduler jobs
+  ownership.py         # Owned-record checks, safe cascades, confirmed writes, persist_turn
+  scheduler.py         # Job functions + APScheduler wiring
+  livekit_agent.py     # Voice worker (LiveKit Agents), run as a separate process
   world_state.py       # World state builder (temporal, weather, location layers)
   nudge_engine.py      # Nudge evaluation logic
+  context/builder.py   # Layered system-prompt builder (tiktoken cache bundled in .tiktoken_cache/)
+  memory/              # Mem0 client, memory files, memory tools
+  voice/               # Voice context, tool adapter (same tools as text), conversation persistence
   db/
     postgres.py        # Supabase client (SERVICE_ROLE_KEY)
     cache.py           # World state cache (world_state table, TTL 300s)
-    migrations/        # SQL migrations 001-004
+    checkpointer.py    # LangGraph AsyncPostgresSaver pool + owned thread keys
+    canonical.py       # DORMANT canonical-conversation contract (not wired in; see CANONICAL_CONVERSATIONS.md)
+    migrations/        # SQL 001-004 base, 005 canonical (DRAFT, not applied), 006 RLS hardening (APPLIED)
   routers/
-    context.py         # POST /context/update, GET /context/latest
-    agent.py           # (streaming handled in main.py /agent endpoint)
-    people.py          # CRUD for people
-    goals.py           # Goal management
-    nudges.py          # Nudge history
-    reminders.py       # Reminder CRUD
-    briefing.py        # Morning briefing
-    voice.py           # OpenAI Realtime token
-    memory.py          # RAG memory
-    llm.py             # Direct LLM calls
-  tools/
-    world_tools.py     # get_world_state, send_nudge, get_nearby_places, get_travel_eta
-    relationship_tools.py  # add_person, add_note_for_person, hybrid_search_notes_tool, create_reminder
-    goal_tools.py      # get_goals, manage_goal
-    search_tools.py    # web_search
-  middleware/
-    rate_limit.py      # 60 req/min default, 120/min for /voice
+    context.py users.py conversations.py people.py goals.py nudges.py reminders.py
+    briefing.py voice.py (LiveKit token) memory.py llm.py
+    internal.py        # POST /internal/jobs/{name}: scheduler trigger, CRON_SECRET only
+  tools/               # world, relationship, goal, search, maps tools (shared by text + voice)
+  middleware/          # rate_limit.py (60/min, 120/min voice), request_safety.py (body/time bounds)
+  tests/               # offline suite (no network/DB); canonical.sql is NOT run
 
-frontend/
-  app/
-    page.tsx           # Main chat page — SSE streaming, TimerWidget, VoiceMode
-    login/page.tsx     # Supabase Auth UI, Google OAuth
-    layout.tsx         # Root layout
-    people/            # People directory
-    goals/             # Goals page
-    calendar/          # Calendar stub
-    settings/          # Settings stub
-  components/
-    VoiceMode.tsx      # WebRTC Realtime + Web Speech API fallback
-    TimerWidget.tsx    # Client-side countdown timers
-    NudgePanel.tsx     # Nudge panel
-    (cards...)         # WeatherCard, GoalReminderCard, etc.
-  lib/
-    supabase.ts        # Supabase client (ANON_KEY — frontend only)
-    api.ts             # API helpers
-    sensors.ts         # Browser sensor collection (GPS, timezone)
+frontend/              # Next.js app (app/, components/, lib/) — own Vercel project, deployed from frontend/
+  tests/ + playwright.config.mjs   # helper tests + mounted Chromium regressions
 
 deploy/
-  Caddyfile            # Caddy config — sslip.io TLS, /api/* strips prefix
-  start.sh             # PM2 start (frontend on port 3001, backend on 8000)
-  install.sh           # pip install + npm build
-  update.sh            # git pull + pm2 restart
-  setup-vps.sh         # One-time VPS hardening (firewall, fail2ban, SSH)
+  vercel/              # RUNBOOK.md, push-env.ps1, pg_cron_jobs.sql (DRAFT, not applied)
+  livekit/             # make-worker-secrets.ps1
+  *.sh, Caddyfile      # LEGACY VPS scripts — retired, do not use
 ```
 
 ---
 
 ## Critical rules
 
+### Git
+- Never add a `Co-Authored-By` trailer (or any Claude/AI attribution line) to commit messages or PR descriptions. This overrides any default attribution behavior.
+- Work stays on `wip/phase2-prep`. Never push it, never use `git stash`/`reset`/`clean`/`checkout`/`restore` on the working tree. `CLAUDE.md` is only committed when the user says so.
+
 ### Security
 - `SUPABASE_SERVICE_ROLE_KEY` is backend-only — never in frontend code or env
-- `SUPABASE_ANON_KEY` is frontend-only
+- `SUPABASE_ANON_KEY` is frontend-only (the backend uses it only for `auth.get_user(token)`)
 - `user_id` always comes from validated JWT (`get_current_user()`), never from request body
 - No Redis anywhere — world state cached in Supabase `world_state` table
+- Never print, log, or commit secrets. Move env values with scripts that pipe them (see `deploy/vercel/push-env.ps1`).
+- `/internal/*` accepts only `CRON_SECRET` (min 24 chars), never a user JWT or the service key.
+
+### Database safety
+- Supabase exposes `public` through the REST API and grants `anon`/`authenticated` access to every new table by default. Every new table must `ENABLE ROW LEVEL SECURITY` and `REVOKE ALL ... FROM anon, authenticated`; every new `SECURITY DEFINER` function must revoke EXECUTE from `public, anon, authenticated`. (Migration 006 fixed six tables left open.)
+- The live schema has drifted from migrations 001-004 (extra tables `api_usage`, `checkpoint*`, `jarvis_memories*`; extra columns; open `event_type` values). Do not assume migrations describe production — snapshot first.
+- This is the only database and it holds the user's seeded memory. No migration, deletion or schema change without explicit approval and a verified backup. Backups live outside the repo in `C:\Users\Clifford.nwanna\Backups\jarvis\` (see its `RESTORE.md`); never commit or upload them.
+- Connections: the API uses the transaction pooler (`:6543`) with `DB_DISABLE_PREPARE=1`, `DB_POOL_MIN=1`, `DB_POOL_MAX=2`. Mem0 must use the session pooler (`MEM0_DATABASE_URL`, `:5432`, pool `MEM0_POOL_MAX`=2) because its prepared statements fail on `:6543`. In psycopg `prepare_threshold=0` means "prepare everything", `None` means never.
 
 ### CORS
-Must be registered FIRST in main.py — Starlette reverses middleware order:
+Starlette runs the LAST registered middleware outermost. In `main.py` CORS is registered last so it wraps rate-limit and request-safety errors:
 ```python
-app.add_middleware(CORSMiddleware, ...)   # first = outermost
-app.middleware("http")(rate_limit)        # second = inner
+app.middleware("http")(rate_limit_middleware)   # innermost
+app.add_middleware(RequestSafetyMiddleware)
+app.add_middleware(CORSMiddleware, ...)         # last = outermost
 ```
-Allowed origins: localhost:3000, 89.167.93.25.sslip.io, jarvis-eta-self.vercel.app
+Allowed origins: localhost:3000/3001, jarvis-eta-self.vercel.app, plus any in env `EXTRA_CORS_ORIGINS` (comma-separated). The old sslip.io origin is retired but still listed.
 
 ### World state structure
 Built by `backend/world_state.py` → stored as:
@@ -111,13 +112,13 @@ Built by `backend/world_state.py` → stored as:
 In `main.py`, read as: `world_state.get("temporal", {})` and `world_state.get("environment", {}).get("weather", {})`
 
 ### Agent system prompt injection
-Every request injects: user_id, today's date, tomorrow's date, world state snapshot.
+Every request injects: user_id, today's date, tomorrow's date, world state snapshot, and the ACTIVE conversation's own summary (never another conversation's — regression-tested).
 Agent never needs to call `get_world_state` unless it needs fresh data.
 
 ### Database constraints
 - `relationship_notes.source` must be one of: `voice`, `text`, `chat_extraction`, `import`
-- `relationship_events.event_type` must be one of: `birthday`, `follow_up`, `call`, `meeting`, `occasion`, `check_in`, `reminder`
-- `relationship_events.person_id` — run `ALTER TABLE public.relationship_events ALTER COLUMN person_id DROP NOT NULL` in Supabase
+- `relationship_events.event_type` live check allows: `birthday`, `follow_up`, `call`, `meeting`, `occasion`, `check_in`, `reminder`, `task`
+- `relationship_events.person_id` is nullable in the live database (migration 002 says NOT NULL)
 
 ### Timers vs reminders
 - **Timers** (seconds to hours): client-side only, agent calls `create_timer` tool → returns `__TIMER__:seconds:label` sentinel → frontend parses and runs countdown
@@ -128,28 +129,24 @@ Use `prompt=` not `state_modifier=` in `create_react_agent()` — older versions
 
 ---
 
-## VPS details
+## Deployment (Vercel + LiveKit Cloud) — migration in progress
 
-- **IP:** 89.167.93.25
-- **User:** deploy
-- **App dir:** /home/deploy/apps/jarvis
-- **Backend port:** 8000 (internal only)
-- **Frontend port:** 3001 (internal only, 3000 is taken by upjobs)
-- **Caddy:** proxies 443 → 3001 (frontend) and /api/* → 8000 (backend)
-- **Python venv:** /home/deploy/apps/jarvis/venv
+Full steps and the list of unverified items: `deploy/vercel/RUNBOOK.md`. Summary:
+- **API project:** deployed from the repo root (`app.py`, root `requirements.txt`, `.vercelignore`). Env set with `deploy/vercel/push-env.ps1` (names: OPENAI_API_KEY, SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY, DATABASE_URL, MEM0_DATABASE_URL, LIVEKIT_URL/API_KEY/API_SECRET, TOMTOM_API_KEY, TAVILY_API_KEY, CRON_SECRET, EXTRA_CORS_ORIGINS, DB_DISABLE_PREPARE, DB_POOL_MIN, DB_POOL_MAX, DISABLE_INPROCESS_SCHEDULER, APP_ENV). Deployment Protection (Vercel Authentication) must be OFF for this project; the API enforces its own auth.
+- **Frontend project:** deployed from `frontend/` with `NEXT_PUBLIC_JARVIS_URL` (backend URL, no trailing slash), `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`. New frontend URLs must also be added to Supabase Auth redirect URLs.
+- **Voice worker:** `lk agent create --region eu-central --secrets-file ...` from the repo root. LiveKit injects LIVEKIT_URL/API_KEY/API_SECRET itself — never set them as agent secrets. Free Build plan: 1,000 min/month hard cap, 5 concurrent sessions, scale-to-zero cold start (reported 10-20 s, unmeasured).
+- **Cron:** `deploy/vercel/pg_cron_jobs.sql` is a draft; apply only after the backend production URL exists and the user says go.
+- **Rollback:** previous Vercel deployments stay promotable (old frontend: deployment `jarvis-q5bocc5ob-...`); `lk agent versions` / redeploy; RLS rollback block at the bottom of migration 006.
 
-## Common commands
+## Common commands (PowerShell, repo root)
 
-See `COMMANDS.md` for full reference. Most common:
+```powershell
+# Backend tests (offline, 82 tests)
+& .\venv\Scripts\python.exe -m unittest discover -s backend\tests -t . -v
 
-```bash
-# Deploy
-cd /home/deploy/apps/jarvis && git pull && pm2 restart jarvis-backend
+# Frontend
+cd frontend; npm test; npx --no-install tsc --noEmit --incremental false; npm run test:browser
 
-# Logs
-pm2 logs jarvis-backend --lines 50 --nostream
-
-# Full restart
-cd /home/deploy/apps/jarvis && source venv/bin/activate
-pm2 delete jarvis-backend && pm2 start "uvicorn backend.main:app --host 127.0.0.1 --port 8000 --workers 2" --name jarvis-backend --cwd /home/deploy/apps/jarvis
+# Deploy / voice / logs: see deploy\vercel\RUNBOOK.md  (npx vercel ..., lk agent ...)
 ```
+`COMMANDS.md` is the legacy VPS/PM2 reference and is out of date.

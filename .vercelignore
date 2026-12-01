@@ -6,7 +6,6 @@
 venv
 .venv
 node_modules
-frontend
 archive
 **/__pycache__
 *.dump
@@ -14,3 +13,10 @@ archive
 *.copybin
 jarvis-backups
 backend/tests
+.next
+test-results
+playwright-report
+docs
+deploy
+eval
+*.wav
