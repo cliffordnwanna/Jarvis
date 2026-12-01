@@ -118,8 +118,10 @@ def enabled() -> bool:
 
 async def _mem0(question: str, user_id: str, top_k: int) -> list[dict]:
     from backend.memory.mem0_client import search_deduped
+    from backend.utils import timing
     try:
-        return (await asyncio.to_thread(search_deduped, question, user_id, top_k)).get("results", [])
+        with timing.span("retr_mem0"):
+            return (await asyncio.to_thread(search_deduped, question, user_id, top_k)).get("results", [])
     except Exception as exc:
         logger.error("preretrieve mem0 failed (%s)", type(exc).__name__)
         return []
@@ -127,8 +129,10 @@ async def _mem0(question: str, user_id: str, top_k: int) -> list[dict]:
 
 async def _notes(question: str, user_id: str) -> list[dict]:
     from backend.tools.relationship_tools import hybrid_search_notes
+    from backend.utils import timing
     try:
-        return await hybrid_search_notes(question, user_id)
+        with timing.span("retr_notes"):
+            return await hybrid_search_notes(question, user_id)
     except Exception as exc:
         logger.error("preretrieve notes failed (%s)", type(exc).__name__)
         return []
@@ -143,8 +147,10 @@ async def _names_mentioned(question: str, user_id: str) -> bool:
         q = question.lower()
         return any(r["name"].lower() in q or r["name"].lower().split()[0] in q for r in rows if r.get("name"))
 
+    from backend.utils import timing
     try:
-        return await asyncio.to_thread(_query)
+        with timing.span("retr_names"):
+            return await asyncio.to_thread(_query)
     except Exception:
         return False
 

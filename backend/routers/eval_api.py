@@ -128,7 +128,9 @@ def _authorize_dep(authorization: str | None = Header(default=None)) -> str:
 @router.post("/ask")
 async def ask(body: EvalAsk, user_id: str = Depends(_authorize_dep)):
     from backend import main as app_main  # lazy: main imports this router
+    from backend.utils import timing
     started = time.perf_counter()
+    timing.start()
     thread_id = str(uuid4())
     system_prompt, context = await app_main.build_turn_system_prompt(user_id, thread_id, body.question)
     context_ms = int((time.perf_counter() - started) * 1000)   # world state + profile + retrieval + prompt assembly (what /agent pays before the model starts)
@@ -142,6 +144,7 @@ async def ask(body: EvalAsk, user_id: str = Depends(_authorize_dep)):
         "tools": run["tools"],
         "context_tokens": context.total_tokens,
         "context_ms": context_ms,
+        "timings": timing.snapshot(),   # ms per step; overlapping steps can sum to more than context_ms
         "usage": run["usage"],
         "latency_ms": int((time.perf_counter() - started) * 1000),
         "tools_offered": len(eval_tools()),

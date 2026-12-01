@@ -66,6 +66,7 @@ from backend.utils.titles import generate_title
 from backend.memory.mem0_client import remember as mem0_remember, get_all_authoritative as mem0_get_all, delete_all as mem0_delete_all
 from openai import AsyncOpenAI
 import asyncio
+import time
 import json
 import logging
 
@@ -253,26 +254,33 @@ async def build_turn_system_prompt(user_id: str, thread_id: str, user_turn_conte
     summary, layered context). The text formatting lives in backend/context/turn_prompt.py so voice shares it.
     Returns (system_prompt, context_result)."""
     from backend.context.turn_prompt import format_turn_texts
+    from backend.utils import timing
 
-    world_state = await cache_get(user_id)
+    with timing.span("world_state_get"):
+        world_state = await cache_get(user_id)
 
     # If cache is empty, the frontend may still be posting /context/update —
     # wait briefly and retry once before building the system prompt
     if not world_state:
         import asyncio as _asyncio
-        await _asyncio.sleep(2)
-        world_state = await cache_get(user_id)
+        with timing.span("world_state_wait_sleep"):
+            await _asyncio.sleep(2)
+        with timing.span("world_state_get"):
+            world_state = await cache_get(user_id)
 
-    profile = await get_user_profile(user_id)
+    with timing.span("profile"):
+        profile = await get_user_profile(user_id)
 
     # Summary of the ACTIVE conversation only (a bridge for continuity on a fresh session).
-    summary = load_active_conversation_summary(thread_id, user_id)
+    with timing.span("summary_lookup"):
+        summary = load_active_conversation_summary(thread_id, user_id)
 
     # Turns spoken by voice in this conversation that the text agent's own history does not contain.
     extra_context = ""
     try:
         from backend.ownership import recent_turns, voice_turns_missing_from_text
-        voice_turns = voice_turns_missing_from_text(await asyncio.to_thread(recent_turns, thread_id, user_id, 12))
+        with timing.span("recent_turns"):
+            voice_turns = voice_turns_missing_from_text(await asyncio.to_thread(recent_turns, thread_id, user_id, 12))
     except Exception:
         voice_turns = []
     if voice_turns:
@@ -285,25 +293,31 @@ async def build_turn_system_prompt(user_id: str, thread_id: str, user_turn_conte
     profile_text, world_state_text = format_turn_texts(user_id, world_state, profile, summary, extra_context)
 
     from backend.db.postgres import get_supabase
-    context_result = await build_context(
-        user_id=user_id,
-        conversation_id=thread_id,
-        current_message=user_turn_content,
-        world_state=world_state,
-        supabase=get_supabase(),
-        profile_text=profile_text,
-        world_state_text=world_state_text,
-    )
+    with timing.span("build_context_total"):
+        context_result = await build_context(
+            user_id=user_id,
+            conversation_id=thread_id,
+            current_message=user_turn_content,
+            world_state=world_state,
+            supabase=get_supabase(),
+            profile_text=profile_text,
+            world_state_text=world_state_text,
+        )
     system_prompt = context_result.text
     return system_prompt, context_result
 
 
 @app.post("/agent")
 async def agent_endpoint(body: AgentInput, background_tasks: BackgroundTasks, user_id: str = Depends(get_current_user)):
+    from backend.utils import timing
+    request_started = time.perf_counter()
+    timing.start()
     raw_messages = [message.model_dump() for message in body.messages]
     thread_id = str(body.thread_id or uuid4())
-    is_first_message = await get_or_create_conversation(thread_id, user_id)
-    graph_config = await owned_graph_config(app.state.graph, thread_id, user_id)
+    with timing.span("ensure_conversation"):
+        is_first_message = await get_or_create_conversation(thread_id, user_id)
+    with timing.span("graph_config"):
+        graph_config = await owned_graph_config(app.state.graph, thread_id, user_id)
 
     # The checkpointer owns conversation history for this thread — only the
     # newest user message needs to go to the graph; LangGraph replays the
@@ -318,10 +332,14 @@ async def agent_endpoint(body: AgentInput, background_tasks: BackgroundTasks, us
 
     user_turn_content = user_turn.get("content", "") if user_turn else ""
     system_prompt, context_result = await build_turn_system_prompt(user_id, thread_id, user_turn_content)
+    timing.mark("before_model_total", int((time.perf_counter() - request_started) * 1000))
+    request_timings = timing.snapshot()
+    timing.log_line("agent", request_timings)       # numbers only; read with `vercel logs`
 
     async def stream():
         graph = app.state.graph
         assistant_content = ""
+        first_content_logged = False
         try:
             async with asyncio.timeout(120):
                 async for chunk in graph.astream(
@@ -340,6 +358,10 @@ async def agent_endpoint(body: AgentInput, background_tasks: BackgroundTasks, us
                     if stripped.startswith('{"error"') or stripped.startswith('[{'):
                         continue
                     assistant_content += content
+                    if not first_content_logged:
+                        first_content_logged = True       # time from request start to the first text the user can read
+                        logger.info("[timing] agent first_text_ms=%d before_model_ms=%d",
+                                    int((time.perf_counter() - request_started) * 1000), request_timings.get("before_model_total", 0))
                     yield f"data: {json.dumps({'content': content})}\n\n"
         except Exception as exc:
             logger.error("Agent stream failed (%s)", type(exc).__name__)

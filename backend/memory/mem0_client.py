@@ -136,7 +136,11 @@ def dedupe_results(rows: list, top_k: int) -> list:
 
 def search_deduped(query: str, user_id: str, top_k: int = 5) -> dict:
     """Mem0 search for one user with duplicates removed. Fetches 3x candidates so dedupe does not shrink the result."""
-    raw = get_memory().search(query, filters={"user_id": user_id}, top_k=max(top_k * 3, top_k))
+    from backend.utils import timing
+    with timing.span("mem0_get_instance"):
+        memory = get_memory()                  # first call in a process builds the client: a cold-start cost worth seeing
+    with timing.span("mem0_search_call"):      # query embedding (OpenAI) + pgvector search, both inside Mem0
+        raw = memory.search(query, filters={"user_id": user_id}, top_k=max(top_k * 3, top_k))
     return {"results": dedupe_results(raw.get("results", []), top_k)}
 
 

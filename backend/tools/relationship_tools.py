@@ -17,11 +17,13 @@ logger = logging.getLogger(__name__)
 
 async def embed_text(text: str) -> list[float] | None:
     """Generate OpenAI embedding for a text string."""
+    from backend.utils import timing
     try:
-        res = await client.embeddings.create(
-            model="text-embedding-3-small",
-            input=text[:8000],
-        )
+        with timing.span("retr_notes_embed"):
+            res = await client.embeddings.create(
+                model="text-embedding-3-small",
+                input=text[:8000],
+            )
         return res.data[0].embedding
     except Exception as e:
         print(f"Embedding error: {e}")
@@ -128,6 +130,7 @@ async def hybrid_search_notes(query: str, user_id: str, person_id: str = None) -
         print(f"[search] Invalid user_id: {user_id}")
         return []
 
+    from backend.utils import timing
     db = get_supabase()
     resolved_person_id = person_id
     resolved_person_name = None
@@ -140,7 +143,8 @@ async def hybrid_search_notes(query: str, user_id: str, person_id: str = None) -
     # Stage 1: Score-based person resolution from query text
     if not resolved_person_id:
         try:
-            people = db.table("people").select("id, name").eq("user_id", user_id).execute()
+            with timing.span("retr_notes_people"):
+                people = db.table("people").select("id, name").eq("user_id", user_id).execute()
             query_lower = query.lower()
             best_match = None
             best_score = 0
@@ -208,7 +212,8 @@ async def hybrid_search_notes(query: str, user_id: str, person_id: str = None) -
                     "keyword_weight": 0.3,
                     "match_count": 5,
                 }
-                res = db.rpc("hybrid_search_notes", params).execute()
+                with timing.span("retr_notes_rpc"):
+                    res = db.rpc("hybrid_search_notes", params).execute()
                 notes = _owned_notes(res.data or [], user_id, db)
                 results.extend(notes)
                 print(f"[search] {resolved_person_name}: {len(notes)} notes")
@@ -239,7 +244,8 @@ async def hybrid_search_notes(query: str, user_id: str, person_id: str = None) -
             "keyword_weight": 0.3,
             "match_count": 8,
         }
-        res = db.rpc("hybrid_search_notes", params).execute()
+        with timing.span("retr_notes_rpc"):
+            res = db.rpc("hybrid_search_notes", params).execute()
         results = _owned_notes(res.data or [], user_id, db)
         print(f"[search] General search: {len(results)} results for '{query[:50]}'")
         return results

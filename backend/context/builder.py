@@ -16,6 +16,7 @@ import os
 import tiktoken
 
 from backend.agent import BASE_SYSTEM_PROMPT
+from backend.utils import timing
 
 # Bundled vocabulary cache (backend/.tiktoken_cache) so a cold start on a serverless host
 # never downloads it. Falls back to tiktoken's normal download/cache if the folder is absent.
@@ -136,7 +137,8 @@ async def build_context(
 
     # Layer 4: Active goals — real goals table columns only
     if supabase:
-        goals_text = _get_active_goals(user_id, supabase)
+        with timing.span("ctx_goals"):
+            goals_text = _get_active_goals(user_id, supabase)
         _try_add("goals", goals_text)
     else:
         layers.append(LayerResult("goals", False, 0, "no supabase client"))
@@ -160,7 +162,8 @@ async def build_context(
     from backend.memory import preretrieve
     if preretrieve.enabled():
         # Run 2: Mem0 + people/notes searched in parallel and labelled by person BEFORE the model answers.
-        block = await preretrieve.build_block(current_message, user_id)
+        with timing.span("ctx_retrieval_total"):
+            block = await preretrieve.build_block(current_message, user_id)
         if block:
             _try_add("memory", block, min_tokens=0)
         else:
@@ -175,14 +178,16 @@ async def build_context(
     # 5b: Memory index -- unchanged from Phase 2, always injected. The agent
     # reads this, identifies which file (if any) is relevant, and calls
     # read_memory_file_tool itself -- no file content is pre-loaded here.
-    memory_index = get_memory_index(user_id)
+    with timing.span("ctx_memory_index"):
+        memory_index = get_memory_index(user_id)
     _try_add("memory_index", memory_index)
 
     # Layer 6: Conversation summary — conversation_summaries table does not
     # exist yet (Phase 3 creates it). Returns None until then; never create
     # the table or generate a summary here.
     if supabase:
-        summary = _get_conversation_summary(conversation_id, user_id, supabase)
+        with timing.span("ctx_summary"):
+            summary = _get_conversation_summary(conversation_id, user_id, supabase)
         if summary:
             _try_add("summary", summary)
         else:
