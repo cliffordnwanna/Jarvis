@@ -14,7 +14,7 @@ Built end to end: a LangGraph agent on FastAPI, a Next.js app, a LiveKit voice w
 | "I don't know" questions answered without inventing (10 of 10) | not measured | **100%** |
 | Median text answer latency | 6.4 s | **2.4 s** |
 | Time to prepare context before the model starts (page open) | 2.1 s | **0.28 s** |
-| Input tokens per question | 13.7k | **11.7k** |
+| Input tokens per question | 13.7k | **8.9k** (11.7k with all 24 tools, as in production) |
 
 How: the eval was frozen with written pass criteria before any change was run, and every miss was reported against those criteria instead of relaxing them. The biggest wins came from data and routing (a retrieval step that checks every memory source and labels each fact by who it is about), not from a bigger model. The latency work came from measuring a per-step breakdown: the API function ran in a different region from the database, a fixed sleep, an N+1 ownership check and blocking calls on the event loop.
 

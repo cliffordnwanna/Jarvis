@@ -91,7 +91,19 @@ a typical thread replays about 150 tokens, one replays about 9k. Fix 4 (stub old
 **Duplication check:** the "recent turns" context layer is not a second copy of the text history. `ownership.voice_turns_missing_from_text` returns
 only voice-origin turns after the last text assistant turn, i.e. exactly what the text checkpoint lacks. No duplication on text-only threads.
 
-**Production-shaped eval mode (built, not deployed).** `POST /internal/eval/ask` accepts `"shape": "production"`: all 24 tool schemas with
+**Production-shaped ledger (measured 2026-12-01 on `3c7ccce`, live API, `--shape production`: all 24 tool schemas, writes stubbed).**
+Full 40-question pass: visible 25/25, abstention 10/10 (the write stubs and the extra tools did not change accuracy). Mean input **11,716** tokens
+per question (13-tool eval: 8,938), median latency **2,626 ms** (2,319), 0.85 tool calls per question, estimated cost $0.235 (0.177).
+By tool rounds: 0 tools 6,758 input / 1,720 ms (17 questions); 1 tool 13,339 / 2,878 ms (14); 2+ tools 18,560 / 3,895 ms (9).
+**Correction to section 2:** the 24 tool schemas cost about **3,900 tokens** as the API actually counts them (6,758 minus the 2,775 context
+minus about 80 for the message), not 5,162; the 5,162 was a JSON-dump count that overstates it by about a third. The 13-tool set costs about 2,100.
+So a top-k registry saves about **2.5-3k per call** (not 4k): still the biggest single item after avoiding tool rounds.
+**History fixtures** (the same question, 0 / 6 / 14 / 24 generic filler turns before it; the model made 0 or 1 tool calls, so only the two no-tool
+runs compare cleanly): 0 turns 6,811 input, 24 turns 7,261, i.e. about **19 tokens per plain turn**. Plain conversation turns are cheap; replayed history
+only gets expensive when it carries tool outputs (section 3a: 70% of replayed text). Accuracy was unchanged (4/4 correct). Cache hits on these runs
+were high (6.7k-13.7k cached), consistent with the same prefix being reused when requests arrive close together.
+
+**Production-shaped eval mode (built and deployed in `3c7ccce`).** `POST /internal/eval/ask` accepts `"shape": "production"`: all 24 tool schemas with
 the same names, descriptions and argument schemas the model sees in production (test proves the JSON is identical), and the 11 write tools replaced by
 stubs that return a fixed "dry run" string, so nothing is written. History fixtures: up to 30 turns in the request. Use `eval/run_eval.py --shape production`.
 It needs the API to be deployed from `main` to be usable (the endpoint is secret-guarded and off unless EVAL_SECRET is set).
