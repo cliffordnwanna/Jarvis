@@ -12,6 +12,7 @@ _lock = asyncio.Lock()
 LIMITS = {
     "default": (60, 60),
     "/voice": (120, 60),
+    "/speech": (20, 60),     # /transcribe and /speak: 20 per minute per IP
     "/health": None,
 }
 
@@ -22,7 +23,12 @@ async def rate_limit_middleware(request: Request, call_next):
     if path == "/health" or request.method == "OPTIONS":
         return await call_next(request)
 
-    limit_key = "/voice" if path.startswith("/voice") else "default"
+    if path.startswith("/voice"):
+        limit_key = "/voice"
+    elif path in ("/transcribe", "/speak"):
+        limit_key = "/speech"
+    else:
+        limit_key = "default"
     max_requests, window_seconds = LIMITS[limit_key]
 
     client_ip = request.client.host if request.client else "unknown"

@@ -10,7 +10,7 @@ from typing import Literal
 from uuid import UUID, uuid4
 from fastapi.middleware.cors import CORSMiddleware
 
-from backend.routers import context, nudges, people, goals, memory, llm, briefing, voice, reminders, users, conversations, internal, eval_api
+from backend.routers import context, nudges, people, goals, memory, llm, briefing, voice, reminders, users, conversations, internal, eval_api, transcribe
 from backend.scheduler import start_scheduler
 from backend.auth import get_current_user, require_development_access
 from backend.db.cache import cache_get
@@ -48,6 +48,7 @@ app.include_router(memory.router, prefix="/memory", tags=["memory"])
 app.include_router(llm.router, prefix="/llm", tags=["llm"])
 app.include_router(briefing.router, prefix="/briefing", tags=["briefing"])
 app.include_router(voice.router, prefix="/voice", tags=["voice"])
+app.include_router(transcribe.router, tags=["speech"])   # POST /transcribe, POST /speak
 app.include_router(reminders.router, prefix="/reminders", tags=["reminders"])
 app.include_router(users.router, prefix="/users", tags=["users"])
 app.include_router(conversations.router, prefix="/conversations", tags=["conversations"])

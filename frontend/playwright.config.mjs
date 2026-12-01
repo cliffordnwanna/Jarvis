@@ -8,8 +8,11 @@ export default defineConfig({
     baseURL: 'http://127.0.0.1:3107',
     browserName: 'chromium',
     serviceWorkers: 'block',
-    permissions: ['geolocation'],
+    permissions: ['geolocation', 'microphone'],
     geolocation: { latitude: 0, longitude: 0 },
+    // A fake microphone, so the real MediaRecorder path can be tested without hardware.
+    launchOptions: { args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] },
+    // Chromium needs a user gesture to start audio; the tests click first, but be explicit for read-aloud playback.
   },
   webServer: {
     command: 'npm run dev -- --hostname 127.0.0.1 --port 3107',
@@ -21,6 +24,8 @@ export default defineConfig({
       NEXT_PUBLIC_SUPABASE_URL: 'https://phase1.supabase.invalid',
       NEXT_PUBLIC_SUPABASE_ANON_KEY: 'synthetic-public-test-key',
       NEXT_PUBLIC_JARVIS_URL: 'https://phase1-api.invalid',
+      NEXT_PUBLIC_DICTATION: '1',
+      NEXT_PUBLIC_READ_ALOUD: '1',
     },
   },
 })

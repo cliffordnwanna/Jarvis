@@ -131,6 +131,7 @@ async def ask(body: EvalAsk, user_id: str = Depends(_authorize_dep)):
     started = time.perf_counter()
     thread_id = str(uuid4())
     system_prompt, context = await app_main.build_turn_system_prompt(user_id, thread_id, body.question)
+    context_ms = int((time.perf_counter() - started) * 1000)   # world state + profile + retrieval + prompt assembly (what /agent pays before the model starts)
     hits, run = await asyncio.gather(
         _mem0_hits(body.question, user_id),
         _run_agent(body.question, [h.model_dump() for h in body.history], user_id, system_prompt),
@@ -140,6 +141,7 @@ async def ask(body: EvalAsk, user_id: str = Depends(_authorize_dep)):
         "mem0_hits": hits,
         "tools": run["tools"],
         "context_tokens": context.total_tokens,
+        "context_ms": context_ms,
         "usage": run["usage"],
         "latency_ms": int((time.perf_counter() - started) * 1000),
         "tools_offered": len(eval_tools()),

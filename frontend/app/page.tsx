@@ -12,9 +12,15 @@ import { AccountScope, restoreAccountThread, threadStorageKey } from '@/lib/acco
 import type { AccountSnapshot } from '@/lib/account-session'
 import type { Session } from '@supabase/supabase-js'
 import type { Nudge, WorldState, Message } from '@/types'
-import { Send, Mic, Bell, Plus, MessageSquare } from 'lucide-react'
+import { Send, Mic, Bell, Plus, MessageSquare, Radio } from 'lucide-react'
+import { DictationButton } from '@/components/DictationButton'
+import { ReadAloudButton } from '@/components/ReadAloudButton'
+import { flagOn } from '@/lib/dictation'
 
 const JARVIS_URL = process.env.NEXT_PUBLIC_JARVIS_URL || 'http://localhost:8000'
+// Off unless set to 1 at build time. Off = the composer mic still opens live voice, exactly as before.
+const DICTATION = flagOn(process.env.NEXT_PUBLIC_DICTATION)
+const READ_ALOUD = flagOn(process.env.NEXT_PUBLIC_READ_ALOUD)
 
 interface ConversationSummary {
   id: string
@@ -36,6 +42,15 @@ export default function HomePage() {
   const [messages, setMessages] = useState<Message[]>([])
   const [input, setInput] = useState('')
   const [partialVoiceTranscript, setPartialVoiceTranscript] = useState('')
+  // "Send immediately": a dictated message is sent without review. Off by default; remembered in this browser only.
+  const [sendDictated, setSendDictated] = useState(false)
+  useEffect(() => {
+    try { setSendDictated(window.localStorage.getItem('jarvis_dictation_send') === '1') } catch {}
+  }, [])
+  const toggleSendDictated = (on: boolean) => {
+    setSendDictated(on)
+    try { window.localStorage.setItem('jarvis_dictation_send', on ? '1' : '0') } catch {}
+  }
   const [streaming, setStreaming] = useState(false)
   const [locationPermission, setLocationPermission] = useState<'granted' | 'denied' | 'prompt' | 'unknown'>('unknown')
   const [activeTimer, setActiveTimer] = useState<{ label: string; seconds: number; msgIndex: number } | null>(null)
@@ -807,6 +822,9 @@ export default function HomePage() {
                     }`}>
                       {displayContent || (streaming && i === messages.length - 1 ? '▋' : '')}
                     </div>
+                    {READ_ALOUD && msg.role === 'assistant' && displayContent && !(streaming && i === messages.length - 1) && (
+                      <ReadAloudButton text={msg.content} getToken={getToken} onError={setRequestError} />
+                    )}
                     {activeTimer && activeTimer.msgIndex === i && (
                       <InlineTimer
                         key={`timer-${activeTimer.msgIndex}`}
@@ -842,7 +860,30 @@ export default function HomePage() {
                   className="flex-1 min-w-0 resize-none bg-jarvis-bg border border-jarvis-border rounded-xl px-3 py-2 text-sm text-jarvis-text placeholder:text-jarvis-muted focus:outline-none focus:border-jarvis-accent transition-colors"
                   style={{ maxHeight: '100px' }}
                 />
-                {userToken && (
+                {userToken && DICTATION && (
+                  <>
+                    <DictationButton
+                      getToken={getToken}
+                      disabled={!threadId}
+                      onError={setRequestError}
+                      onText={text => {
+                        setRequestError(null)
+                        // Review first by default; "send immediately" sends it, unless a reply is still streaming.
+                        if (sendDictated && !streaming) void sendMessage(text)
+                        else setInput(prev => (prev.trim() ? `${prev.trimEnd()} ${text}` : text))
+                      }}
+                    />
+                    <button
+                      onClick={() => setVoiceActive(true)}
+                      className="p-2 rounded-xl bg-jarvis-border hover:bg-jarvis-accent/20 transition-colors text-jarvis-muted hover:text-jarvis-accent shrink-0 flex items-center gap-1.5"
+                      title="Open live voice conversation"
+                    >
+                      <Radio size={16} />
+                      <span className="text-xs hidden sm:inline">Live voice</span>
+                    </button>
+                  </>
+                )}
+                {userToken && !DICTATION && (
                   <button
                     onClick={() => setVoiceActive(true)}
                     className="p-2 rounded-xl bg-jarvis-border hover:bg-jarvis-accent/20 transition-colors text-jarvis-muted hover:text-jarvis-accent shrink-0"
@@ -859,6 +900,12 @@ export default function HomePage() {
                   <Send size={18} />
                 </button>
               </div>
+              {userToken && DICTATION && (
+                <label className="flex items-center gap-1.5 mt-1 text-[11px] text-jarvis-muted select-none cursor-pointer">
+                  <input type="checkbox" checked={sendDictated} onChange={e => toggleSendDictated(e.target.checked)} />
+                  Send dictated messages immediately
+                </label>
+              )}
               {authChecked && !userToken && (
                 <p className="text-xs text-jarvis-muted mt-1 text-center">
                   <a href="/login" className="text-jarvis-accent hover:underline">Sign in</a> to chat
