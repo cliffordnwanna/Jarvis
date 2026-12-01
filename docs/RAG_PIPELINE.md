@@ -1,0 +1,104 @@
+# JARVIS retrieval pipeline: verified from the code, measured on the live API
+
+Written 2026-12-01 after Run 8 (`03cdb87`, slim prompt). Read-only analysis: no code changed, nothing deployed. Numbers marked
+**measured** come from the saved eval results (`Backups\jarvis\eval\results`, runs `run7-pass1`, `run8-pass1`, `cacheA`, `cacheB`);
+numbers marked **estimate** are arithmetic on those and are not verified by a run. Token counts: tiktoken `o200k_base`.
+
+## 1. Stages (file / function / model / parameters)
+
+| # | Stage | Where | Model / params | Embeddings, keywords or neither |
+|---|---|---|---|---|
+| 1 | Write path: fact extraction | `backend/memory/mem0_client.py` (Mem0 `add`) | `JARVIS_MEMORY_MODEL` (defaults to the chat model) extracts facts; `text-embedding-3-small`, 1536 dims, stored in pgvector table `jarvis_memories` | embeddings |
+| 2 | Write path: structured | `tools/relationship_tools.py` (`add_person`, `add_note_for_person`), `memory/memory_files.py` | notes embedded with `text-embedding-3-small` | embeddings (notes), none (memory files) |
+| 3 | Query | `main.build_turn_system_prompt` | the raw user turn, no rewriting, no history used | none |
+| 4 | Trigger for people lookup | `memory/preretrieve.py` `relations_in` (hardcoded `RELATION_WORDS`) or `_names_mentioned` (database name match) | none | keywords / string match |
+| 5 | Mem0 search | `mem0_client.search_deduped` via `preretrieve._mem0` | query embedded with `text-embedding-3-small`, pgvector similarity (metric is Mem0's default, not set in this repo), fetches `top_k*3 = 24`, de-duplicates by normalised text, keeps **8**. **No score threshold, no reranker** | embeddings |
+| 6 | People / notes search | `relationship_tools.hybrid_search_notes` -> Supabase RPC | query embedded (`text-embedding-3-small`), RPC combines **semantic 0.7 + keyword 0.3**, `match_count` 5 (8 in pre-retrieval). Person resolved first by string score (exact 100 / 80 / 70). **No threshold, no reranker, no RRF** | embeddings + keywords |
+| 7 | Formatting | `preretrieve.format_block` | facts labelled by relationship, other people's facts fenced under "OTHER PEOPLE" | neither |
+| 8 | Context assembly | `context/builder.build_context`, budget 6,000 tokens | layers in order: instructions (`BASE_SYSTEM_PROMPT`, required), profile, world state, goals, memory (stage 7), memory index, summary, recent turns | neither |
+| 9 | Tool selection | `agent.build_graph` -> `create_react_agent(tools=ALL_TOOLS)` | **all 24 tool schemas are sent on every model call** (eval endpoint: 13, writes excluded). The model chooses; no retrieval over tools | neither (the LLM reads every schema) |
+| 10 | Generation | `agent.py`, `ChatOpenAI(model=CHAT_MODEL, streaming=True, max_tokens=2048)` | `gpt-5.4-mini` | n/a |
+| 11 | History | LangGraph checkpointer replays the **entire thread** from Postgres (`main.py` comment); `prepare_messages()` summarisation exists but is **unused** by `/agent` | none | **no history budget** |
+| 12 | Abstention | prompt rule only ("not recorded" after both sources empty) | no code-level check | neither |
+
+## 2. Measured token ledger
+
+Per model call, production (24 tools): base prompt **1,809** + other context layers about **965** (profile, world, goals, memory block, index; the
+eval average context is 2,774 in total) + tool schemas **5,162** = about **7,900 input tokens per call before history**. The eval path offers
+13 tools (**2,643** tokens), so **the eval under-reports production input by about 2.5k tokens per call**. Production schema weight is the largest
+single item, ahead of the prompt.
+
+Run 8 by number of tool rounds (**measured**, 40 questions; the eval has no history):
+
+| Tool calls in the question | Questions | Mean input tokens | Cached | Context (system prompt) | Output | Median latency |
+|---|---|---|---|---|---|---|
+| 0 | 14 | 4,971 | 0 | 2,870 | 18 | 1,356 ms |
+| 1 | 16 | 9,823 | 4,712 | 2,690 | 49 | 2,319 ms |
+| 2+ | 10 | 13,079 | 7,245 | 2,778 | 81 | 3,110 ms |
+
+Reading it: **every tool round costs one full prompt (about 5k in the eval, about 8k in production) and about 1 second.** 26 of 40 questions made at
+least one tool call; of the 26 calls' tool names, `search_my_memory` 16, `read_memory_file_tool` 12, `hybrid_search_notes_tool` 8 (a question can use
+more than one). Most rounds are lookups that pre-retrieval was meant to make unnecessary, or memory-file reads the prompt requires for current-state
+questions. Run 7 -> Run 8: the 1,936-token prompt cut is paid once per call (0-tool questions dropped exactly 1,936; tool questions dropped 4,783).
+
+## 3. Cache analysis (measured)
+
+Test: the same 10 questions (ids 1-10) twice, back to back, labels `cacheA` / `cacheB`.
+
+| Pass | Input / question | Cached / question | Hit rate | Median latency |
+|---|---|---|---|---|
+| A | 5,550 | 461 | 8% | 1,497 ms |
+| B (identical requests) | 6,062 | 3,878 | 64% | 1,304 ms |
+
+Per question, pass B: ids 5-9 (no tool calls) cached 4,864 of about 5,000 tokens, i.e. **an identical request is about 97% cached**, so the
+prefix is stable and the cache works. But ids 1-3 were **not** cached in pass B even though they had just run, and in pass A **no first call hit the
+cache on the static prefix** (tools ~2.6k + base 1.8k = ~4.4k tokens, above the 1,024 minimum) although the base prompt is first in the system message.
+So cross-question prefix reuse was not observed. Only the second and later calls inside one question (which share everything) hit reliably
+(e.g. id 4: 3 calls, 4,608 cached).
+
+**What this does and does not show.** The cache is not broken, and a cold cache explains part of the Run 8 drop (Run 8 ran after a deploy;
+cached/question fell 7,574 -> 3,696). It does not prove the static prefix is being shared across questions: that is **unresolved**, with two candidates
+(requests routed to different cache hosts, or something dynamic ahead of the cacheable block). Cheapest next test: send the same question with only the
+user turn changed, twice, 10 s apart, and read `cached`.
+
+Where dynamic text sits today: tools (static) -> system message = base (static) + profile + **world state with the clock to the minute** + goals +
+**retrieved facts** + memory index -> checkpointed history -> new user turn. Consequence in production: because the dynamic system message comes
+**before** history, the minute-level clock and the retrieved facts change the prefix every turn, so **none of the history is ever cacheable**.
+Recommended order: tools, base prompt (one static system message), then history, then **one late context message** (time, world, retrieved facts) just
+before the user turn. That keeps tools + prompt + history cacheable. Cost note: cached input is $0.075 per million against $0.75 (a tenth), so up to
+about 7k static tokens per call is worth about $0.005 per call if reliably cached (estimate).
+
+## 4. Retrieval eval design (replaces the keyword proxy)
+
+Current proxy (**measured**, 25 visible questions, Run 8): Mem0's top 8 contains an answer keyword for 23 (92%), MRR 0.81, context precision 0.67.
+It is a keyword match, not a relevance judgement, and it only looks at Mem0 (not notes or memory files).
+
+Design:
+1. Add `gold` to each visible question in the frozen set: ids of the Mem0 memories, note ids and memory-file lines that support the answer (labelled by
+   hand once; hold-out questions get gold too).
+2. Log, per question, the ids and scores of everything injected (Mem0 8, notes, memory index entry) and everything the model fetched by tool.
+3. Metrics: recall@k for k = 3, 5, 8 against `gold`; MRR; context precision = injected gold / injected; **tool-redundancy rate** = tool calls whose result
+   was already in the injected block; abstention questions measured separately (gold = empty; injected facts must all be flagged non-answering).
+4. Run it offline from saved results: no model calls, zero cost. Gate any retrieval change on recall@8 not falling and precision rising.
+
+## 5. Ranked fix list (all estimates; nothing here has been built)
+
+| Rank | Fix | Estimated saving | Risk |
+|---|---|---|---|
+| 1 | **Remove avoidable tool rounds**: answer from the injected block when it settles the question; read the right memory file in pre-retrieval for current-state questions (the old "false authority" failure was labelling a wrongly chosen file AUTHORITATIVE, so choose by embedding, not word overlap, and label it as a candidate) | one full prompt (~8k tokens in production) and **about 1 s** per avoided round; 26/40 questions currently make one | accuracy: needs the gold eval |
+| 2 | **Tool registry, top-k**: send only the 4-6 relevant schemas (retrieve by embedding over tool descriptions, always include the memory tools) | ~3.5-4k of the 5.2k tool tokens per call, about 6k per question; small latency gain (input processing) | tool missed: keep a fallback "all tools" retry |
+| 3 | **Prefix order + one late context message** (section 3) and the same-question-twice test | up to ~90% off ~7k+ static tokens per call, plus cacheable history; about $0.008 per question at best | needs the cross-question cache test first |
+| 4 | **History budget**: cap replayed turns (last N plus the existing summary); today unbounded, so long threads grow every call | unmeasured in the eval (no history); in production grows linearly with thread length, so likely the largest cost on old threads | losing context: keep the summary |
+| 5 | **Threshold + rerank** (Mem0 score floor, optional cheap rerank of the 8 + notes) | precision 0.67 -> ~0.8: trims a third of ~300-400 fact tokens; small tokens, helps abstention safety | recall: gate on recall@8 |
+| 6 | **Hybrid with RRF** instead of the fixed 0.7/0.3 weights, applied to Mem0 + notes together | accuracy only (2 of 25 answers rely on non-Mem0 sources today) | low |
+| 7 | **Query rewriting for follow-ups** (nano model, only when the turn has pronouns or is short) | recall on follow-ups; +150-300 ms only on those turns | extra model call |
+| 8 | Trim tool descriptions (largest: `update_memory_file_tool` 310, `find_nearby_places` 300, `create_reminder` 295) | ~600-800 tokens per call; moot if rank 2 ships | low |
+
+Latency note: trimming tokens saved money, not time (median 2.37 s -> 2.32 s). Only **fewer model rounds** (rank 1) moves latency.
+
+## 6. Caveats
+
+- One pass per run; criteria 1 and 6 of the freeze remain misses for the known reasons (single pass; Q28/Q29 legacy).
+- The cache test used 10 questions and one back-to-back repeat; the 8% and 64% figures carry that noise. Check the OpenAI usage page for the real bill.
+- Production history and the full 24-tool set are not exercised by the eval; fixes 2 and 4 must be measured in a production-shaped run (a thread with
+  history, all tools) before deciding.
