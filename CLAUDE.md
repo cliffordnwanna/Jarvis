@@ -2,7 +2,7 @@
 
 ## What this project is
 
-JARVIS is a proactive personal AI for Clifford. Not a chatbot — a cognitive runtime that knows the user's world, relationships, and goals, and surfaces what matters before they ask.
+JARVIS is a proactive personal AI for its owner. Not a chatbot — a cognitive runtime that knows the user's world, relationships, and goals, and surfaces what matters before they ask.
 
 **Frontend:** https://jarvis-eta-self.vercel.app (Vercel project `jarvis`, Root Directory `frontend`), redeployed 2026-11-30 against the new API. Previous build (Nov 10, commit fb137b3, pointed at the retired VPS) = deployment `jarvis-q5bocc5ob-cliffords-projects-0027534f`, the rollback target.
 **API:** https://jarvis-api-sooty.vercel.app (Vercel project `jarvis-api`, repo root). `/health` returns 200; text/voice gates not yet run.
@@ -16,8 +16,8 @@ JARVIS is a proactive personal AI for Clifford. Not a chatbot — a cognitive ru
 - **Backend:** FastAPI + LangGraph ReAct agent, Python 3.12
 - **Models:** all names live in `backend/models.py`, overridable by env: `JARVIS_CHAT_MODEL` (default `gpt-5.4-mini`: chat, tools, voice, briefing/nudges), `JARVIS_BACKGROUND_MODEL` (`gpt-5.4-nano`: titles, summaries, lifecycle checks), `JARVIS_MEMORY_MODEL` (Mem0 extraction, defaults to the chat model). GPT-5 models reject `max_tokens`: use `out_limit()`. GPT-4o/4o-mini shut down Jan 14, 2027; OpenAI TTS models (`tts-1`, `gpt-4o-mini-tts`) are listed for Jan 6, 2027 — voice TTS needs a replacement before then. Rollback: set both JARVIS_* model vars to `gpt-4o-mini` and redeploy.
 - **Frontend:** Next.js 14, TypeScript, Tailwind CSS, PWA
-- **Voice:** LiveKit Agents SDK 1.8.5 worker (Deepgram STT, `CHAT_MODEL` LLM, OpenAI TTS, Silero VAD) on LiveKit Cloud project `jarvis-atee52sm`
-- **DB:** Supabase PostgreSQL 17 + pgvector (project ref `bvvqgcqeruefbykytrtx`, Free plan, eu-west-2). Backend uses SERVICE_ROLE_KEY (bypasses RLS); direct SQL (LangGraph checkpoints, Mem0) connects as `postgres` (BYPASSRLS)
+- **Voice:** LiveKit Agents SDK 1.8.5 worker (Deepgram STT, `CHAT_MODEL` LLM, Deepgram Aura TTS, Silero VAD) on LiveKit Cloud (project subdomain in `backend/livekit.toml`)
+- **DB:** Supabase PostgreSQL 17 + pgvector (Free plan, eu-west-2; the project ref is in the Supabase dashboard and the environment, not in this file). Backend uses SERVICE_ROLE_KEY (bypasses RLS); direct SQL (LangGraph checkpoints, Mem0) connects as `postgres` (BYPASSRLS)
 - **Auth:** Supabase JWT — validated in `backend/auth.py`, user_id never trusted from client
 - **Deploy:** Vercel (frontend project + backend API project) and LiveKit Cloud (voice worker). **The VPS is retired — never connect to it.**
 - **Scheduler:** the four jobs in `backend/scheduler.py` (due-event reminders every 5 min, birthdays 08:00 UTC, strength signals 00:00 UTC, morning weather 02:00 UTC). In-process APScheduler only where there is a long-lived process; on Vercel it is disabled (`DISABLE_INPROCESS_SCHEDULER=1`) and Supabase `pg_cron` + `pg_net` call `POST /internal/jobs/{name}` with `CRON_SECRET`. Never run both.
@@ -97,7 +97,7 @@ app.middleware("http")(rate_limit_middleware)   # innermost
 app.add_middleware(RequestSafetyMiddleware)
 app.add_middleware(CORSMiddleware, ...)         # last = outermost
 ```
-Allowed origins: localhost:3000/3001, jarvis-eta-self.vercel.app, plus any in env `EXTRA_CORS_ORIGINS` (comma-separated). The old sslip.io origin is retired but still listed.
+Allowed origins: localhost:3000/3001, jarvis-eta-self.vercel.app, plus any in env `EXTRA_CORS_ORIGINS` (comma-separated). The old VPS origin has been removed.
 
 ### World state structure
 Built by `backend/world_state.py` → stored as:
