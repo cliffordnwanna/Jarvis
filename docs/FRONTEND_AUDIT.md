@@ -117,7 +117,18 @@ Also changed: a failed send rolls back the bubbles, returns the typed text and o
 Sync became "Locate" with visible feedback; the dictation checkbox moved into the conversations panel (a 44 px row); the conversation sits in a 768 px column on desktop;
 `favicon` 404 fixed; **the clock and greeting now use the user's own timezone** (they were hardcoded to one city, as was a banner naming it); the service worker no longer relays every
 request (it caches only immutable build files and the offline page, and never touches the API).
-Not yet re-measured: live Lighthouse on the deployed `/login` (to be run after the release), real-device checks (section 6), and the P3 items. Observed: under the Slow-4G + 4x-CPU
+**Live Lighthouse on the deployed `/login`, after the release** (mobile = median of 3 runs; run-to-run variation was large, performance 85 to 99, so single runs mislead):
+| | Before (1 run) | After |
+|---|---|---|
+| Mobile performance / accessibility / best-practices / SEO | 92 / 88 / 96 / 100 | **99 / 100 / 100 / 100** |
+| Mobile FCP / LCP / TBT | 0.9 s / 1.2 s / 160 ms | 1.0 s / 1.7 s / 81 ms |
+| Mobile layout shift | **0.143** | **0.000** |
+| Desktop performance / accessibility / best-practices / SEO | 98 / 88 / 96 / 100 | **100 / 100 / 100 / 100** |
+LCP moved from 1.2 s to 1.7 s (median; individual runs 1.3 to 2.1 s): inside the 2.5 s target but not better than before.
+Two corrections were needed on the way, both caught by measuring the LIVE page rather than trusting local tests:
+1. A skeleton gated on a "mounted" flag removed the shift but delayed first paint (median LCP 2.2 s). Removed.
+2. Reserving 27 rem for the sign-in form was too small: on the live page its real height is **481 px (30.06 rem)**, so the card still shifted (CLS 0.138). Now 30.5 rem, with a test that fails if the form outgrows the space.
+Still open: real-device checks (section 6) and the P3 items. Observed: under the Slow-4G + 4x-CPU
 throttle the home LCP moved from 0.59 s to 1.5 s between the two audit runs; both are inside the 2.5 s target and the cause was not investigated.
 Tests added: `ux-browser.spec.mjs` (11 Chromium tests), `contrast.test.mjs`, plus the earlier read-aloud tests.
 
