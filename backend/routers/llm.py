@@ -16,11 +16,15 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from backend.auth import get_current_user
+from backend.models import BACKGROUND_MODEL, CHAT_MODEL, out_limit
 
 from backend.rag import build_rag_context, similarity_search
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+ALLOWED_MODELS = {CHAT_MODEL, BACKGROUND_MODEL}
 
 
 class ProxyMessage(BaseModel):
@@ -31,7 +35,7 @@ class ProxyMessage(BaseModel):
 
 class CompletionInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    model: Literal["gpt-4o-mini", "gpt-4o"] = "gpt-4o-mini"
+    model: str = CHAT_MODEL   # must be one of the configured models (backend/models.py), so the allowlist cannot go stale
     messages: list[ProxyMessage] = Field(min_length=1, max_length=100)
     max_tokens: int = Field(default=1024, ge=1, le=4096)
     temperature: float = Field(default=0.7, ge=0, le=2)
@@ -40,6 +44,8 @@ class CompletionInput(BaseModel):
 
     @model_validator(mode="after")
     def bounded_context(self):
+        if self.model not in ALLOWED_MODELS:
+            raise ValueError("Model not allowed")
         if sum(len(message.content) for message in self.messages) > 64000:
             raise ValueError("Conversation exceeds context limit")
         return self
@@ -131,6 +137,7 @@ async def _inject_rag(payload: dict, user_id: str | None = None) -> dict:
 @router.post("/chat/completions")
 async def proxy_chat_completions(body: CompletionInput, user_id: str = Depends(get_current_user)):
     payload = _inject_system_prompt(body.model_dump())
+    payload.update(out_limit(payload["model"], payload.pop("max_tokens")))   # GPT-5 models reject max_tokens
     deadline = asyncio.get_running_loop().time() + 90
     try:
         async with asyncio.timeout_at(deadline):
@@ -183,8 +190,5 @@ async def proxy_chat_completions(body: CompletionInput, user_id: str = Depends(g
 async def proxy_models(user_id: str = Depends(get_current_user)):
     return {
         "object": "list",
-        "data": [
-            {"id": "gpt-4o", "object": "model"},
-            {"id": "gpt-4o-mini", "object": "model"},
-        ],
+        "data": [{"id": name, "object": "model"} for name in sorted(ALLOWED_MODELS)],
     }

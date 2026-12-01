@@ -128,8 +128,10 @@ async def build_context(
 
     goals_task = asyncio.create_task(_background("ctx_goals", _get_active_goals, user_id, supabase)) if supabase else None
     index_task = asyncio.create_task(_background("ctx_memory_index", get_memory_index, user_id))
+    # The dedicated conversation_summaries table was never created (the real summary comes from conversations.summary, added by the
+    # caller), so querying it cost two database round trips per message for a guaranteed None. Off unless CONTEXT_SUMMARY_TABLE=1.
     summary_task = (asyncio.create_task(_background("ctx_summary", _get_conversation_summary, conversation_id, user_id, supabase))
-                    if supabase else None)
+                    if supabase and os.getenv("CONTEXT_SUMMARY_TABLE", "").strip() == "1" else None)
 
     # Layer 2: User profile — caller-supplied formatted text takes priority;
     # falls back to real users table columns only
@@ -198,7 +200,7 @@ async def build_context(
     # Layer 6: Conversation summary — conversation_summaries table does not
     # exist yet (Phase 3 creates it). Returns None until then; never create
     # the table or generate a summary here.
-    if supabase:
+    if supabase and summary_task is not None:
         summary = await summary_task
         if summary:
             _try_add("summary", summary)

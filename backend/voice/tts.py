@@ -11,9 +11,18 @@ Why Deepgram: measured first-byte about 0.3 s against 1.6-2.8 s for OpenAI TTS, 
 OpenAI's tts-1 / gpt-4o-mini-tts are listed for shutdown on 2027-01-06. The LiveKit plugin streams (capabilities.streaming) and
 the SDK prewarms its connection when a session starts.
 """
+import datetime
 import os
 
 from livekit.plugins import deepgram, openai
+
+# OpenAI's tts-1 / gpt-4o-mini-tts are listed for shutdown on this date; after it the fallback provider would fail at call time, so
+# it fails at startup with a clear message instead.
+OPENAI_TTS_SHUTDOWN = datetime.date(2027, 1, 6)
+
+
+def _today() -> datetime.date:
+    return datetime.date.today()
 
 DEFAULT_DEEPGRAM_MODEL = "aura-2-orion-en"
 
@@ -21,6 +30,8 @@ DEFAULT_DEEPGRAM_MODEL = "aura-2-orion-en"
 def build_tts():
     provider = os.getenv("VOICE_TTS_PROVIDER", "deepgram").strip().lower()
     if provider == "openai":
+        if _today() >= OPENAI_TTS_SHUTDOWN:
+            raise ValueError(f"VOICE_TTS_PROVIDER=openai is no longer available: OpenAI shut these TTS models down on {OPENAI_TTS_SHUTDOWN.isoformat()}. Use deepgram.")
         return openai.TTS(
             model=os.getenv("VOICE_TTS_OPENAI_MODEL", "gpt-4o-mini-tts"),
             voice=os.getenv("VOICE_TTS_OPENAI_VOICE", "alloy"),
