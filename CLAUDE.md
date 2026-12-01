@@ -87,7 +87,7 @@ deploy/
 ### Database safety
 - Supabase exposes `public` through the REST API and grants `anon`/`authenticated` access to every new table by default. Every new table must `ENABLE ROW LEVEL SECURITY` and `REVOKE ALL ... FROM anon, authenticated`; every new `SECURITY DEFINER` function must revoke EXECUTE from `public, anon, authenticated`. (Migration 006 fixed six tables left open.)
 - The live schema has drifted from migrations 001-004 (extra tables `api_usage`, `checkpoint*`, `jarvis_memories*`; extra columns; open `event_type` values). Do not assume migrations describe production — snapshot first.
-- This is the only database and it holds the user's seeded memory. No migration, deletion or schema change without explicit approval and a verified backup. Backups live outside the repo in `C:\Users\Clifford.nwanna\Backups\jarvis\` (see its `RESTORE.md`); never commit or upload them.
+- This is the only database and it holds the user's seeded memory. No migration, deletion or schema change without explicit approval and a verified backup. Backups live outside the repo in `<home>\Backups\jarvis\` (see its `RESTORE.md`); never commit or upload them.
 - Connections: the API uses the transaction pooler (`:6543`) with `DB_DISABLE_PREPARE=1`, `DB_POOL_MIN=1`, `DB_POOL_MAX=2`. Mem0 must use the session pooler (`MEM0_DATABASE_URL`, `:5432`, pool `MEM0_POOL_MAX`=2) because its prepared statements fail on `:6543`. In psycopg `prepare_threshold=0` means "prepare everything", `None` means never.
 
 ### CORS
