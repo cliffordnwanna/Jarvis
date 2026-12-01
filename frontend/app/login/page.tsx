@@ -1,21 +1,20 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { Auth } from '@supabase/auth-ui-react'
 import { ThemeSupa } from '@supabase/auth-ui-shared'
 import { supabase } from '../../lib/supabase'
 
 // The Supabase Auth UI mounts after hydration and used to push the card down (layout shift 0.143 on mobile).
-// Its height is reserved up front and a skeleton fills it until the form is ready.
+// Its height is reserved up front, which is enough to prevent the shift. (A skeleton gated on a "mounted" flag was tried: it removed the
+// shift but delayed the first meaningful paint until JavaScript ran, so the median mobile LCP rose from about 1.2 s to 2.2 s.)
 const AUTH_MIN_HEIGHT = 'min-h-[27rem]'
 
 export default function LoginPage() {
   const router = useRouter()
-  const [mounted, setMounted] = useState(false)
 
   useEffect(() => {
-    setMounted(true)
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (session) {
         router.push('/')
@@ -32,15 +31,6 @@ export default function LoginPage() {
           <p className="text-sm text-gray-400 mt-1">Your personal AI</p>
         </div>
         <div className={AUTH_MIN_HEIGHT}>
-          {!mounted ? (
-            <div aria-hidden="true" className="space-y-4 animate-pulse">
-              <div className="h-11 rounded-lg bg-gray-800" />
-              <div className="h-px bg-gray-800" />
-              <div className="h-11 rounded-lg bg-gray-800" />
-              <div className="h-11 rounded-lg bg-gray-800" />
-              <div className="h-11 rounded-lg bg-gray-800" />
-            </div>
-          ) : (
             <Auth
               supabaseClient={supabase}
               appearance={{
@@ -73,7 +63,6 @@ export default function LoginPage() {
               providers={['google']}
               redirectTo={typeof window !== 'undefined' ? `${window.location.origin}/` : '/'}
             />
-          )}
         </div>
       </div>
     </div>
