@@ -1,0 +1,188 @@
+import { test, expect } from '@playwright/test'
+
+// Pins the fixes from docs/FRONTEND_AUDIT.md (touch targets, names, viewport, failure recovery, Stop, offline, desktop column,
+// Sync feedback, timezone, login layout shift, offline page). Runs against the dev server with the API mocked.
+const A = '00000000-0000-4000-8000-000000000001'
+const aThread = '10000000-0000-4000-8000-000000000001'
+const authKey = 'sb-phase1-auth-token'
+
+function session(userId) {
+  const exp = Math.floor(Date.now() / 1000) + 3600
+  const enc = (v) => Buffer.from(JSON.stringify(v)).toString('base64url')
+  return { access_token: `${enc({ alg: 'HS256', typ: 'JWT' })}.${enc({ sub: userId, exp })}.synthetic`, refresh_token: 'r', token_type: 'bearer', expires_in: 3600, expires_at: exp,
+    user: { id: userId, aud: 'authenticated', email: 'synthetic@example.invalid', app_metadata: {}, user_metadata: {} } }
+}
+
+async function setup(page, { agent, timezone = 'Europe/Paris', signedIn = true } = {}) {
+  const seen = { agent: 0, contextUpdates: 0 }
+  await page.addInitScript(({ key, initial, A, aThread, signedIn }) => {
+    if (signedIn) {
+      localStorage.setItem(key, JSON.stringify(initial))
+      localStorage.setItem(`jarvis_thread_id:${A}`, aThread)
+      localStorage.setItem('jarvis_thread_id', aThread)
+    }
+  }, { key: authKey, initial: session(A), A, aThread, signedIn })
+  await page.route('**/*', async (route) => {
+    const req = route.request(); const url = new URL(req.url())
+    if (url.origin === 'http://127.0.0.1:3107') return route.continue()
+    if (url.origin !== 'https://phase1-api.invalid') return route.abort()
+    const h = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }
+    const json = (d, s = 200) => route.fulfill({ status: s, headers: h, json: d })
+    if (req.method() === 'OPTIONS') return json({})
+    const p = url.pathname
+    if (p === '/users/profile') return json({ display_name: 'Test User' })
+    if (p === '/conversations') return json([{ id: aThread, title: 'Thread A', created_at: '2026-12-01T00:00:00Z', last_message_at: '2026-12-01T00:00:00Z' }])
+    if (p === `/conversations/${aThread}`) return json({ id: aThread })
+    if (p === `/conversations/${aThread}/messages`) return json({ messages: [{ role: 'assistant', content: 'Welcome back.' }] })
+    if (p === '/context/update') { seen.contextUpdates++; return json({ status: 'ok' }) }
+    if (p === '/world-state') return json({ temporal: { timezone, time_of_day: 'afternoon' }, location: { city: 'Exampleton' }, environment: { weather: { temp_c: 24, condition: 'Clouds' } } })
+    if (p === '/nudges') return json([])
+    if (p === '/agent') { seen.agent++; return agent ? agent(route, h, seen.agent) : route.fulfill({ headers: h, contentType: 'text/event-stream', body: 'data: {"content":"Hello"}\n\ndata: [DONE]\n\n' }) }
+    return json({})
+  })
+  await page.goto('/')
+  if (signedIn) await expect(page.getByText('Welcome back.')).toBeVisible()
+  return seen
+}
+
+const collectControls = (page) => page.evaluate(() => {
+  const out = []
+  for (const el of document.querySelectorAll('button, a[href], input, textarea, select, [role="button"]')) {
+    const r = el.getBoundingClientRect(); const cs = getComputedStyle(el)
+    if (!r.width || !r.height || cs.visibility === 'hidden' || cs.display === 'none') continue
+    out.push({ tag: el.tagName.toLowerCase(), w: Math.round(r.width), h: Math.round(r.height),
+      name: (el.getAttribute('aria-label') || el.innerText || el.getAttribute('title') || el.getAttribute('placeholder') || '').trim() })
+  }
+  return out
+})
+
+test.describe('phone viewport', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+
+  test('every control on the home screen is at least 44x44 and has a name', async ({ page }) => {
+    await setup(page)
+    const controls = await collectControls(page)
+    expect(controls.length).toBeGreaterThanOrEqual(7)
+    expect(controls.filter(c => c.w < 44 || c.h < 44)).toEqual([])
+    expect(controls.filter(c => !c.name)).toEqual([])
+    // the read-aloud control and the sidebar rows too
+    await page.getByRole('button', { name: 'Conversations and settings' }).click()
+    const sidebar = await collectControls(page)
+    expect(sidebar.filter(c => c.tag !== 'input' && (c.w < 44 || c.h < 44))).toEqual([])
+  })
+
+  test('pinch-zoom is allowed (no user-scalable=no / maximum-scale)', async ({ page }) => {
+    await setup(page)
+    const tags = await page.locator('meta[name="viewport"]').evaluateAll(els => els.map(e => e.getAttribute('content')))
+    expect(tags).toHaveLength(1)                                        // one viewport tag, not two
+    expect(tags[0]).not.toMatch(/user-scalable\s*=\s*no|maximum-scale/i)
+    expect(tags[0]).toMatch(/viewport-fit=cover/)
+  })
+
+  test('a failed send gives the text back and offers Retry; Retry sends it once', async ({ page }) => {
+    await setup(page, { agent: (route, h, n) => n === 1 ? route.fulfill({ status: 500, headers: h, json: { detail: 'boom' } })
+      : route.fulfill({ headers: h, contentType: 'text/event-stream', body: 'data: {"content":"Hello there"}\n\ndata: [DONE]\n\n' }) })
+    await page.locator('textarea').fill('please do the thing')
+    await page.getByRole('button', { name: 'Send message' }).click()
+    await expect(page.locator('p[role="alert"]')).toContainText('could not be completed')
+    await expect(page.locator('textarea')).toHaveValue('please do the thing')            // nothing was lost
+    const bubbles = page.locator('div.rounded-2xl', { hasText: 'please do the thing' })        // conversation bubbles only (the textarea is not one)
+    await expect(bubbles).toHaveCount(0)                                                      // the failed bubble was rolled back
+    await page.getByRole('button', { name: 'Retry' }).click()
+    await expect(page.getByText('Hello there', { exact: true })).toBeVisible()
+    await expect(bubbles).toHaveCount(1)                                                      // exactly one user bubble after the retry
+    await expect(page.locator('p[role="alert"]')).toHaveCount(0)
+  })
+
+  test('Stop cancels a slow reply, restores the text and shows no error', async ({ page }) => {
+    await setup(page, { agent: async (route, h) => { await new Promise(r => setTimeout(r, 6000)); try { await route.fulfill({ headers: h, contentType: 'text/event-stream', body: 'data: {"content":"late"}\n\ndata: [DONE]\n\n' }) } catch {} } })
+    await page.locator('textarea').fill('slow question')
+    await page.getByRole('button', { name: 'Send message' }).click()
+    const stop = page.getByRole('button', { name: 'Stop generating' })
+    await expect(stop).toBeVisible()
+    await stop.click()
+    await expect(page.getByRole('button', { name: 'Send message' })).toBeVisible()
+    await expect(page.locator('p[role="alert"]')).toHaveCount(0)
+    await expect(page.locator('textarea')).toHaveValue('slow question')
+  })
+
+  test('going offline shows a banner and coming back removes it', async ({ page, context }) => {
+    await setup(page)
+    await context.setOffline(true)
+    await expect(page.getByRole('status').filter({ hasText: "You're offline" })).toBeVisible()
+    await context.setOffline(false)
+    await expect(page.getByRole('status').filter({ hasText: "You're offline" })).toHaveCount(0)
+  })
+
+  test('Locate gives visible feedback', async ({ page, context }) => {
+    await context.grantPermissions(['geolocation'])
+    await context.setGeolocation({ latitude: 10, longitude: 20 })
+    await setup(page)
+    await page.getByRole('button', { name: 'Update my location' }).click()
+    await expect(page.getByRole('button', { name: 'Update my location' })).toContainText('Updated')
+  })
+})
+
+test.describe('desktop viewport', () => {
+  test.use({ viewport: { width: 1280, height: 800 } })
+
+  test('the conversation sits in a readable column, not edge to edge', async ({ page }) => {
+    await setup(page)
+    const width = await page.locator('.max-w-3xl').first().evaluate(el => Math.round(el.getBoundingClientRect().width))
+    expect(width).toBeLessThanOrEqual(768)
+    expect(width).toBeGreaterThan(400)
+  })
+
+  test('the clock uses the user\'s own timezone from the world state, not a fixed city', async ({ page }) => {
+    await setup(page, { timezone: 'Pacific/Auckland' })
+    const shown = (await page.locator('text=/\\d{2}:\\d{2} (AM|PM)/').first().innerText()).trim()
+    const expected = (offsetMin) => new Date(Date.now() + offsetMin * 60000).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Pacific/Auckland' })
+    expect([expected(-1), expected(0), expected(1)]).toContain(shown)
+  })
+})
+
+test.describe('login page', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+
+  test('layout does not shift while the sign-in form mounts, and no same-origin 404s', async ({ page }) => {
+    const notFound = []
+    page.on('response', r => { if (r.status() === 404 && r.url().startsWith('http://127.0.0.1:3107')) notFound.push(new URL(r.url()).pathname) })
+    await page.addInitScript(() => {
+      window.__cls = 0
+      new PerformanceObserver(l => { for (const e of l.getEntries()) if (!e.hadRecentInput) window.__cls += e.value }).observe({ type: 'layout-shift', buffered: true })
+    })
+    await setup(page, { signedIn: false }).catch(() => {})
+    await page.goto('/login')
+    await expect(page.getByRole('button', { name: /Sign in/ }).first()).toBeVisible()
+    await page.waitForTimeout(800)
+    expect(await page.evaluate(() => window.__cls)).toBeLessThan(0.1)
+    expect(notFound).toEqual([])
+    // every tappable control on the sign-in form is at least 44 px tall
+    const controls = await collectControls(page)
+    expect(controls.length).toBeGreaterThanOrEqual(5)
+    expect(controls.filter(c => c.tag !== 'input' && c.h < 44)).toEqual([])
+  })
+})
+
+test.describe('offline page (real service worker)', () => {
+  test.use({ serviceWorkers: 'allow' })
+
+  test('a failed navigation shows the offline page instead of the browser error', async ({ page, context }) => {
+    await setup(page)
+    await page.evaluate(() => navigator.serviceWorker.ready)
+    await page.waitForTimeout(500)
+    await context.setOffline(true)
+    await page.goto('/', { waitUntil: 'domcontentloaded' })
+    await expect(page.getByRole('heading', { name: "You're offline" })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible()
+  })
+
+  test('the worker leaves the API alone: mocked API calls still work with it active', async ({ page }) => {
+    const seen = await setup(page)
+    await page.evaluate(() => navigator.serviceWorker.ready)
+    await page.locator('textarea').fill('hello')
+    await page.keyboard.press('Enter')
+    await expect(page.getByText('Hello', { exact: true })).toBeVisible()
+    expect(seen.agent).toBe(1)
+  })
+})

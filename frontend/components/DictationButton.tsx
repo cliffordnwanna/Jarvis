@@ -92,7 +92,7 @@ export function DictationButton({ getToken, onText, onError, disabled }: Props) 
       disabled={disabled || busy}
       aria-label={recording ? 'Stop recording' : busy ? 'Transcribing' : 'Dictate a message'}
       title={recording ? 'Tap to stop' : 'Dictate (tap, speak, tap)'}
-      className={`p-2 rounded-xl transition-colors shrink-0 flex items-center gap-1.5 disabled:opacity-40 ${
+      className={`h-11 min-w-[44px] justify-center px-2 rounded-xl transition-colors shrink-0 flex items-center gap-1.5 disabled:opacity-40 ${
         recording ? 'bg-red-600 text-white animate-pulse' : 'bg-jarvis-border hover:bg-jarvis-accent/20 text-jarvis-muted hover:text-jarvis-accent'
       }`}
     >

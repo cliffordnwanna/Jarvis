@@ -12,7 +12,7 @@ import { AccountScope, restoreAccountThread, threadStorageKey } from '@/lib/acco
 import type { AccountSnapshot } from '@/lib/account-session'
 import type { Session } from '@supabase/supabase-js'
 import type { Nudge, WorldState, Message } from '@/types'
-import { Send, Mic, Bell, Plus, MessageSquare, Radio } from 'lucide-react'
+import { Send, Mic, Bell, Plus, MessageSquare, Radio, Square } from 'lucide-react'
 import { DictationButton } from '@/components/DictationButton'
 import { ReadAloudButton } from '@/components/ReadAloudButton'
 import { flagOn } from '@/lib/dictation'
@@ -42,6 +42,9 @@ export default function HomePage() {
   const [messages, setMessages] = useState<Message[]>([])
   const [input, setInput] = useState('')
   const [partialVoiceTranscript, setPartialVoiceTranscript] = useState('')
+  const [failedText, setFailedText] = useState<string | null>(null)        // the text of a send that failed, offered for Retry
+  const [online, setOnline] = useState(true)
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'working' | 'done' | 'failed'>('idle')
   // "Send immediately": a dictated message is sent without review. Off by default; remembered in this browser only.
   const [sendDictated, setSendDictated] = useState(false)
   useEffect(() => {
@@ -392,32 +395,42 @@ export default function HomePage() {
 
   const syncLocation = useCallback(async () => {
     const owner = accountScope.current.snapshot()
+    const finish = (status: 'done' | 'failed') => {
+      setSyncStatus(status)
+      setTimeout(() => setSyncStatus('idle'), 2500)
+    }
+    setSyncStatus('working')
     const token = await getToken()
-    if (!token) return
+    if (!token) { finish('failed'); return }
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
         if (!accountScope.current.isCurrent(owner)) return
-        const payload = {
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-          location_accurate: true,
-        }
-        const res = await fetch(`${JARVIS_URL}/context/update`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-          body: JSON.stringify(payload),
-        })
-        if (res.ok) {
+        try {
+          const payload = {
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            location_accurate: true,
+          }
+          const res = await fetch(`${JARVIS_URL}/context/update`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify(payload),
+          })
+          if (!res.ok) { finish('failed'); return }
           const stateRes = await fetch(`${JARVIS_URL}/world-state`, { headers: { Authorization: `Bearer ${token}` } })
           if (stateRes.ok) {
             const state = await stateRes.json()
             if (accountScope.current.isCurrent(owner)) setWorldState(state)
           }
+          finish(stateRes.ok ? 'done' : 'failed')
+        } catch {
+          finish('failed')
         }
       },
       (err) => {
         console.warn('[syncLocation] geolocation error:', err.message)
+        finish('failed')
       }
     )
   }, [])
@@ -426,16 +439,27 @@ export default function HomePage() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages])
 
+  // The user's own timezone: from the world state when known, else the browser's. (This was hardcoded to one city.)
+  const userTz = worldState?.temporal?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+
   useEffect(() => {
     const updateClock = () => {
       setCurrentTime(new Date().toLocaleTimeString('en-US', {
         hour: '2-digit', minute: '2-digit', hour12: true,
-        timeZone: 'Africa/Lagos',
+        timeZone: userTz,
       }))
     }
     updateClock()
     const interval = setInterval(updateClock, 1000)
     return () => clearInterval(interval)
+  }, [userTz])
+
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine)
+    update()
+    window.addEventListener('online', update)
+    window.addEventListener('offline', update)
+    return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update) }
   }, [])
 
   const handleTimerFromResponse = useCallback((response: string, msgIndex: number) => {
@@ -507,6 +531,9 @@ export default function HomePage() {
       setContextReady(true)
     }
 
+    const baseCount = messages.length
+    let receivedAny = false
+    setFailedText(null)
     const userMsg: Message = { role: 'user', content: text }
     setMessages(prev => [...prev, userMsg])
     setInput('')
@@ -545,6 +572,7 @@ export default function HomePage() {
             if (data.error) { streamFailed = true; setRequestError(data.error) }
             if (data.memory_status === 'failed') setRequestError('The conversation was saved, but long-term memory storage failed.')
             if (data.content) {
+              receivedAny = true
               assistantContent += data.content
               setMessages(prev => {
                 const updated = [...prev]
@@ -601,12 +629,23 @@ export default function HomePage() {
       // second refresh shortly after catches the generated title.
       setTimeout(() => { if (isCurrent()) void refreshConversations() }, 3000)
     } catch {
-      if (isCurrent() && !controller.signal.aborted) setRequestError('The response could not be completed. Please try again.')
+      if (isCurrent()) {
+        const aborted = controller.signal.aborted          // the user pressed Stop
+        if (!aborted) setRequestError('The response could not be completed.')
+        if (!receivedAny) {
+          // Nothing came back: undo the optimistic bubbles and hand the typed text back, so a failed send never loses it.
+          setMessages(prev => prev.slice(0, baseCount))
+          setInput(current => (current.trim() ? current : text))
+          if (!aborted) setFailedText(text)
+        }
+      }
     } finally {
       if (isCurrent()) setStreaming(false)
       if (streamAbort.current === controller) streamAbort.current = null
     }
   }, [input, streaming, userToken, messages, contextReady, refreshContext, handleTimerFromResponse, handleMapFromResponse, threadId, refreshConversations])
+
+  const stopStreaming = () => { streamAbort.current?.abort() }
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -624,40 +663,46 @@ export default function HomePage() {
     <div className="flex flex-col bg-jarvis-bg text-jarvis-text overflow-hidden" style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0 }}>
 
       {/* Header */}
-      <header className="flex items-center justify-between px-3 py-2 border-b border-jarvis-border bg-jarvis-surface shrink-0">
+      <header className="flex items-center justify-between px-2 py-1 border-b border-jarvis-border bg-jarvis-surface shrink-0">
         <div className="flex items-center gap-2">
           <button
             onClick={() => setSidebarOpen(!sidebarOpen)}
-            className="p-1.5 rounded bg-jarvis-border hover:bg-jarvis-accent/20 transition-colors text-jarvis-muted"
-            title="Conversations"
+            className="flex h-11 min-w-[44px] items-center justify-center rounded bg-jarvis-border hover:bg-jarvis-accent/20 transition-colors text-jarvis-muted"
+            aria-label="Conversations and settings"
+            title="Conversations and settings"
           >
-            <MessageSquare size={16} />
+            <MessageSquare size={18} />
           </button>
           <span className="text-base font-semibold tracking-tight">JARVIS</span>
         </div>
         <div className="flex items-center gap-1.5 text-xs text-jarvis-muted">
           <button
             onClick={startNewConversation}
-            className="px-1.5 py-1 rounded bg-jarvis-border hover:bg-jarvis-accent/20 transition-colors flex items-center gap-1"
+            className="flex h-11 min-w-[44px] items-center justify-center gap-1 rounded px-3 bg-jarvis-border hover:bg-jarvis-accent/20 transition-colors"
             title="New chat"
           >
             <Plus size={14} /> New
           </button>
           <button
             onClick={syncLocation}
-            className="px-1.5 py-1 rounded bg-blue-900/40 hover:bg-blue-800/60 text-blue-400 transition-colors"
-            title="Sync location"
+            disabled={syncStatus === 'working'}
+            className="flex h-11 min-w-[44px] items-center justify-center rounded px-3 bg-blue-900/40 hover:bg-blue-800/60 text-blue-300 transition-colors disabled:opacity-60"
+            aria-label="Update my location"
+            title="Update my location"
           >
-            ⌖ Sync
+            <span aria-live="polite">
+              {syncStatus === 'working' ? 'Locating…' : syncStatus === 'done' ? 'Updated ✓' : syncStatus === 'failed' ? 'Failed' : '⌖ Locate'}
+            </span>
           </button>
           <button
             onClick={() => setPanelOpen(!panelOpen)}
-            className="relative p-1.5 rounded bg-jarvis-border hover:bg-jarvis-accent/20 transition-colors"
+            className="relative flex h-11 min-w-[44px] items-center justify-center rounded bg-jarvis-border hover:bg-jarvis-accent/20 transition-colors"
+            aria-label={nudges.length > 0 ? `Nudges (${nudges.length})` : 'Nudges'}
             title="Nudges"
           >
-            <Bell size={16} />
+            <Bell size={18} />
             {nudges.length > 0 && (
-              <span className="absolute -top-1 -right-1 bg-red-500 text-white text-xs rounded-full w-4 h-4 flex items-center justify-center leading-none">
+              <span aria-hidden="true" className="absolute right-0.5 top-0.5 bg-red-500 text-white text-xs rounded-full w-4 h-4 flex items-center justify-center leading-none">
                 {nudges.length}
               </span>
             )}
@@ -665,12 +710,30 @@ export default function HomePage() {
         </div>
       </header>
 
-      {requestError && <p role="alert" className="px-3 py-2 text-sm text-red-400">{requestError}</p>}
+      {!online && (
+        <p role="status" className="px-3 py-2 text-sm text-yellow-300 bg-yellow-900/30 border-b border-yellow-700/30 shrink-0">
+          You're offline. Messages will not send until you reconnect.
+        </p>
+      )}
+
+      {requestError && (
+        <div className="flex items-center gap-3 px-3 py-1 text-sm text-red-300 shrink-0">
+          <p role="alert" className="flex-1">{requestError}</p>
+          {failedText && (
+            <button
+              onClick={() => { const t = failedText; setFailedText(null); setRequestError(null); void sendMessage(t) }}
+              className="min-h-[44px] rounded px-3 underline hover:text-white"
+            >
+              Retry
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Location denied banner */}
       {locationPermission === 'denied' && (
         <div className="bg-yellow-900/30 border-b border-yellow-700/30 px-4 py-2 text-xs text-yellow-400 flex items-center justify-between shrink-0">
-          <span>📍 Location access denied — using default Lagos location. Enable in browser settings for accurate weather.</span>
+          <span>📍 Location access is off, so weather and nearby results may be inaccurate. Enable it in your browser settings.</span>
         </div>
       )}
 
@@ -796,10 +859,11 @@ export default function HomePage() {
         ) : (
           <>
             {/* Messages */}
-            <div className="flex-1 overflow-y-auto px-3 py-4 space-y-3">
+            <div className="flex-1 overflow-y-auto px-3 py-4">
+              <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col space-y-3">
               {messages.length === 0 && (
-                <div className="flex flex-col items-center justify-center h-full text-center gap-3 px-4">
-                  <p className="text-xl font-semibold text-jarvis-text">Good {getTimeOfDay()}, {userName || 'there'}.</p>
+                <div className="flex flex-1 flex-col items-center justify-center text-center gap-3 px-4">
+                  <p className="text-xl font-semibold text-jarvis-text">Good {getTimeOfDay(userTz)}, {userName || 'there'}.</p>
                   <p className="text-jarvis-muted text-sm">What's on your mind?</p>
                 </div>
               )}
@@ -846,18 +910,20 @@ export default function HomePage() {
                 )
               })}
               <div ref={messagesEndRef} />
+              </div>
             </div>
 
             {/* Input */}
             <div className="shrink-0 px-3 pt-2 pb-[max(8px,env(safe-area-inset-bottom))] border-t border-jarvis-border bg-jarvis-surface">
-              <div className="flex items-end gap-1.5">
+              <div className="mx-auto flex w-full max-w-3xl items-end gap-1.5">
                 <textarea
                   value={input}
                   onChange={e => setInput(e.target.value)}
                   onKeyDown={handleKeyDown}
                   placeholder="Message JARVIS..."
                   rows={1}
-                  className="flex-1 min-w-0 resize-none bg-jarvis-bg border border-jarvis-border rounded-xl px-3 py-2 text-sm text-jarvis-text placeholder:text-jarvis-muted focus:outline-none focus:border-jarvis-accent transition-colors"
+                  aria-label="Message JARVIS"
+                  className="flex-1 min-w-0 min-h-[44px] resize-none bg-jarvis-bg border border-jarvis-border rounded-xl px-3 py-2.5 text-sm text-jarvis-text placeholder:text-jarvis-muted focus:outline-none focus:border-jarvis-accent transition-colors"
                   style={{ maxHeight: '100px' }}
                 />
                 {userToken && DICTATION && (
@@ -875,37 +941,35 @@ export default function HomePage() {
                     />
                     <button
                       onClick={() => setVoiceActive(true)}
-                      className="p-2 rounded-xl bg-jarvis-border hover:bg-jarvis-accent/20 transition-colors text-jarvis-muted hover:text-jarvis-accent shrink-0 flex items-center gap-1.5"
+                      className="flex h-11 min-w-[44px] items-center justify-center gap-1.5 rounded-xl px-3 bg-jarvis-border hover:bg-jarvis-accent/20 transition-colors text-jarvis-muted hover:text-jarvis-accent shrink-0"
+                      aria-label="Open live voice conversation"
                       title="Open live voice conversation"
                     >
                       <Radio size={16} />
-                      <span className="text-xs hidden sm:inline">Live voice</span>
+                      <span className="text-xs">Live</span>
                     </button>
                   </>
                 )}
                 {userToken && !DICTATION && (
                   <button
                     onClick={() => setVoiceActive(true)}
-                    className="p-2 rounded-xl bg-jarvis-border hover:bg-jarvis-accent/20 transition-colors text-jarvis-muted hover:text-jarvis-accent shrink-0"
+                    className="flex h-11 min-w-[44px] items-center justify-center rounded-xl bg-jarvis-border hover:bg-jarvis-accent/20 transition-colors text-jarvis-muted hover:text-jarvis-accent shrink-0"
+                    aria-label="Voice mode"
                     title="Voice mode"
                   >
                     <Mic size={18} />
                   </button>
                 )}
                 <button
-                  onClick={() => sendMessage()}
-                  disabled={!input.trim() || streaming || !userToken || !threadId}
-                  className="p-2 rounded-xl bg-jarvis-accent hover:bg-jarvis-accent/80 disabled:opacity-40 disabled:cursor-not-allowed transition-colors text-white shrink-0"
+                  onClick={() => (streaming ? stopStreaming() : void sendMessage())}
+                  disabled={!streaming && (!input.trim() || !userToken || !threadId)}
+                  aria-label={streaming ? 'Stop generating' : 'Send message'}
+                  title={streaming ? 'Stop generating' : 'Send message'}
+                  className="flex h-11 min-w-[44px] items-center justify-center rounded-xl bg-jarvis-accent hover:bg-jarvis-accent/80 disabled:opacity-40 disabled:cursor-not-allowed transition-colors text-white shrink-0"
                 >
-                  <Send size={18} />
+                  {streaming ? <Square size={16} /> : <Send size={18} />}
                 </button>
               </div>
-              {userToken && DICTATION && (
-                <label className="flex items-center gap-1.5 mt-1 text-[11px] text-jarvis-muted select-none cursor-pointer">
-                  <input type="checkbox" checked={sendDictated} onChange={e => toggleSendDictated(e.target.checked)} />
-                  Send dictated messages immediately
-                </label>
-              )}
               {authChecked && !userToken && (
                 <p className="text-xs text-jarvis-muted mt-1 text-center">
                   <a href="/login" className="text-jarvis-accent hover:underline">Sign in</a> to chat
@@ -923,7 +987,7 @@ export default function HomePage() {
           <div className="absolute left-0 top-0 bottom-0 w-72 md:relative md:w-full bg-jarvis-surface border-r border-jarvis-border flex flex-col">
             <div className="flex items-center justify-between px-3 py-2 border-b border-jarvis-border shrink-0">
               <span className="text-sm font-medium">Conversations</span>
-              <button onClick={() => setSidebarOpen(false)} className="text-jarvis-muted text-xs md:hidden">Close</button>
+              <button onClick={() => setSidebarOpen(false)} className="min-h-[44px] min-w-[44px] text-jarvis-muted text-sm md:hidden">Close</button>
             </div>
             <div className="flex-1 overflow-y-auto">
               {conversations.length === 0 && (
@@ -933,7 +997,7 @@ export default function HomePage() {
                 <button
                   key={c.id}
                   onClick={() => switchConversation(c.id)}
-                  className={`w-full text-left px-3 py-2 border-b border-jarvis-border/50 hover:bg-jarvis-accent/10 transition-colors ${
+                  className={`w-full min-h-[44px] text-left px-3 py-2 border-b border-jarvis-border/50 hover:bg-jarvis-accent/10 transition-colors ${
                     c.id === threadId ? 'bg-jarvis-accent/15' : ''
                   }`}
                 >
@@ -944,6 +1008,14 @@ export default function HomePage() {
                 </button>
               ))}
             </div>
+            {DICTATION && (
+              <div className="shrink-0 border-t border-jarvis-border px-3 py-1">
+                <label className="flex min-h-[44px] cursor-pointer select-none items-center gap-3 text-sm text-jarvis-text">
+                  <input type="checkbox" className="h-5 w-5" checked={sendDictated} onChange={e => toggleSendDictated(e.target.checked)} />
+                  Send dictated messages immediately
+                </label>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -965,9 +1037,9 @@ export default function HomePage() {
   )
 }
 
-function getTimeOfDay() {
+function getTimeOfDay(timeZone: string) {
   const lagosHour = new Date().toLocaleString('en-US', {
-    timeZone: 'Africa/Lagos',
+    timeZone,
     hour: 'numeric',
     hour12: false,
   })

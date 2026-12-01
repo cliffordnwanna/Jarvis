@@ -101,6 +101,26 @@ cannot reach Send by name, contrast fails AA on secondary text. *Jordan (first v
 **Targets** (general web standards, not measured on your app): INP about 200 ms and LCP about 2.5 s on a mid-range phone over 4G; replies stream with no layout jump; touch targets at least 44 px;
 safe-area and keyboard handled. Measured today: LCP 1.2 s on the live login page (meets the LCP target); TBT 160 ms; INP not measurable from here.
 
+## 4b. IMPLEMENTED (owner approved all P1 and P2; items 1-7; P3 items 8 and 9 deliberately left out)
+Re-measured with the same audit on a fresh production build (local, mocked API):
+| Measure | Before | After |
+|---|---|---|
+| Home controls under 44 px (phone) | 10 of 10 | **0 of 9** (all three viewports) |
+| Unnamed controls | 1 (Send) | **0** |
+| Console or page errors on the click-through | 1 page error (read-aloud) | **0** |
+| Login layout shift (local) | n/a (live Lighthouse 0.143) | **0** |
+| Login tap targets under 44 px | 4 | **0** |
+| Viewport tags | 2, with zoom blocked | **1, zoom allowed** |
+| Palette contrast | 3.66:1 and 3.67:1 | white on accent **6.29:1**, muted **7.3-7.7:1**, login text **6.99:1**, login button **5.17:1** |
+| Offline reload | browser error page | **offline page** (real service worker, tested) |
+Also changed: a failed send rolls back the bubbles, returns the typed text and offers **Retry**; a **Stop** button replaces Send while a reply streams; an **offline banner**;
+Sync became "Locate" with visible feedback; the dictation checkbox moved into the conversations panel (a 44 px row); the conversation sits in a 768 px column on desktop;
+`favicon` 404 fixed; **the clock and greeting now use the user's own timezone** (they were hardcoded to one city, as was a banner naming it); the service worker no longer relays every
+request (it caches only immutable build files and the offline page, and never touches the API).
+Not yet re-measured: live Lighthouse on the deployed `/login` (to be run after the release), real-device checks (section 6), and the P3 items. Observed: under the Slow-4G + 4x-CPU
+throttle the home LCP moved from 0.59 s to 1.5 s between the two audit runs; both are inside the 2.5 s target and the cause was not investigated.
+Tests added: `ux-browser.spec.mjs` (11 Chromium tests), `contrast.test.mjs`, plus the earlier read-aloud tests.
+
 ## 5. Coverage to add to CI (as part of the proposal)
 1. **Every-control test** (Playwright, desktop and iPhone viewports): each interactive element has an accessible name; on phone each is at least 44x44 (start with today's list as a ratchet that may only shrink);
    no console or page errors; clicking each control has a defined outcome.

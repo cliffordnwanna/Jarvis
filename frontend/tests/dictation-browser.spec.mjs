@@ -113,6 +113,7 @@ test('leaving the tab while recording releases the mic and uploads nothing', asy
 
 test('"send immediately" sends the dictated text as a normal chat message', async ({ page }) => {
   const seen = await setup(page, { transcript: 'what is atlas' })
+  await page.getByRole('button', { name: 'Conversations and settings' }).click()
   await page.getByLabel('Send dictated messages immediately').check()
   await page.getByRole('button', { name: 'Dictate a message' }).click()
   await page.waitForTimeout(1200)
@@ -121,6 +122,7 @@ test('"send immediately" sends the dictated text as a normal chat message', asyn
   expect(seen.agent).toHaveLength(1)
   expect(seen.agent[0].messages).toEqual([{ role: 'user', content: 'what is atlas' }])
   await page.reload()
+  await page.getByRole('button', { name: 'Conversations and settings' }).click()
   await expect(page.getByLabel('Send dictated messages immediately')).toBeChecked()   // remembered in this browser
 })
 
