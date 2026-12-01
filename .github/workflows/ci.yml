@@ -1,4 +1,4 @@
-name: CI
+﻿name: CI
 
 # Runs on every push and pull request. Nothing here deploys. Merge to main only when green.
 # The frozen memory eval is NOT run here (it costs money and needs production secrets): run it by hand before merging any prompt, tool or retrieval change.
@@ -44,3 +44,11 @@ jobs:
         run: |
           npx playwright install --with-deps chromium
           npm run test:browser
+      - name: Upload Playwright traces (only when a test failed or was flaky)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-traces
+          path: frontend/test-results
+          if-no-files-found: ignore
+          retention-days: 7

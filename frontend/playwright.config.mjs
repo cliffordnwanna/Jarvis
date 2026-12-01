@@ -4,7 +4,12 @@ export default defineConfig({
   testDir: './tests',
   testMatch: '**/*.spec.mjs',
   workers: 1,
+  // CI: print every failure with its test name (the `github` reporter also writes them as annotations, readable without the log), retry once and
+  // keep a trace of the failed first attempt. A test that passes on retry is reported as FLAKY (visible), not hidden: fix or quarantine it.
+  reporter: process.env.CI ? [['list'], ['github']] : 'list',
+  retries: process.env.CI ? 1 : 0,
   use: {
+    trace: process.env.CI ? 'on-first-retry' : 'off',
     baseURL: 'http://127.0.0.1:3107',
     browserName: 'chromium',
     serviceWorkers: 'block',
