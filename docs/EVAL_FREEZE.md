@@ -34,6 +34,22 @@ Bundled on purpose, each aimed at a different failing question; the dev subsets 
    - after re-key: Q1, Q12, Q18, Q26, Q27, Q35, Q38 correct in 3 of 3; Q28 and Q29 honest abstentions in 3 of 3; 0 failed attempts.
    Note: a Vercel function stalled for about 10 minutes mid-session; one pass was voided (7 timeouts) and rerun as `dev1-pass1b`.
 
+## Latency work (post-freeze, 2026-12-01). Criteria unchanged; this is a target, not a criterion
+Measured on the live API (6 questions, 2026-12-01), "context" = everything before the model starts:
+| | Before | After (WIP 26 + 27 + 28, `prod-20261201-latency`) |
+|---|---|---|
+| Context, page open (fresh world-state cache) | median 2.1 s | median 0.28 s |
+| Context, cache expired | median 4.7 s | median 0.65 s (300 ms bounded wait) |
+| Mem0 search | 880 ms | 185 ms |
+| Whole answer, page open | 2.4-5.4 s | 1.0-1.9 s |
+Causes: the API function ran in iad1 (Washington DC) while Supabase is in London, adding about 100 ms to each of about 15 sequential
+database calls; a fixed 2 s sleep when the cache had expired; a per-note ownership check (2 queries per note); blocking calls on the event loop;
+a `.seconds` age bug. Fixes: region lhr1, bounded wait + recent fallback, parallel lookups, batched ownership check (same strictness), `total_seconds()`.
+Full 40-question pass after the change (Run 5, one pass, about $0.17): visible 25/25, abstention 10/10, no regressions, 0 failed attempts, mean input
+tokens 11,691 (Run 4: 13,367), median latency 2,420 ms (Run 4: 6,650 ms). Criteria 1 and 6 read as misses for the same reasons as Run 4
+(a single pass; Q28 and Q29 are the two legacy questions whose rows are still held back).
+POST-FREEZE LATENCY TARGET (new, from this run): context under 0.5 s with the page open, under 1 s after idle; whole text answer median under 3 s.
+
 ## Cost control (added after Run 3)
 Measured over all 15 result files (465 answers): 6.12M input tokens (4.05M cached), 27.9k output tokens, about $2 in total,
 roughly $0.17 per full 40-question pass at the published gpt-5.4-mini rates. `eval/run_eval.py` now has `--ids`, `--legacy`,
