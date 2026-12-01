@@ -48,6 +48,12 @@ a `.seconds` age bug. Fixes: region lhr1, bounded wait + recent fallback, parall
 Full 40-question pass after the change (Run 5, one pass, about $0.17): visible 25/25, abstention 10/10, no regressions, 0 failed attempts, mean input
 tokens 11,691 (Run 4: 13,367), median latency 2,420 ms (Run 4: 6,650 ms). Criteria 1 and 6 read as misses for the same reasons as Run 4
 (a single pass; Q28 and Q29 are the two legacy questions whose rows are still held back).
+Run 8 (2026-12-01, `03cdb87`, system prompt slimmed 3,744 -> 1,809 tokens, one pass, est. $0.177): visible 25/25, abstention 10/10, 0 flip-flops,
+0 failed attempts. Mean input tokens 8,938 (Run 7: 12,213), average context 2,774 (Run 7: 4,712), median latency 2,319 ms (Run 7: 2,369 ms),
+tool calls per question 0.95 (1.02). Criteria 1 and 6 read as misses for the same reasons as before (single pass; Q28/Q29). The input drop
+is the prompt cut paid once per model call: questions with no tool call (1 call) dropped 1,936 tokens, questions with a tool round dropped
+4,783 (about 2.5 calls x 1.94k). The cost estimate does not model caching and cached input fell from 7,574 to 3,696 tokens per question
+(uncached rose from 4,639 to 5,243), so the real bill may not fall; check the OpenAI usage page. Latency did not improve (generation-bound).
 POST-FREEZE LATENCY TARGET (new, from this run): context under 0.5 s with the page open, under 1 s after idle; whole text answer median under 3 s.
 
 ## Cost control (added after Run 3)
