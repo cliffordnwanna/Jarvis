@@ -357,8 +357,8 @@ async def search_place_by_name(
     Use when user mentions a specific place by name and wants
     directions to it or wants to know where it is:
     - "how do I get to Blenco Supermarket?"
-    - "where is Duchess International Hospital?"
-    - "find Wema Bank Marina branch"
+    - "where is City General Hospital?"
+    - "find Acme Corp Main branch"
 
     After getting coordinates, pass them to get_route_and_traffic
     to give the user directions.

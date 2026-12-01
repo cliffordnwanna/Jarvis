@@ -15,8 +15,8 @@ CREATE TABLE IF NOT EXISTS public.memory_files (
     id          uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
     user_id     uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
     category    text NOT NULL,
-    slug        text NOT NULL,        -- e.g. "employment", "cherry", "upjobs"
-    title       text NOT NULL,        -- e.g. "Employment", "Cherry (Sister)"
+    slug        text NOT NULL,        -- e.g. "employment", "dalia", "side-project"
+    title       text NOT NULL,        -- e.g. "Employment", "Dalia (Sister)"
     summary     text NOT NULL,        -- one-line description for the index
     content     text NOT NULL,        -- structured facts (see format below)
     aliases     text[] DEFAULT '{}',  -- other names this file responds to

@@ -34,7 +34,7 @@ CATEGORIES = {
     "projects":    "Active and completed projects",
     "goals":       "Current goals and aspirations",
     "preferences": "Stated preferences and working styles",
-    "people":      "Important people in Clifford's life",
+    "people":      "Important people in the user's life",
     "facts":       "Miscellaneous durable facts",
 }
 

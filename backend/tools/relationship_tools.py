@@ -337,7 +337,7 @@ async def add_note_for_person(
     Save a note or memory about a specific person.
 
     ALWAYS CALL THIS when the user shares ANY information about a person:
-    - "Cherry just got a new job"
+    - "Dalia just got a new job"
     - "Vincent is good with hardware"
     - "Malik's presentation went well"
     - "David's mum is in hospital"
@@ -385,7 +385,7 @@ async def update_person_tool(
     CALL THIS when the user asks to rename or correct a person already saved:
     - "Rename Sumekelev to Adrenaline"
     - "Actually his name is X, not Y"
-    - "Change Cherry's relationship to colleague"
+    - "Change Dalia's relationship to colleague"
 
     Do NOT use add_person for this -- add_person creates a new person and
     would leave a duplicate behind. This updates the existing row instead.
@@ -427,9 +427,9 @@ async def hybrid_search_notes_tool(query: str, user_id: Annotated[str, InjectedS
     Search the people/notes store (saved people and notes about them) for a person or topic.
 
     Call this for questions about a person, together with the semantic memory already in your context:
-    - "What do you know about Cherry?"
+    - "What do you know about Dalia?"
     - "Tell me about Vincent"
-    - "What did Nnenna say about her job?"
+    - "What did Ione say about her job?"
     - "When did I last talk to Malik?"
 
     This store is small and incomplete: many facts about family and friends live only in general

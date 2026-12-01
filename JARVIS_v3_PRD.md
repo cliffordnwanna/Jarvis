@@ -156,7 +156,7 @@ A searchable directory of people the user cares about. Each person has: name, re
 #### 7.3.2 Voice and Text Notes (P0)
 Primary input method for relationship data. User says or types anything about a person in natural language. JARVIS extracts structured facts automatically.
 
-Example: *"Cherry just got a new job at a hospital in Abuja"* → JARVIS stores: `{person: Cherry, event: new_job, location: Abuja, note: "Started new hospital job in Abuja"}`
+Example: *"Dalia just got a new job at a hospital in Abuja"* → JARVIS stores: `{person: Dalia, event: new_job, location: Abuja, note: "Started new hospital job in Abuja"}`
 
 #### 7.3.3 Birthday and Occasion Reminders (P0)
 Proactive nudges 7 days before, 2 days before, and on the day — each with a contextually appropriate message suggestion.
@@ -175,13 +175,13 @@ Tracks the last time the user interacted with each person and surfaces people go
 - Community: 60 days
 
 #### 7.3.7 Message Suggestions (P0)
-When a nudge fires or the user opens a person's profile, JARVIS generates a contextually appropriate first message based on what it knows: *"How's the new job in Abuja going, Cherry?"*
+When a nudge fires or the user opens a person's profile, JARVIS generates a contextually appropriate first message based on what it knows: *"How's the new job in Abuja going, Dalia?"*
 
 #### 7.3.8 Follow-up Threads (P1)
 When JARVIS detects that someone mentioned something sensitive or significant, it automatically creates a follow-up reminder with full context attached.
 
 #### 7.3.9 Ask Your Memory (P1)
-*"What did Nnenna say about her business last month?"* → JARVIS queries the RAG layer and returns a specific answer from stored notes.
+*"What did Ione say about her business last month?"* → JARVIS queries the RAG layer and returns a specific answer from stored notes.
 
 #### 7.3.10 Relationship Strength Score (P1)
 Computed signal (warm / cooling / cold) per person. Based on: days since last contact, notes in last 30 days, follow-ups completed.
@@ -454,7 +454,7 @@ The LangGraph agent operates with a structured system prompt covering:
 | Google Calendar two-way sync | P1 | Real events, real free/busy context |
 | Google Places nearby search | P1 | Restaurants, services by current location |
 | Google Directions traffic ETA | P1 | Commute nudges based on real traffic |
-| Semantic search over notes (RAG) | P1 | "What did Cherry say about X?" — vector search |
+| Semantic search over notes (RAG) | P1 | "What did Dalia say about X?" — vector search |
 | Follow-up thread auto-creation | P1 | LLM detects sensitive mentions, creates follow-ups |
 | Relationship strength scoring | P1 | Computed nightly, drives nudge priority |
 | People import from contacts | P1 | CSV or vCard import for bulk onboarding |
@@ -544,4 +544,4 @@ These are intentionally out of scope for v3:
 
 *JARVIS v3 — Build what you wish existed. Use it every day. Make it irreplaceable.*
 
-*Ecotronics Enterprise · Private & Confidential*
+*JARVIS v3 product requirements*

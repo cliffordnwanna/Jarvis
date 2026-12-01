@@ -31,28 +31,28 @@ class SpeechTextTests(unittest.TestCase):
 
 
 class KeytermTests(unittest.TestCase):
-    TEXTS = ["User's sister is Obiageli Cherry Nwanna.", "User's mum is Uju Nwanna, a lecturer at Nnamdi Azikiwe University.",
-             "Her birthday is on August 22.", "User works on the project and her phone is saved."]
+    TEXTS = ["User's sister is Marisol Dalia Vance.", "User's mum is Perrin Vance, a lecturer at Halden Northfield University.",
+             "Her birthday is on July 9.", "User works on the project and her phone is saved."]
 
     def test_names_mined_by_shape_not_by_a_list(self):
         found = kt.mine_proper_nouns(self.TEXTS)
-        for name in ("Obiageli", "Cherry", "Nwanna", "Uju", "Nnamdi", "Azikiwe"):
+        for name in ("Marisol", "Dalia", "Vance", "Perrin", "Halden", "Northfield"):
             self.assertIn(name, found)
         for word in ("Her", "User", "The"):
             self.assertNotIn(word, found)          # seen in lower case ("her"), or only ever sentence-initial
 
     def test_people_and_display_name_come_first_and_cap_and_budget_apply(self):
-        terms = kt.build_from_data("Clifford", ["Somkene Kennedy"], self.TEXTS, max_terms=5, max_tokens=400)
-        self.assertEqual(terms[:3], ["Clifford", "Somkene", "Kennedy"])
+        terms = kt.build_from_data("Ada", ["Lucan Hale"], self.TEXTS, max_terms=5, max_tokens=400)
+        self.assertEqual(terms[:3], ["Ada", "Lucan", "Hale"])
         self.assertLessEqual(len(terms), 5)
-        tiny = kt.build_from_data("Clifford", [], self.TEXTS, max_terms=60, max_tokens=12)
+        tiny = kt.build_from_data("Ada", [], self.TEXTS, max_terms=60, max_tokens=12)
         self.assertLessEqual(sum(kt._estimate_tokens(t) for t in tiny), 12)
 
     def test_dedupe_case_insensitive_and_short_words_dropped(self):
         self.assertEqual(kt.trim_terms(["Ada", "ada", "Jo", "Ada"], 10, 100), ["Ada"])
 
     def test_possessive_is_stripped(self):
-        self.assertEqual(kt._clean("Nnenna’s"), "Nnenna")
+        self.assertEqual(kt._clean("Ione’s"), "Ione")
 
     def test_lookup_failure_never_raises_and_result_is_cached(self):
         kt._cache.clear()
@@ -71,8 +71,8 @@ class DeepgramRestTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(("mip_opt_out", "true"), dg.speak_params())
 
     def test_keyterms_are_repeated_parameters(self):
-        params = dg.listen_params(["Obiageli", "Uju"])
-        self.assertEqual([v for k, v in params if k == "keyterm"], ["Obiageli", "Uju"])
+        params = dg.listen_params(["Marisol", "Perrin"])
+        self.assertEqual([v for k, v in params if k == "keyterm"], ["Marisol", "Perrin"])
 
     async def test_transcribe_sends_optout_and_parses(self):
         seen = {}
@@ -86,10 +86,10 @@ class DeepgramRestTests(unittest.IsolatedAsyncioTestCase):
 
         with patch.dict(os.environ, {"DEEPGRAM_API_KEY": "k"}):
             async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
-                out = await dg.transcribe(b"audio", "audio/webm;codecs=opus", ["Obiageli"], client=c)
+                out = await dg.transcribe(b"audio", "audio/webm;codecs=opus", ["Marisol"], client=c)
         self.assertEqual(out, {"text": "hello there", "duration_s": 4.2})
         self.assertIn("mip_opt_out=true", seen["url"])
-        self.assertIn("keyterm=Obiageli", seen["url"])
+        self.assertIn("keyterm=Marisol", seen["url"])
         self.assertEqual(seen["auth"], "Token k")
         self.assertEqual(seen["ct"], "audio/webm;codecs=opus")
 
@@ -141,7 +141,7 @@ class EndpointTests(unittest.IsolatedAsyncioTestCase):
     async def test_transcribe_happy_path_returns_only_text_fields(self):
         async def fake(audio, ct, terms, client=None):
             return {"text": "who is my sister", "duration_s": 3.14159}
-        with patch.object(dg, "transcribe", fake), patch("backend.routers.transcribe.keyterms_for", lambda u: ["Uju"]):
+        with patch.object(dg, "transcribe", fake), patch("backend.routers.transcribe.keyterms_for", lambda u: ["Perrin"]):
             r = await self.client.post("/transcribe", content=b"\x1a\x45audio", headers={"content-type": "audio/webm;codecs=opus"})
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json(), {"text": "who is my sister", "duration_s": 3.1, "language": "en"})
@@ -219,13 +219,13 @@ class EndpointTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_logs_never_contain_the_transcript(self):
         async def fake(audio, ct, terms, client=None):
-            return {"text": "my secret family name is Uju", "duration_s": 2}
-        with patch.object(dg, "transcribe", fake), patch("backend.routers.transcribe.keyterms_for", lambda u: ["Uju"]):
+            return {"text": "my secret family name is Perrin", "duration_s": 2}
+        with patch.object(dg, "transcribe", fake), patch("backend.routers.transcribe.keyterms_for", lambda u: ["Perrin"]):
             with self.assertLogs("backend.routers.transcribe", level="INFO") as logs:
                 await self.client.post("/transcribe", content=b"a", headers={"content-type": "audio/webm"})
         joined = " ".join(logs.output)
         self.assertNotIn("secret", joined)
-        self.assertNotIn("Uju", joined)
+        self.assertNotIn("Perrin", joined)
         self.assertIn("chars=", joined)
 
 

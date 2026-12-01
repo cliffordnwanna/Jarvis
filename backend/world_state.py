@@ -24,8 +24,10 @@ from typing import Optional
 from zoneinfo import ZoneInfo
 
 
+# A plain application name. If a geocoding provider ever requires a contact address, set NOMINATIM_CONTACT in the environment:
+# a personal address does not belong in the source code.
 NOMINATIM_HEADERS = {
-    "User-Agent": "JARVIS-Personal-AI/3.0 (nwannachumaclifford@gmail.com)"
+    "User-Agent": "JARVIS-Personal-AI/3.0" + (f" ({os.getenv('NOMINATIM_CONTACT')})" if os.getenv("NOMINATIM_CONTACT") else "")
 }
 
 

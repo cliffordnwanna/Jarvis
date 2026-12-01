@@ -279,7 +279,7 @@ correctly.
 
 These are suggestions for what would make JARVIS more useful, each scoped
 to fit the existing architecture without breaking anything. None of these
-are required — pick based on what's actually useful to Clifford day to
+are required — pick based on what's actually useful to the user day to
 day.
 
 ### Calendar integration (real, not stubbed)

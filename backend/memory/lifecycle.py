@@ -22,7 +22,7 @@ testing before/while writing this file, not by speculation:
 
 1. search() score values for genuinely relevant candidates vary widely by
    query phrasing in this Mem0/pgvector config -- observed anywhere from
-   0.56 down to 0.27 for the SAME real conflict (Wema Bank vs Google)
+   0.56 down to 0.27 for the SAME real conflict (Acme Corp vs Google)
    depending on exact wording. Any fixed score floor risks filtering out
    the one candidate this layer exists to catch. The score pre-filter is
    dropped entirely -- every search() candidate goes to the LLM judgment
@@ -32,9 +32,9 @@ testing before/while writing this file, not by speculation:
 2. The original keyword-based _is_likely_mutable() checked for first-person
    phrases ("i now work", "i left") and bare category words ("employer",
    "job title"). It never matched anything: Mem0 always rewrites extracted
-   facts into third person ("Clifford now works at Google..."), and real
+   facts into third person ("the user now works at Google..."), and real
    extracted phrasing doesn't contain bare category words either. Confirmed
-   via a live test that this silently skipped a genuine Wema->Google
+   via a live test that this silently skipped a genuine Acme->Google
    conflict end to end. Replaced with a second LLM judgment call
    (_llm_is_mutable) -- one extra cheap gpt-4o-mini call per newly
    extracted memory, which is what actually generalizes across Mem0's
@@ -132,7 +132,7 @@ async def apply_lifecycle(
         return  # append-only fact, nothing to do
 
     # Find candidates from existing memories. limit=5 (the original value)
-    # was confirmed too narrow by direct testing: against the real Wema
+    # was confirmed too narrow by direct testing: against the real Acme
     # Bank -> Google conflict, the genuinely superseded candidate ranked
     # #10 by score, outside a 5-result window -- the LLM judgment step
     # never got a chance to see it. 20 is comfortably wider than any

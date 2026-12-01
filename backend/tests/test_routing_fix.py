@@ -9,10 +9,10 @@ from backend.tools import relationship_tools
 
 class DedupeTests(unittest.TestCase):
     def test_exact_and_punctuation_variants_collapse_keeping_highest_rank(self):
-        rows = [{"id": "a", "memory": "User's sister's name is Obiageli Cherry Nwanna."},
-                {"id": "b", "memory": "users sisters name is obiageli cherry nwanna"},
-                {"id": "c", "memory": "User’s sister’s name is Obiageli Cherry Nwanna"},
-                {"id": "d", "memory": "User's sister works at Duchess International Hospital."}]
+        rows = [{"id": "a", "memory": "User's sister's name is Marisol Dalia Vance."},
+                {"id": "b", "memory": "users sisters name is marisol dalia vance"},
+                {"id": "c", "memory": "User’s sister’s name is Marisol Dalia Vance"},
+                {"id": "d", "memory": "User's sister works at City General Hospital."}]
         out = mem0_client.dedupe_results(rows, 5)
         self.assertEqual([r["id"] for r in out], ["a", "d"])
 

@@ -162,7 +162,7 @@ async def build_context(
     # pre-filter was removed). A word-overlap pre-filter (find_structured_
     # candidates in discovery.py) was tried and removed: "Where do I work?"
     # matched the location file over employment, because it shares the word
-    # "where" with location's summary ("Where Clifford is currently based")
+    # "where" with location's summary ("Where the user is currently based")
     # while sharing zero words with employment's ("employers", "roles") --
     # confirmed directly, not a hypothetical. Pre-loading a file and labeling
     # it AUTHORITATIVE created a false-authority risk worse than not

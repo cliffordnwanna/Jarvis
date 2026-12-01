@@ -12,7 +12,8 @@ EXPECTED = json.load(open(os.path.join(os.path.dirname(__file__), "turn_prompt_e
 
 class TextPromptSnapshot(unittest.IsolatedAsyncioTestCase):
     async def test_text_prompt_inputs_are_byte_identical_to_pre_refactor_output(self):
-        """EXPECTED was captured from main.build_turn_system_prompt BEFORE the text assembly moved to turn_prompt.py."""
+        """Pins the exact profile and world-state text the text agent receives, from fixed fictional fixtures and a frozen clock.
+        (The first version of this snapshot was captured before the assembly moved to turn_prompt.py and matched byte for byte.)"""
         with ExitStack() as stack:
             captured = fx.patched_inputs(stack, main)
             await main.build_turn_system_prompt(fx.USER, fx.THREAD, "hello")
@@ -26,9 +27,9 @@ class SharedFormatter(unittest.TestCase):
         with patch("datetime.datetime", fx._FrozenDT):
             profile_text, world_text = format_turn_texts(fx.USER, fx.WORLD_STATE, fx.PROFILE, None)
         self.assertIn("USER'S NAME: Test User", profile_text)
-        self.assertIn("Work: 54 Marina Road", profile_text)
-        self.assertIn("LOCATION: Marina, Lagos, Nigeria", world_text)
-        self.assertIn("TIME: 15:05 (Africa/Lagos)", world_text)
+        self.assertIn("Work: 12 Example Road", profile_text)
+        self.assertIn("LOCATION: Harbour, Exampleton, Exampleshire, Examplia", world_text)
+        self.assertIn("TIME: 15:05 (Europe/Paris)", world_text)
         self.assertIn("WEATHER: 29", world_text)
 
     def test_missing_world_state_and_profile_still_produce_text(self):

@@ -1,7 +1,7 @@
 ﻿# JARVIS on Vercel + LiveKit Cloud: runbook (you run these)
 
 Status: DRAFT. Nothing here has been deployed. Do not push the WIP branch.
-PowerShell, from the repo root `C:\Users\Clifford.nwanna\Dev\Jarvis` unless stated.
+PowerShell, from the repo root `<repo root>` unless stated.
 Plan: **production is the test environment** (no live users; stable URLs keep CORS and Auth redirects simple).
 Layout: **two Vercel projects** (backend API from the repo root; frontend from `frontend/`) + a **LiveKit Cloud agent** (voice).
 Why two projects: Vercel's single-project "services" mode has unverified details for our layout (dotted entrypoint, where
@@ -63,7 +63,7 @@ Pass = all four. On failure: Vercel -> `jarvis-api` -> Logs; paste me the error 
 ## 3. Voice worker on LiveKit Cloud (Europe)
 ```powershell
 .\deploy\livekit\make-worker-secrets.ps1               # writes %TEMP%\jarvis-worker.secrets (names printed only)
-lk project list; lk project set-default "<your jarvis project name>"   # the project whose URL is jarvis-atee52sm.livekit.cloud
+lk project list; lk project set-default "<your jarvis project name>"   # the project whose URL is <your-livekit-project-subdomain>.livekit.cloud
 lk agent create --region eu-central --secrets-file $env:TEMP\jarvis-worker.secrets --yes backend
 Remove-Item $env:TEMP\jarvis-worker.secrets
 lk agent status

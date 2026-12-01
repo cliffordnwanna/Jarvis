@@ -25,7 +25,7 @@ async def web_search(query: str) -> str:
         query: A clear, specific search query in plain English.
                Examples: "Nigerian Naira to USD exchange rate today"
                          "latest news about OpenAI June 2026"
-                         "Wema Bank Nigeria latest news"
+                         "Acme Corp Nigeria latest news"
 
     Returns:
         Search results as text with sources.

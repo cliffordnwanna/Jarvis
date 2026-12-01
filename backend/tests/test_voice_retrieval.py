@@ -98,7 +98,7 @@ class SharedContextTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(vc, "get_memory_index", lambda u: ""):
             prompt = await vc.build_voice_system_prompt(fx.USER, shared=shared)
         self.assertIn("USER'S NAME: Test User", prompt)
-        self.assertIn("LOCATION: Marina, Lagos, Nigeria", prompt)
+        self.assertIn("LOCATION: Harbour, Exampleton, Exampleshire, Examplia", prompt)
         self.assertIn("## Voice response style", prompt)
         with patch.dict(os.environ, {"VOICE_SHARED_CONTEXT": "0"}):
             self.assertIsNone(await vc.shared_context_texts(fx.USER))

@@ -30,7 +30,6 @@ app.add_middleware(
         "http://127.0.0.1:3000",
         "http://localhost:3001",
         "http://127.0.0.1:3001",
-        "https://89.167.93.25.sslip.io",
         "https://jarvis-eta-self.vercel.app",
         # Comma-separated extra origins (e.g. the new Vercel frontend domain), set via env.
         *[o.strip() for o in os.getenv("EXTRA_CORS_ORIGINS", "").split(",") if o.strip()],

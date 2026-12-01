@@ -51,7 +51,7 @@ async function setup(page, { transcript = 'who is my sister' } = {}) {
     if (url.pathname === '/users/profile') return json({ display_name: 'Account A' })
     if (url.pathname === '/conversations') return json([{ id: aThread, title: 'Thread A' }])
     if (url.pathname === `/conversations/${aThread}`) return json({ id: aThread })
-    if (url.pathname === `/conversations/${aThread}/messages`) return json({ messages: [{ role: 'assistant', content: 'Your sister is **Cherry**. See https://example.invalid/x' }] })
+    if (url.pathname === `/conversations/${aThread}/messages`) return json({ messages: [{ role: 'assistant', content: 'Your sister is **Dalia**. See https://example.invalid/x' }] })
     if (url.pathname === '/context/update') return json({ status: 'ok' })
     if (url.pathname === '/world-state') return json({ temporal: {}, location: {}, environment: {} })
     if (url.pathname === '/nudges') return json([])
@@ -130,7 +130,7 @@ test('read aloud sends clean-able text on demand and plays; nothing is requested
   expect(seen.speak).toEqual([])
   await page.getByRole('button', { name: 'Read this reply aloud' }).click()
   await expect.poll(() => seen.speak.length).toBe(1)
-  expect(seen.speak[0].text).toContain('Cherry')
+  expect(seen.speak[0].text).toContain('Dalia')
   await expect(page.getByRole('button', { name: 'Read this reply aloud' })).toBeVisible()   // back to idle when playback ends
   await expect(page.locator('p[role="alert"]')).toHaveCount(0)
 })

@@ -8,7 +8,7 @@ from livekit.agents import stt as lk_stt  # noqa: E402
 
 from backend import livekit_agent as la  # noqa: E402
 
-SECRET_TEXT = "my private sentence about Cherry"
+SECRET_TEXT = "my private sentence about Dalia"
 
 
 def _final(text, confidence, speaker="S0"):
@@ -36,7 +36,7 @@ class SttConfidenceLoggingTests(unittest.IsolatedAsyncioTestCase):
         joined = " ".join(logs.output)
         self.assertIn("confidence=0.91", joined)
         self.assertIn(f"chars={len(SECRET_TEXT)}", joined)
-        self.assertNotIn("Cherry", joined)
+        self.assertNotIn("Dalia", joined)
         self.assertNotIn(SECRET_TEXT, joined)
 
     async def test_logging_failure_never_breaks_the_audio_pipeline(self):

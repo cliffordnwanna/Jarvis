@@ -19,7 +19,7 @@ const slides = [
     icon: '👥',
     title: 'Remembers your people',
     description: 'Add anyone important to you. JARVIS remembers their details, birthdays, and your history together.',
-    example: '"Add Cherry to my people. She\'s my sister and a physiotherapist."'
+    example: '"Add Dalia to my people. She\'s my sister and a physiotherapist."'
   },
   {
     icon: '⏰',

@@ -159,12 +159,12 @@ async def remember(messages: list[dict], user_id: str = USER_ID) -> MemoryWriteR
     here to retire superseded facts (Mem0 OSS 2.2.x's own pipeline is
     ADD-only and never does this on its own -- confirmed by direct
     testing). On real testing against live data it worked for the one
-    conflict it was meant to catch (Wema Bank -> Google) but ALSO
+    conflict it was meant to catch (Acme Corp -> Google) but ALSO
     wrongly retired 10 unrelated, still-valid memories in the same call
     (prior employer, career goal, all 5 projects, location, migration
     plan) -- _llm_supersedes() was over-triggering far beyond the
     intended mutable-fact categories. The deleted data was restored via
-    backend/scripts/restore_deleted.py. Disabling the call here rather
+    a one-off restore script (since removed from the repo). Disabling the call here rather
     than deleting lifecycle.py: Mem0's plain ADD-only behavior (old and
     new facts coexisting) is a known, non-destructive gap -- it's a
     retrieval-quality problem, not data loss, and is the safer default

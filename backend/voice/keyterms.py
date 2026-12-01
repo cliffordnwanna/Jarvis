@@ -4,7 +4,7 @@ Nothing here is a hardcoded name or word list:
   * the user's display name,
   * every name in the people table (each word of it),
   * proper nouns mined from the stored memory text: a word counts when it is capitalised in the MIDDLE of a sentence and is never seen
-    in lower case anywhere in the same text (so "Obiageli" qualifies, "The" and "Her" do not). Ranked by how often it occurs.
+    in lower case anywhere in the same text (so "Marisol" qualifies, "The" and "Her" do not). Ranked by how often it occurs.
 Deepgram limits keyterms to 500 tokens per request, so the list is trimmed to an estimated token budget as well as a term count.
 Cached for TRANSCRIBE_KEYTERM_CACHE_SECONDS (default 600) per process.
 """

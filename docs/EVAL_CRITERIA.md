@@ -45,5 +45,5 @@ About 10 new questions written by the owner, never shown to the implementer or u
 against the final system. The 35+5 dev questions may be iterated on; the hold-out may not.
 
 ## Dataset freeze
-Expected answers in `docs/EVAL_QUESTIONS_DRAFT.md` must be confirmed by the owner (names, birthdays, employer, work details)
+Expected answers in the owner's private eval folder (the question set holds personal facts and is not in the repository) must be confirmed by the owner (names, birthdays, employer, work details)
 before the dataset is frozen and Run 1 is executed.

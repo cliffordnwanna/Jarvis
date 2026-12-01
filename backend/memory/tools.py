@@ -19,18 +19,18 @@ from backend.memory.mem0_client import get_memory, remember, MemoryWriteResult, 
 @tool
 async def search_my_memory(query: str, user_id: Annotated[str, InjectedState("user_id")]) -> str:
     """
-    Search Clifford's long-term memory for preferences, goals, projects,
+    Search the user's long-term memory for preferences, goals, projects,
     decisions, and general facts, INCLUDING facts about family, friends and colleagues.
 
     Use this tool when the question is about:
-    - Clifford's preferences ("what coding languages do I prefer")
+    - the user's preferences ("what coding languages do I prefer")
     - His goals ("what are my current goals")
     - Project decisions ("what did I decide about UpJobs")
     - General facts ("where do I work")
     - People: names, jobs, birthdays and details of his sister, wife, parents, friends. Many of these live
       only here, not in the people/notes store. If hybrid_search_notes_tool comes back empty, call this
       before saying you don't know.
-    - Past decisions Clifford mentioned
+    - Past decisions the user mentioned
     """
     def _sync():
         # mem0ai's search() rejects a top-level user_id kwarg in the
@@ -55,7 +55,7 @@ async def save_to_memory(fact: str, user_id: Annotated[str, InjectedState("user_
     """
     Save an important fact, preference, goal, or decision to long-term memory.
 
-    Use this when Clifford:
+    Use this when the user:
     - States a preference ("I prefer X over Y")
     - Makes a decision ("I decided to use X for Y")
     - Sets a goal ("I want to achieve X by Y")

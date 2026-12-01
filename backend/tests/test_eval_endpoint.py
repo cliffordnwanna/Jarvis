@@ -54,11 +54,11 @@ class EvalEndpointTests(unittest.IsolatedAsyncioTestCase):
         with self._env(EVAL_SECRET=SECRET, EVAL_USER_ID=USER), \
              patch.object(main, "build_turn_system_prompt", AsyncMock(return_value=("PROMPT", fake_ctx))), \
              patch.object(eval_api, "_mem0_hits", AsyncMock(return_value=[{"id": "abc12345", "score": 0.5, "text": "hit"}])), \
-             patch.object(eval_api, "_run_agent", AsyncMock(return_value={"answer": "Cherry", "tools": [], "usage": {"input": 1, "output": 1, "cached": 0}})) as run:
+             patch.object(eval_api, "_run_agent", AsyncMock(return_value={"answer": "Dalia", "tools": [], "usage": {"input": 1, "output": 1, "cached": 0}})) as run:
             r = await self._ask()
         self.assertEqual(r.status_code, 200)
         body = r.json()
-        self.assertEqual(body["answer"], "Cherry")
+        self.assertEqual(body["answer"], "Dalia")
         self.assertEqual(body["context_tokens"], 1234)
         self.assertEqual(body["mem0_hits"][0]["id"], "abc12345")
         self.assertEqual(run.await_args.args[2], USER)  # always the configured eval user, never request-supplied

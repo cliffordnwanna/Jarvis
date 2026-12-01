@@ -7,8 +7,8 @@ USER = "22222222-2222-2222-2222-222222222222"
 THREAD = "11111111-1111-1111-1111-111111111111"
 
 WORLD_STATE = {
-    "temporal": {"timezone": "Africa/Lagos", "time_of_day": "afternoon"},
-    "location": {"district": "Marina", "city": "Lagos", "state": "Lagos", "country": "Nigeria", "lat": 6.45, "lng": 3.39},
+    "temporal": {"timezone": "Europe/Paris", "time_of_day": "afternoon"},
+    "location": {"district": "Harbour", "city": "Exampleton", "state": "Exampleshire", "country": "Examplia", "lat": 6.45, "lng": 3.39},
     "environment": {"weather": {
         "temp_c": 29, "feels_like_c": 33, "condition": "Clouds", "description": "scattered clouds",
         "forecast_1h_rain_prob": 0.2, "precipitation_mm": 0, "tomorrow_rain_prob": 0.6, "tomorrow_condition": "Rain",
@@ -16,7 +16,7 @@ WORLD_STATE = {
     }},
 }
 PROFILE = {"display_name": "Test User", "home_lat": 6.5, "home_lng": 3.4, "home_address": "1 Home Road",
-           "work_lat": 6.45, "work_lng": 3.39, "work_address": "54 Marina Road"}
+           "work_lat": 6.45, "work_lng": 3.39, "work_address": "12 Example Road"}
 SUMMARY = "Earlier we discussed the migration plan."
 
 

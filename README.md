@@ -1,347 +1,85 @@
 # JARVIS
 
-> Your Personal AI Operating System
+A personal AI assistant that answers from **grounded memory** and says "not recorded" instead of guessing. Text chat, dictation, read-aloud and live voice, all on one agent.
 
-[![Next.js](https://img.shields.io/badge/Next.js-14-black)](https://nextjs.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688)](https://fastapi.tiangolo.com/)
-[![Python](https://img.shields.io/badge/Python-3.12-blue)](https://www.python.org/)
-[![Supabase](https://img.shields.io/badge/Supabase-Postgres-green)](https://supabase.com/)
-[![LangGraph](https://img.shields.io/badge/LangGraph-Agent-purple)](https://www.langchain.com/langgraph)
-[![LiveKit](https://img.shields.io/badge/Voice-LiveKit-orange)](https://livekit.io/)
+Built end to end: a LangGraph agent on FastAPI, a Next.js app, a LiveKit voice worker, and an evaluation harness used to measure every change.
 
-> An AI operating system designed to understand your world, not just your prompts.
+**Live app:** https://jarvis-eta-self.vercel.app (login required; it holds one person's private data, so it is not open to visitors.)
 
-JARVIS is an experimental personal AI platform that combines persistent memory, real-time world awareness, voice interaction, relationship intelligence and autonomous reasoning into a single system.
+## Results, measured
 
-Unlike traditional AI assistants that wait for instructions, JARVIS continuously maintains context about the user’s environment, remembers what matters, and proactively helps with planning, organization and decision-making.
+| | Before | After |
+|---|---|---|
+| Visible memory questions answered correctly (frozen 40-question eval) | 84.7% | **100%** |
+| "I don't know" questions answered without inventing (10 of 10) | not measured | **100%** |
+| Median text answer latency | 6.4 s | **2.4 s** |
+| Time to prepare context before the model starts (page open) | 2.1 s | **0.28 s** |
+| Input tokens per question | 13.7k | **11.7k** |
 
-**Live:** https://89.167.93.25.sslip.io
+How: the eval was frozen with written pass criteria before any change was run, and every miss was reported against those criteria instead of relaxing them. The biggest wins came from data and routing (a retrieval step that checks every memory source and labels each fact by who it is about), not from a bigger model. The latency work came from measuring a per-step breakdown: the API function ran in a different region from the database, a fixed sleep, an N+1 ownership check and blocking calls on the event loop.
 
-## Phase 1 security and reliability
+## What it does
 
-See [the Phase 1 remediation report](PHASE1_REMEDIATION.md) for changes, isolated test commands, the endpoint/tool authorization inventory, and remaining database verification gates. Passing synthetic tests does **not** certify production multi-user isolation. No deployment or migration was performed.
+- **Text chat** with streamed answers, tools (places, routes, weather, web search, reminders, goals) and long-term memory.
+- **Grounded memory:** facts are retrieved before the model answers, tagged by person, and anything about someone else is fenced off. If memory has nothing, it says so.
+- **Dictation** (tap, speak, tap): audio goes to speech-to-text with names derived from the user's own data as keyterms. Nothing is recorded unless you tap, and audio is never stored.
+- **Read aloud** on any reply, only when tapped.
+- **Live voice** over LiveKit, with push-to-talk and an idle disconnect.
 
-## Canonical conversation foundation (Milestone 1)
+## Architecture
 
-The [canonical conversation contract](backend/db/CANONICAL_CONVERSATIONS.md) adds a dormant backend storage/reconstruction interface, draft additive migrations and focused tests. Existing text/voice routes and checkpoints are unchanged; shared mode is not enabled. SQL integration and migration/rollback verification require an explicitly isolated database. No production migration or deployment has been performed.
-
-## Why I Built JARVIS
-
-Modern AI assistants are remarkably capable, yet they remain fundamentally reactive. They wait for users to ask questions before providing assistance, often without awareness of the user’s location, current environment, relationships, goals, schedule or changing circumstances.
-
-I wanted to explore a different approach.
-
-JARVIS was built to answer one question:
-
-> What if an AI assistant continuously understood your world and helped before you even asked?
-
-Instead of relying solely on conversation history, JARVIS combines structured memory, environmental awareness and intelligent reasoning to deliver assistance that is timely, contextual and genuinely personal.
-
-## Core Design Principles
-
-### Context First
-
-Recommendations improve dramatically when AI understands the user’s current environment. Every interaction incorporates relevant context such as current location, weather, local time, traffic conditions, active goals and personal relationships.
-
-### Persistent Memory
-
-Conversations should not disappear. JARVIS maintains structured long-term memory that belongs entirely to the user. Memories remain searchable, editable and extensible rather than being hidden inside opaque chat history.
-
-### Proactive Intelligence
-
-Rather than waiting for prompts, JARVIS continuously identifies opportunities to help. Examples include reminder nudges, birthday notifications, follow-up suggestions, daily planning and goal tracking.
-
-### Privacy by Design
-
-User memories remain under user control. The architecture was intentionally designed around a dedicated database rather than opaque conversational memory, making behaviour easier to inspect, debug and extend.
-
-### Modular Architecture
-
-Every major capability is independently replaceable. Large language models, search providers, memory systems, voice services and mapping providers can evolve without redesigning the entire platform.
-
-## System Architecture
-
-```text
-                     User
-                       │
-       ┌───────────────┼────────────────┐
-       │               │                │
-    Web Chat        Voice Mode      Mobile PWA
-       │               │
-       └────── Next.js Frontend ───────┘
-                     │
-                FastAPI Backend
-                     │
-      ┌──────────────┼──────────────┐
-      │              │              │
-  LangGraph      Memory Layer    Tool Layer
-      │              │              │
-      │          Supabase       Tavily Search
-      │          pgvector       TomTom Maps
-      │          PostgreSQL     Weather APIs
-      │
-   OpenAI Models
+```
+Next.js app (Vercel)  ──►  FastAPI API (Vercel, London)  ──►  Supabase Postgres + pgvector (RLS on)
+        │                        │  LangGraph agent + shared tools
+        │                        │  memory: Mem0 + people/notes store, labelled retrieval
+        │                        └─ internal cron routes (pg_cron + pg_net)
+        └─ LiveKit Cloud voice worker (Python)  ──► same context builder, STT, TTS
 ```
 
-### Architecture Notes
+- **Frontend:** Next.js 14, TypeScript, Tailwind, PWA.
+- **Backend:** FastAPI, LangGraph, OpenAI models (names live in one config file), Mem0 on pgvector.
+- **Voice:** LiveKit Agents, Deepgram speech-to-text and text-to-speech.
+- **Data:** Supabase Postgres with row-level security on every table.
 
-- `user_id` always comes from validated JWT, never from request data.
-- World state is cached and reused to reduce latency.
-- No Redis is used; state is stored in Supabase.
-- APScheduler powers proactive reminders and scheduled events.
-- Voice and text share the same reasoning layer.
-- The frontend renders structured tool outputs through a sentinel-based pattern.
-- Rate limiting is applied at the API layer.
+## How it is tested
 
-## Key Capabilities
+- 200+ offline backend tests (no network, database or secrets), including a snapshot test that pins the exact text prompt.
+- Frontend type check, unit tests, and Chromium browser tests that use a fake microphone against a mocked API.
+- A frozen memory evaluation (kept outside the repository because it holds personal facts) with a cost cap per run. See `docs/EVAL_CRITERIA.md` and `docs/EVAL_FREEZE.md` for the method and every run's honest result.
+- GitHub Actions runs the backend and frontend tests on every push (`.github/workflows/ci.yml`).
 
-### AI Conversation
+## Security and privacy design
 
-- Streaming conversations
-- LangGraph reasoning agent
-- Tool calling
-- Context injection
+- Every request is authenticated with a Supabase JWT; the user id comes from the verified token, never from the request body.
+- Row-level security on all tables; the service key is backend-only.
+- Internal job routes accept only a separate secret; the evaluation endpoint is read-only and disabled unless configured.
+- Rate limits, bounded request bodies, per-route size limits, and kill switches for dictation and read-aloud.
+- Speech providers are called with the model-improvement opt-out set on every request; audio and transcripts are not logged.
 
-### Persistent Memory
+## Repository layout
 
-- Long-term memory
-- Relationship management
-- Goal tracking
-- Reminder storage
-- Vector search
-
-### Voice Assistant
-
-- LiveKit voice sessions
-- Whisper speech recognition
-- Natural speech synthesis
-- Shared reasoning engine
-
-### World Awareness
-
-JARVIS continuously enriches conversations using:
-
-- Current location
-- Weather
-- Local time
-- Traffic
-- Nearby places
-- Route planning
-
-### Relationship Intelligence
-
-Unlike traditional assistants, JARVIS remembers people. It stores relationships, important dates, notes, follow-ups and birthdays, allowing conversations to become increasingly personal over time.
-
-### Proactive Assistance
-
-Rather than simply answering questions, JARVIS actively assists by generating smart reminders, daily nudges, goal reviews, birthday alerts and follow-up suggestions.
-
-## Technology Stack
-
-### Frontend
-
-- Next.js 14
-- React
-- TypeScript
-- Tailwind CSS
-- PWA
-
-### Backend
-
-- FastAPI
-- Python 3.12
-- LangGraph
-- OpenAI models
-
-### Voice
-
-- LiveKit
-- Whisper
-- OpenAI TTS
-
-### Database and Auth
-
-- Supabase PostgreSQL
-- pgvector
-- Supabase Auth
-- JWT
-- Google OAuth
-
-### Maps and Search
-
-- TomTom APIs
-- Tavily
-
-### Deployment
-
-- PM2
-- Caddy
-- Ubuntu VPS
-- No Docker
-
-## Engineering Challenges
-
-Some of the most interesting engineering problems solved during development included:
-
-- Maintaining accurate real-world context using multiple free-tier APIs.
-- Designing persistent user memory that is private, extensible and easy to debug.
-- Sharing the same reasoning engine across both voice and text interactions.
-- Synchronizing reminders and scheduled events with background workers.
-- Injecting contextual information without overwhelming the language model.
-- Building a modular architecture that can accommodate future LLMs and tools.
-
-## Repository Structure
-
-```text
-backend/
-  agent.py
-  auth.py
-  main.py
-  scheduler.py
-  world_state.py
-  db/
-  routers/
-  tools/
-frontend/
-  app/
-  components/
-  lib/
-  public/
-rag/
-  seed.py
-  system_prompt.md
-deploy/
-  Caddyfile
-  install.sh
-  start.sh
-  update.sh
-  setup-vps.sh
+```
+backend/        FastAPI app, LangGraph agent, memory, tools, voice worker, tests
+frontend/       Next.js app, components, unit and browser tests
+eval/           evaluation runner, scorer and comparison tool
+deploy/         Vercel and LiveKit deployment notes and scripts
+docs/           plans, evaluation method and results, milestones
+app.py          Vercel entrypoint for the API
 ```
 
-## Roadmap
-
-| Capability | Status |
-| --- | --- |
-| Persistent Memory | Completed |
-| Voice Conversations | Completed |
-| Relationship Intelligence | Completed |
-| Context Awareness | Completed |
-| Goal Management | Completed |
-| Reminder Engine | Completed |
-| Web Search | Completed |
-| Multi-LLM Routing | Planned |
-| MCP Integration | Planned |
-| Document Search | Planned |
-| Code Execution | Planned |
-| Computer Control | Planned |
-
-## Project Gallery
-
-Screenshots and architecture visuals will be added here as the product matures.
-
-- Dashboard
-- Voice Mode
-- Memory System
-- Goal Tracking
-- Relationship Management
-- World Context
-- Architecture Diagram
-
-## Lessons Learned
-
-JARVIS taught me that building useful AI systems is less about selecting the best language model and more about engineering the ecosystem around it. Memory, context, tools, scheduling, user modelling and real-world awareness contribute just as much to perceived intelligence as the model itself.
-
-This project continues to evolve as a long-term exploration into what a truly personal AI operating system could become.
-
-## Installation
-
-### 1. Environment
+## Run it locally
 
 ```bash
-cp .env.example .env
-# Required: OPENAI_API_KEY, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
-# Required: TOMTOM_API_KEY (free at developer.tomtom.com — no card required)
-# Optional: TAVILY_API_KEY, OPENWEATHER_API_KEY
-# Optional: LIVEKIT_API_KEY, LIVEKIT_API_SECRET, LIVEKIT_URL (for voice)
-
-cp frontend/.env.local.example frontend/.env.local
-# Required: NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY
-# Set: NEXT_PUBLIC_JARVIS_URL=http://localhost:8000
-```
-
-### 2. Database migrations
-
-Run in order in your Supabase SQL Editor:
-
-```sql
-backend/db/migrations/001_core.sql
-backend/db/migrations/002_relationships.sql
-backend/db/migrations/003_rag.sql
-backend/db/migrations/004_rls.sql
-```
-
-Then run these fixes:
-
-```sql
--- Allow reminders without a linked person
-ALTER TABLE public.relationship_events ALTER COLUMN person_id DROP NOT NULL;
-
--- TomTom usage tracking
-CREATE TABLE IF NOT EXISTS public.api_usage (
-  user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
-  date date NOT NULL DEFAULT CURRENT_DATE,
-  tomtom_calls int NOT NULL DEFAULT 0,
-  PRIMARY KEY (user_id, date)
-);
-
-CREATE OR REPLACE FUNCTION increment_tomtom_usage(p_user_id uuid, p_date date)
-RETURNS void AS $$
-BEGIN
-  INSERT INTO public.api_usage (user_id, date, tomtom_calls)
-  VALUES (p_user_id, p_date, 1)
-  ON CONFLICT (user_id, date)
-  DO UPDATE SET tomtom_calls = api_usage.tomtom_calls + 1;
-END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
-```
-
-### 3. Run locally
-
-```bash
-# Backend
+python -m venv venv && source venv/bin/activate          # Windows: venv\Scripts\activate
 pip install -r backend/requirements.txt
-uvicorn backend.main:app --reload --port 8000
+cp .env.example .env                                       # fill in your own keys
+uvicorn backend.main:app --reload
 
-# Frontend (separate terminal)
 cd frontend && npm install && npm run dev
-
-# Voice agent (separate terminal, optional)
-cd /path/to/jarvis
-python -m backend.livekit_agent
+python -m unittest discover -s backend/tests -t .          # backend tests
+cd frontend && npm test && npx tsc --noEmit                # frontend tests
 ```
 
-Open http://localhost:3000
+## Status
 
-## Deployment
-
-```bash
-# 1. Push to GitHub
-git add . && git commit -m "update" && git push origin main
-
-# 2. SSH to VPS and deploy
-ssh deploy@89.167.93.25
-cd /home/deploy/apps/jarvis && git pull
-
-# Restart backend
-pm2 restart jarvis-backend
-
-# Restart frontend (after UI changes)
-cd frontend && npm run build && pm2 restart jarvis-frontend
-
-# Restart voice agent (after livekit_agent.py changes)
-pm2 restart jarvis-voice
-
-# Check logs
-pm2 logs jarvis-backend --lines 50 --nostream
-pm2 logs jarvis-voice --lines 50 --nostream
-```
+A working personal project under active development. Deployment notes: `deploy/vercel/RUNBOOK.md`. Product requirements: `JARVIS_v3_PRD.md`.

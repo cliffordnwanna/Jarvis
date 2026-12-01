@@ -29,7 +29,7 @@ from backend.memory.memory_files import (
 @tool
 def read_memory_file_tool(slug: str, category: str, user_id: Annotated[str, InjectedState("user_id")]) -> str:
     """
-    Read a specific memory file to answer a personal question about Clifford.
+    Read a specific memory file to answer a personal question about the user.
 
     Use this when:
     - User asks about current employer, location, projects, goals, preferences
@@ -38,7 +38,7 @@ def read_memory_file_tool(slug: str, category: str, user_id: Annotated[str, Inje
 
     Common slugs:
     - employment (category: employment) -- current and past employers
-    - location (category: location) -- where Clifford lives
+    - location (category: location) -- where the user lives
     - migration (category: goals) -- Australia migration plans
     - Any project name as slug (category: projects)
     - Any person's name as slug (category: people)
@@ -61,10 +61,10 @@ def update_memory_file_tool(
     new_line: str,
 ) -> str:
     """
-    Update a specific fact in a memory file when Clifford states a change.
+    Update a specific fact in a memory file when the user states a change.
 
     Use this ONLY when:
-    - Clifford explicitly states a fact has changed ("I now work at...",
+    - the user explicitly states a fact has changed ("I now work at...",
       "I've moved to...", "I left...", "I changed my mind about...")
     - You have read the file and identified the exact line to update
     - The new_line preserves history ("previously: X" or "[from: date]")
@@ -77,7 +77,7 @@ def update_memory_file_tool(
     old_line: exact text of the line being replaced (must match exactly)
     new_line: replacement text, preserving old value in brackets
               e.g. "- [stated, Oct 2026] Now works at Google as AI Engineer
-                    [previously: Wema Bank, Mar 2025]"
+                    [previously: Acme Corp, Mar 2025]"
     """
     return update_memory_file(
         user_id=user_id, slug=slug, category=category,
@@ -93,10 +93,10 @@ def append_to_memory_file_tool(
     user_id: Annotated[str, InjectedState("user_id")],
 ) -> str:
     """
-    Append a new fact to a memory file when Clifford states something new.
+    Append a new fact to a memory file when the user states something new.
 
     Use this when:
-    - Clifford shares a new fact that doesn't conflict with existing ones
+    - the user shares a new fact that doesn't conflict with existing ones
     - Adding a new project, goal, preference, or relationship detail
     - The fact is definitively stated (not speculative)
 
@@ -125,7 +125,7 @@ def create_memory_file_tool(
                       people, identity, facts
 
     Use this when:
-    - Clifford mentions a new project not yet in the memory index
+    - the user mentions a new project not yet in the memory index
     - A new person is introduced who will be relevant across sessions
     - A new goal or major life area emerges
 

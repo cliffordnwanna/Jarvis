@@ -1,34 +1,53 @@
 """Pronunciation respelling applied to the text just before text-to-speech (worker only; display text is unchanged).
 
-Off by default. VOICE_PRONUNCIATION = off | joined | syllables
-  joined     "Obiageli" -> "Obeeahgelee"        (single words; TTS reads them as one token)
-  syllables  "Obiageli" -> "Oh-bee-ah-geh-lee"  (hyphenated; may add tiny pauses)
-The respellings are UNVERIFIED by ear: they exist to be compared in listening samples. Pick one (or reject both) before enabling.
+Off by default. VOICE_PRONUNCIATION = off | joined | syllables chooses which respelling set to use.
+The words themselves are NOT in the source: they are personal (names of people in the user's life), so they come from configuration:
+
+  VOICE_PRONUNCIATIONS_JSON   a JSON object, or
+  VOICE_PRONUNCIATIONS_FILE   path to a JSON file, shaped like
+      {"joined":    {"Name": "Respelled", ...},
+       "syllables": {"Name": "Re-spell-ed", ...}}
+
+With neither set, enabling the filter changes nothing. See docs/PRONUNCIATION.md for the format and an example with made-up names.
 Names are listed one word at a time so a name split across streamed text chunks is still handled.
 """
+import json
+import logging
 import os
 import re
 from typing import AsyncIterable
 
-PRONUNCIATIONS = {
-    "joined": {
-        "Obiageli": "Obeeahgelee", "Nwanna": "Wahnah", "Ezekwe": "Ezekway", "Nnenna": "Nenah",
-        "Uju": "Oojoo", "Nnamdi": "Namdee", "Azikiwe": "Azeekiway",
-    },
-    "syllables": {
-        "Obiageli": "Oh-bee-ah-geh-lee", "Nwanna": "Nwah-nah", "Ezekwe": "Eh-zeh-kweh", "Nnenna": "Neh-nah",
-        "Uju": "Oo-joo", "Nnamdi": "Nahm-dee", "Azikiwe": "Ah-zee-kee-weh",
-    },
-}
+logger = logging.getLogger(__name__)
+VARIANTS = ("joined", "syllables")
+
+
+def load_mappings() -> dict:
+    """The configured respelling sets: {"joined": {...}, "syllables": {...}}. Missing or malformed config = no respelling, never an error."""
+    raw = os.getenv("VOICE_PRONUNCIATIONS_JSON", "").strip()
+    path = os.getenv("VOICE_PRONUNCIATIONS_FILE", "").strip()
+    try:
+        if raw:
+            data = json.loads(raw)
+        elif path:
+            with open(path, encoding="utf-8-sig") as handle:
+                data = json.load(handle)
+        else:
+            return {}
+    except (OSError, ValueError) as exc:
+        logger.error("pronunciation config unreadable (%s); respelling disabled", type(exc).__name__)
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {name: {str(k): str(v) for k, v in data[name].items()} for name in VARIANTS if isinstance(data.get(name), dict)}
 
 
 def variant() -> str:
     value = os.getenv("VOICE_PRONUNCIATION", "off").strip().lower()
-    return value if value in PRONUNCIATIONS else "off"
+    return value if value in VARIANTS else "off"
 
 
 def respell(text: str, mapping: dict) -> str:
-    """Replace whole words only (so 'Nwanna' inside another word is untouched); possessives like Nwanna's keep their 's."""
+    """Replace whole words only (so a name inside another word is untouched); possessives keep their 's."""
     for name, spoken in mapping.items():
         text = re.sub(rf"\b{re.escape(name)}\b", spoken, text)
     return text
@@ -49,7 +68,10 @@ def make_transform(mapping: dict):
 
 
 def tts_text_transforms():
-    """Value for AgentSession(tts_text_transforms=...): the SDK defaults plus the respeller when enabled; the SDK defaults alone when off."""
+    """Value for AgentSession(tts_text_transforms=...): the SDK defaults plus the respeller when enabled AND configured; the SDK defaults alone otherwise."""
     base = ["filter_markdown", "filter_emoji"]
     chosen = variant()
-    return base if chosen == "off" else base + [make_transform(PRONUNCIATIONS[chosen])]
+    if chosen == "off":
+        return base
+    mapping = load_mappings().get(chosen)
+    return base + [make_transform(mapping)] if mapping else base
