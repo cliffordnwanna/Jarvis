@@ -1,0 +1,110 @@
+'use client'
+
+import { useEffect, useRef, useState } from 'react'
+import { Cloud, CloudFog, CloudLightning, CloudMoon, CloudRain, CloudSnow, CloudSun, Droplets, MapPin, Moon, Sun, Wind, X } from 'lucide-react'
+import type { WorldState } from '@/types'
+import { fullLocation, shortLocation, weatherKind, type WeatherKind } from '@/lib/home-ui'
+
+interface Props {
+  worldState: WorldState
+  currentTime: string
+  syncStatus: 'idle' | 'working' | 'done' | 'failed'
+  onSync: () => void
+}
+
+const ICONS: Record<WeatherKind, typeof Sun> = {
+  storm: CloudLightning, rain: CloudRain, snow: CloudSnow, fog: CloudFog,
+  'partly-day': CloudSun, 'partly-night': CloudMoon, cloud: Cloud, night: Moon, sun: Sun,
+}
+
+// One row that never scrolls sideways: a short place name, the weather and the temperature, and the clock. The detail
+// (full place, rain chance, UV, humidity, wind, tomorrow, Update my location) is behind a tap, in a sheet.
+export function StatusBar({ worldState, currentTime, syncStatus, onSync }: Props) {
+  const [open, setOpen] = useState(false)
+  const opener = useRef<HTMLButtonElement>(null)
+  const weather = worldState.environment?.weather
+  const loc = worldState.location
+  const Icon = ICONS[weatherKind(weather?.condition, weather?.is_day, weather?.precipitation_mm)]
+  const temp = typeof weather?.temp_c === 'number' ? `${Math.round(weather.temp_c)}°C` : ''
+  const rain1h = weather?.forecast_1h_rain_prob || 0
+  const raining = (weather?.precipitation_mm || 0) > 0.1
+
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(false); opener.current?.focus() } }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open])
+
+  const syncLabel = syncStatus === 'working' ? 'Locating…' : syncStatus === 'done' ? 'Updated ✓' : syncStatus === 'failed' ? 'Failed' : 'Update my location'
+
+  return (
+    <>
+      <button
+        ref={opener}
+        onClick={() => setOpen(true)}
+        aria-haspopup="dialog"
+        aria-label="Location and conditions"
+        className="flex h-11 w-full shrink-0 items-center gap-3 border-b border-white/5 bg-gray-950/80 px-3 text-xs text-gray-300 pl-[max(12px,env(safe-area-inset-left))] pr-[max(12px,env(safe-area-inset-right))]"
+      >
+        <span className="flex min-w-0 items-center gap-1.5">
+          <MapPin size={14} className="shrink-0 text-blue-400" aria-hidden="true" />
+          <span className="truncate">{shortLocation(loc)}</span>
+        </span>
+        {temp && (
+          <span className="flex shrink-0 items-center gap-1.5">
+            <Icon size={14} className="text-gray-400" aria-hidden="true" />
+            <span>{temp}</span>
+          </span>
+        )}
+        {raining && <span className="shrink-0 text-blue-400">Raining now</span>}
+        {!raining && rain1h > 0.4 && <span className="shrink-0 text-blue-400">{Math.round(rain1h * 100)}% rain soon</span>}
+        {currentTime && <span className="ml-auto shrink-0 tabular-nums text-gray-400">{currentTime}</span>}
+      </button>
+
+      {open && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center md:items-center" role="presentation">
+          <div className="absolute inset-0 bg-black/60" onClick={() => { setOpen(false); opener.current?.focus() }} />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Location and conditions"
+            className="relative w-full max-w-md rounded-t-2xl border border-jarvis-border bg-jarvis-surface p-4 pb-[max(16px,env(safe-area-inset-bottom))] md:rounded-2xl"
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <p className="flex items-center gap-2 text-sm font-medium"><MapPin size={16} className="text-blue-400" aria-hidden="true" />{fullLocation(loc)}</p>
+              <button onClick={() => { setOpen(false); opener.current?.focus() }} className="flex h-11 min-w-[44px] items-center justify-center rounded-lg text-jarvis-muted hover:text-jarvis-text" aria-label="Close">
+                <X size={18} />
+              </button>
+            </div>
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+              {weather?.description || weather?.condition ? <Row label="Now" value={`${temp ? temp + ', ' : ''}${(weather?.description || weather?.condition || '').replace(/_/g, ' ')}`} /> : null}
+              {rain1h > 0 && <Row label="Rain in the next hour" value={`${Math.round(rain1h * 100)}%`} />}
+              {(weather?.uv_index ?? 0) > 0 && <Row label="UV index" value={String(weather?.uv_index)} />}
+              {typeof weather?.humidity_pct === 'number' && <Row label="Humidity" value={`${weather.humidity_pct}%`} icon={<Droplets size={14} aria-hidden="true" />} />}
+              {typeof weather?.wind_speed_kmh === 'number' && <Row label="Wind" value={`${weather.wind_speed_kmh} km/h`} icon={<Wind size={14} aria-hidden="true" />} />}
+              {weather?.tomorrow_max_c ? <Row label="Tomorrow" value={`up to ${weather.tomorrow_max_c}°C`} /> : null}
+            </dl>
+            <button
+              onClick={onSync}
+              disabled={syncStatus === 'working'}
+              className="mt-4 flex h-11 w-full items-center justify-center rounded-xl bg-blue-900/40 px-3 text-sm text-blue-300 transition-colors hover:bg-blue-800/60 disabled:opacity-60"
+              aria-label="Update my location"
+            >
+              <span aria-live="polite">{syncLabel}</span>
+            </button>
+          </div>
+        </div>
+      )}
+    </>
+  )
+}
+
+function Row({ label, value, icon }: { label: string; value: string; icon?: React.ReactNode }) {
+  return (
+    <>
+      <dt className="flex items-center gap-1.5 text-jarvis-muted">{icon}{label}</dt>
+      <dd className="text-right text-jarvis-text">{value}</dd>
+    </>
+  )
+}

@@ -11,11 +11,12 @@ interface Props {
   onText: (text: string) => void
   onError: (message: string) => void
   disabled?: boolean
+  inline?: boolean   // drawn inside the message box instead of as its own filled button
 }
 
 // Tap to record, tap to stop. Nothing is recorded until the user taps, the microphone is released on stop / tab hidden / unmount,
 // and the audio is only kept in memory long enough to upload it.
-export function DictationButton({ getToken, onText, onError, disabled }: Props) {
+export function DictationButton({ getToken, onText, onError, disabled, inline }: Props) {
   const [phase, setPhase] = useState<DictationPhase>('idle')
   const [elapsed, setElapsed] = useState(0)
   const controller = useRef<Dictation | null>(null)
@@ -93,7 +94,9 @@ export function DictationButton({ getToken, onText, onError, disabled }: Props) 
       aria-label={recording ? 'Stop recording' : busy ? 'Transcribing' : 'Dictate a message'}
       title={recording ? 'Tap to stop' : 'Dictate (tap, speak, tap)'}
       className={`h-11 min-w-[44px] justify-center px-2 rounded-xl transition-colors shrink-0 flex items-center gap-1.5 disabled:opacity-40 ${
-        recording ? 'bg-red-600 text-white animate-pulse' : 'bg-jarvis-border hover:bg-jarvis-accent/20 text-jarvis-muted hover:text-jarvis-accent'
+        recording ? 'bg-red-600 text-white animate-pulse'
+          : inline ? 'text-jarvis-muted hover:text-jarvis-accent'                     // sits inside the text box: no fill of its own
+          : 'bg-jarvis-border hover:bg-jarvis-accent/20 text-jarvis-muted hover:text-jarvis-accent'
       }`}
     >
       {busy ? <Loader2 size={18} className="animate-spin" /> : recording ? <Square size={16} /> : <Mic size={18} />}

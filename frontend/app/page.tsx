@@ -12,8 +12,11 @@ import { AccountScope, restoreAccountThread, threadStorageKey } from '@/lib/acco
 import type { AccountSnapshot } from '@/lib/account-session'
 import type { Session } from '@supabase/supabase-js'
 import type { Nudge, WorldState, Message } from '@/types'
-import { Send, Mic, Bell, Plus, MessageSquare, Radio, Square } from 'lucide-react'
-import { DictationButton } from '@/components/DictationButton'
+import { AppHeader } from '@/components/AppHeader'
+import { StatusBar } from '@/components/StatusBar'
+import { Composer } from '@/components/Composer'
+import { CopyButton } from '@/components/CopyButton'
+import { viewportBox } from '@/lib/home-ui'
 import { ReadAloudButton } from '@/components/ReadAloudButton'
 import { flagOn } from '@/lib/dictation'
 
@@ -66,7 +69,6 @@ export default function HomePage() {
     userLng?: number
     msgIndex: number
   } | null>(null)
-  const [currentTime, setCurrentTime] = useState<string>('')
   const [contextReady, setContextReady] = useState(false)
   const [userName, setUserName] = useState<string>('')
   const [threadId, setThreadId] = useState<string | null>(null)
@@ -435,24 +437,49 @@ export default function HomePage() {
     )
   }, [])
 
+  // Keep the end of the conversation in view. Runs after layout (the reply's action row is part of the height), jumps straight there
+  // when a whole history loads, and only animates for one new message at a time. block:'end' aligns the bottom edge, so the last
+  // reply and its actions end above the composer.
+  const shownCount = useRef(0)
+  const listRef = useRef<HTMLDivElement>(null)
+  const stickToBottom = useRef(true)        // false once the user scrolls up to read; true again when they return to the end
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    const last = messages[messages.length - 1]
+    const jump = Math.abs(messages.length - shownCount.current) > 1
+    shownCount.current = messages.length
+    if (!jump && !stickToBottom.current && last?.role !== 'user') return     // do not yank a reader back down while a reply streams
+    stickToBottom.current = true
+    const id = requestAnimationFrame(() => {
+      messagesEndRef.current?.scrollIntoView({ behavior: jump ? 'auto' : 'smooth', block: 'end' })
+    })
+    return () => cancelAnimationFrame(id)
   }, [messages])
+
+  // The list changes size without a new message: the status row appears after the world state loads, the keyboard opens, the phone
+  // rotates. Without this the last reply slid under the composer. While the user is at the end, stay at the end.
+  useEffect(() => {
+    const el = listRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => { if (stickToBottom.current) el.scrollTop = el.scrollHeight })
+    ro.observe(el)
+    if (el.firstElementChild) ro.observe(el.firstElementChild)
+    return () => ro.disconnect()
+  }, [voiceActive, threadId])
 
   // The user's own timezone: from the world state when known, else the browser's. (This was hardcoded to one city.)
   const userTz = worldState?.temporal?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 
+  // The clock is formatted while rendering, from a ticking "now", so a timezone change shows at once (storing the formatted text in state
+  // showed the old timezone's time for up to a second after the world state arrived). Empty until mounted, to match the server render.
+  const [now, setNow] = useState<Date | null>(null)
   useEffect(() => {
-    const updateClock = () => {
-      setCurrentTime(new Date().toLocaleTimeString('en-US', {
-        hour: '2-digit', minute: '2-digit', hour12: true,
-        timeZone: userTz,
-      }))
-    }
-    updateClock()
-    const interval = setInterval(updateClock, 1000)
+    setNow(new Date())
+    const interval = setInterval(() => setNow(new Date()), 1000)
     return () => clearInterval(interval)
-  }, [userTz])
+  }, [])
+  const currentTime = now
+    ? now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: userTz })
+    : ''
 
   useEffect(() => {
     const update = () => setOnline(navigator.onLine)
@@ -654,61 +681,36 @@ export default function HomePage() {
     }
   }
 
-  const weather = worldState?.environment?.weather
-  const location = worldState?.location
-  const temporal = worldState?.temporal
   const renderedOwner = accountScope.current.snapshot()
 
+  // iOS shrinks the VISUAL viewport (not the layout viewport) when the keyboard opens, which left the composer and the last reply
+  // behind the keyboard. While the keyboard is up the app follows the visual viewport; otherwise CSS (fixed, inset 0) decides.
+  const [vvBox, setVvBox] = useState<{ height: number; top: number } | null>(null)
+  useEffect(() => {
+    const vv = window.visualViewport
+    if (!vv) return
+    const update = () => setVvBox(viewportBox(vv, window.innerHeight))
+    update()
+    vv.addEventListener('resize', update)
+    vv.addEventListener('scroll', update)
+    return () => { vv.removeEventListener('resize', update); vv.removeEventListener('scroll', update) }
+  }, [])
+
   return (
-    <div className="flex flex-col bg-jarvis-bg text-jarvis-text overflow-hidden" style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0 }}>
+    <div
+      className="flex flex-col bg-jarvis-bg text-jarvis-text overflow-hidden"
+      style={vvBox
+        ? { position: 'fixed', top: vvBox.top, left: 0, right: 0, height: vvBox.height }
+        : { position: 'fixed', top: 0, left: 0, right: 0, bottom: 0 }}
+    >
 
       {/* Header */}
-      <header className="flex items-center justify-between px-2 py-1 border-b border-jarvis-border bg-jarvis-surface shrink-0">
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setSidebarOpen(!sidebarOpen)}
-            className="flex h-11 min-w-[44px] items-center justify-center rounded bg-jarvis-border hover:bg-jarvis-accent/20 transition-colors text-jarvis-muted"
-            aria-label="Conversations and settings"
-            title="Conversations and settings"
-          >
-            <MessageSquare size={18} />
-          </button>
-          <span className="text-base font-semibold tracking-tight">JARVIS</span>
-        </div>
-        <div className="flex items-center gap-1.5 text-xs text-jarvis-muted">
-          <button
-            onClick={startNewConversation}
-            className="flex h-11 min-w-[44px] items-center justify-center gap-1 rounded px-3 bg-jarvis-border hover:bg-jarvis-accent/20 transition-colors"
-            title="New chat"
-          >
-            <Plus size={14} /> New
-          </button>
-          <button
-            onClick={syncLocation}
-            disabled={syncStatus === 'working'}
-            className="flex h-11 min-w-[44px] items-center justify-center rounded px-3 bg-blue-900/40 hover:bg-blue-800/60 text-blue-300 transition-colors disabled:opacity-60"
-            aria-label="Update my location"
-            title="Update my location"
-          >
-            <span aria-live="polite">
-              {syncStatus === 'working' ? 'Locating…' : syncStatus === 'done' ? 'Updated ✓' : syncStatus === 'failed' ? 'Failed' : '⌖ Locate'}
-            </span>
-          </button>
-          <button
-            onClick={() => setPanelOpen(!panelOpen)}
-            className="relative flex h-11 min-w-[44px] items-center justify-center rounded bg-jarvis-border hover:bg-jarvis-accent/20 transition-colors"
-            aria-label={nudges.length > 0 ? `Nudges (${nudges.length})` : 'Nudges'}
-            title="Nudges"
-          >
-            <Bell size={18} />
-            {nudges.length > 0 && (
-              <span aria-hidden="true" className="absolute right-0.5 top-0.5 bg-red-500 text-white text-xs rounded-full w-4 h-4 flex items-center justify-center leading-none">
-                {nudges.length}
-              </span>
-            )}
-          </button>
-        </div>
-      </header>
+      <AppHeader
+        onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
+        onNewChat={startNewConversation}
+        onToggleNudges={() => setPanelOpen(!panelOpen)}
+        nudgeCount={nudges.length}
+      />
 
       {!online && (
         <p role="status" className="px-3 py-2 text-sm text-yellow-300 bg-yellow-900/30 border-b border-yellow-700/30 shrink-0">
@@ -737,89 +739,8 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* Rich context bar */}
-      {worldState && (() => {
-        const wb = worldState.environment?.weather
-        const tmp = worldState.temporal
-        const loc = worldState.location
-
-        const getWeatherIcon = () => {
-          const cond = wb?.condition || ''
-          const isDay = wb?.is_day ?? true
-          const precip = wb?.precipitation_mm || 0
-          if (precip > 0.1 || cond.includes('rain') || cond.includes('drizzle')) return '🌧'
-          if (cond.includes('thunder')) return '⛈'
-          if (cond.includes('snow')) return '❄'
-          if (cond.includes('fog') || cond.includes('mist')) return '🌫'
-          if (cond.includes('partly_cloudy') || (cond.includes('cloud') && cond.includes('partly'))) return isDay ? '⛅' : '🌙'
-          if (cond.includes('cloud') || cond.includes('overcast')) return '☁'
-          if (!isDay) return '🌙'
-          if (cond.includes('clear') || cond.includes('sunny')) return '☀'
-          return isDay ? '🌤' : '🌙'
-        }
-
-        const rain1h = wb?.forecast_1h_rain_prob || 0
-        const isRaining = (wb?.precipitation_mm || 0) > 0.1
-        const district = loc?.district
-        const city = loc?.city
-        const locationStr = district && district !== city
-          ? `${district}, ${city}`
-          : city || 'Locating...'
-
-        return (
-          <div className="flex items-center gap-0 text-xs overflow-x-auto whitespace-nowrap border-b border-white/5 bg-gray-950/80 backdrop-blur-sm shrink-0">
-            <div className="flex items-center gap-1 px-3 py-2 border-r border-white/5">
-              <span className="text-blue-400">📍</span>
-              <span className="text-gray-300">{locationStr}</span>
-            </div>
-            <div className="flex items-center gap-1 px-3 py-2 border-r border-white/5">
-              <span>{getWeatherIcon()}</span>
-              <span className="text-gray-300">{wb?.temp_c}°C</span>
-            </div>
-            {!isRaining && rain1h > 0.4 && (
-              <div className="flex items-center gap-1 px-3 py-2 border-r border-white/5">
-                <span>🌧</span>
-                <span className="text-blue-400">{Math.round(rain1h * 100)}% soon</span>
-              </div>
-            )}
-            {isRaining && (
-              <div className="flex items-center gap-1 px-3 py-2 border-r border-white/5">
-                <span>🌧</span>
-                <span className="text-blue-400">Raining now</span>
-              </div>
-            )}
-            {(wb?.uv_index ?? 0) >= 6 && wb?.is_day && (
-              <div className="flex items-center gap-1 px-3 py-2 border-r border-white/5">
-                <span>🕶</span>
-                <span className="text-yellow-400">UV {wb.uv_index}</span>
-              </div>
-            )}
-            {(wb?.humidity_pct ?? 0) >= 75 && (
-              <div className="flex items-center gap-1 px-3 py-2 border-r border-white/5">
-                <span>💧</span>
-                <span className="text-gray-400">{wb?.humidity_pct}%</span>
-              </div>
-            )}
-            {(wb?.wind_speed_kmh ?? 0) >= 20 && (
-              <div className="flex items-center gap-1 px-3 py-2 border-r border-white/5">
-                <span>💨</span>
-                <span className="text-gray-400">{wb?.wind_speed_kmh} km/h</span>
-              </div>
-            )}
-            {wb?.tomorrow_max_c && (
-              <div className="flex items-center gap-1 px-3 py-2 border-r border-white/5">
-                <span>🌤</span>
-                <span className="text-gray-400">Tomorrow {wb.tomorrow_max_c}°C</span>
-              </div>
-            )}
-            {currentTime && (
-              <div className="flex items-center gap-1 px-3 py-2 ml-auto">
-                <span className="text-gray-400 text-xs">{currentTime}</span>
-              </div>
-            )}
-          </div>
-        )
-      })()}
+      {/* Location, weather and time: one row that does not scroll sideways; details in a sheet */}
+      {worldState && <StatusBar worldState={worldState} currentTime={currentTime} syncStatus={syncStatus} onSync={syncLocation} />}
 
       {/* Chat or Voice */}
       <div className="flex-1 overflow-hidden flex flex-col min-h-0">
@@ -859,7 +780,11 @@ export default function HomePage() {
         ) : (
           <>
             {/* Messages */}
-            <div className="flex-1 overflow-y-auto px-3 py-4">
+            <div
+              ref={listRef}
+              onScroll={e => { const el = e.currentTarget; stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120 }}
+              className="flex-1 overflow-y-auto px-3 py-4"
+            >
               <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col space-y-3">
               {messages.length === 0 && (
                 <div className="flex flex-1 flex-col items-center justify-center text-center gap-3 px-4">
@@ -886,8 +811,11 @@ export default function HomePage() {
                     }`}>
                       {displayContent || (streaming && i === messages.length - 1 ? '▋' : '')}
                     </div>
-                    {READ_ALOUD && msg.role === 'assistant' && displayContent && !(streaming && i === messages.length - 1) && (
-                      <ReadAloudButton text={msg.content} getToken={getToken} onError={setRequestError} />
+                    {msg.role === 'assistant' && displayContent && !(streaming && i === messages.length - 1) && (
+                      <div className="-ml-3 flex items-center">
+                        <CopyButton text={displayContent} onError={setRequestError} />
+                        {READ_ALOUD && <ReadAloudButton text={msg.content} getToken={getToken} onError={setRequestError} />}
+                      </div>
                     )}
                     {activeTimer && activeTimer.msgIndex === i && (
                       <InlineTimer
@@ -914,68 +842,27 @@ export default function HomePage() {
             </div>
 
             {/* Input */}
-            <div className="shrink-0 px-3 pt-2 pb-[max(8px,env(safe-area-inset-bottom))] border-t border-jarvis-border bg-jarvis-surface">
-              <div className="mx-auto flex w-full max-w-3xl items-end gap-1.5">
-                <textarea
-                  value={input}
-                  onChange={e => setInput(e.target.value)}
-                  onKeyDown={handleKeyDown}
-                  placeholder="Message JARVIS..."
-                  rows={1}
-                  aria-label="Message JARVIS"
-                  className="flex-1 min-w-0 min-h-[44px] resize-none bg-jarvis-bg border border-jarvis-border rounded-xl px-3 py-2.5 text-sm text-jarvis-text placeholder:text-jarvis-muted focus:outline-none focus:border-jarvis-accent transition-colors"
-                  style={{ maxHeight: '100px' }}
-                />
-                {userToken && DICTATION && (
-                  <>
-                    <DictationButton
-                      getToken={getToken}
-                      disabled={!threadId}
-                      onError={setRequestError}
-                      onText={text => {
-                        setRequestError(null)
-                        // Review first by default; "send immediately" sends it, unless a reply is still streaming.
-                        if (sendDictated && !streaming) void sendMessage(text)
-                        else setInput(prev => (prev.trim() ? `${prev.trimEnd()} ${text}` : text))
-                      }}
-                    />
-                    <button
-                      onClick={() => setVoiceActive(true)}
-                      className="flex h-11 min-w-[44px] items-center justify-center gap-1.5 rounded-xl px-3 bg-jarvis-border hover:bg-jarvis-accent/20 transition-colors text-jarvis-muted hover:text-jarvis-accent shrink-0"
-                      aria-label="Open live voice conversation"
-                      title="Open live voice conversation"
-                    >
-                      <Radio size={16} />
-                      <span className="text-xs">Live</span>
-                    </button>
-                  </>
-                )}
-                {userToken && !DICTATION && (
-                  <button
-                    onClick={() => setVoiceActive(true)}
-                    className="flex h-11 min-w-[44px] items-center justify-center rounded-xl bg-jarvis-border hover:bg-jarvis-accent/20 transition-colors text-jarvis-muted hover:text-jarvis-accent shrink-0"
-                    aria-label="Voice mode"
-                    title="Voice mode"
-                  >
-                    <Mic size={18} />
-                  </button>
-                )}
-                <button
-                  onClick={() => (streaming ? stopStreaming() : void sendMessage())}
-                  disabled={!streaming && (!input.trim() || !userToken || !threadId)}
-                  aria-label={streaming ? 'Stop generating' : 'Send message'}
-                  title={streaming ? 'Stop generating' : 'Send message'}
-                  className="flex h-11 min-w-[44px] items-center justify-center rounded-xl bg-jarvis-accent hover:bg-jarvis-accent/80 disabled:opacity-40 disabled:cursor-not-allowed transition-colors text-white shrink-0"
-                >
-                  {streaming ? <Square size={16} /> : <Send size={18} />}
-                </button>
-              </div>
-              {authChecked && !userToken && (
-                <p className="text-xs text-jarvis-muted mt-1 text-center">
-                  <a href="/login" className="text-jarvis-accent hover:underline">Sign in</a> to chat
-                </p>
-              )}
-            </div>
+            <Composer
+              input={input}
+              onInputChange={setInput}
+              onKeyDown={handleKeyDown}
+              onSend={() => void sendMessage()}
+              onStop={stopStreaming}
+              onOpenLive={() => setVoiceActive(true)}
+              streaming={streaming}
+              signedIn={!!userToken && !!threadId}
+              showSignInHint={authChecked && !userToken}
+              dictation={DICTATION}
+              dictationDisabled={!threadId}
+              getToken={getToken}
+              onError={setRequestError}
+              onDictated={text => {
+                setRequestError(null)
+                // Review first by default; "send immediately" sends it, unless a reply is still streaming.
+                if (sendDictated && !streaming) void sendMessage(text)
+                else setInput(prev => (prev.trim() ? `${prev.trimEnd()} ${text}` : text))
+              }}
+            />
           </>
         )}
       </div>

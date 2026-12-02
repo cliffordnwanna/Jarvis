@@ -13,7 +13,7 @@ function session(userId) {
     user: { id: userId, aud: 'authenticated', email: 'synthetic@example.invalid', app_metadata: {}, user_metadata: {} } }
 }
 
-async function setup(page, { agent, timezone = 'Europe/Paris', signedIn = true } = {}) {
+async function setup(page, { agent, timezone = 'Europe/Paris', signedIn = true, messages = [{ role: 'assistant', content: 'Welcome back.' }] } = {}) {
   const seen = { agent: 0, contextUpdates: 0 }
   await page.addInitScript(({ key, initial, A, aThread, signedIn }) => {
     if (signedIn) {
@@ -33,7 +33,7 @@ async function setup(page, { agent, timezone = 'Europe/Paris', signedIn = true }
     if (p === '/users/profile') return json({ display_name: 'Test User' })
     if (p === '/conversations') return json([{ id: aThread, title: 'Thread A', created_at: '2026-12-01T00:00:00Z', last_message_at: '2026-12-01T00:00:00Z' }])
     if (p === `/conversations/${aThread}`) return json({ id: aThread })
-    if (p === `/conversations/${aThread}/messages`) return json({ messages: [{ role: 'assistant', content: 'Welcome back.' }] })
+    if (p === `/conversations/${aThread}/messages`) return json({ messages })
     if (p === '/context/update') { seen.contextUpdates++; return json({ status: 'ok' }) }
     if (p === '/world-state') return json({ temporal: { timezone, time_of_day: 'afternoon' }, location: { city: 'Exampleton' }, environment: { weather: { temp_c: 24, condition: 'Clouds' } } })
     if (p === '/nudges') return json([])
@@ -41,7 +41,7 @@ async function setup(page, { agent, timezone = 'Europe/Paris', signedIn = true }
     return json({})
   })
   await page.goto('/')
-  if (signedIn) await expect(page.getByText('Welcome back.')).toBeVisible()
+  if (signedIn) await expect(page.getByText(messages[messages.length - 1].content.slice(0, 20)).first()).toBeVisible()
   return seen
 }
 
@@ -114,12 +114,59 @@ test.describe('phone viewport', () => {
     await expect(page.getByRole('status').filter({ hasText: "You're offline" })).toHaveCount(0)
   })
 
-  test('Locate gives visible feedback', async ({ page, context }) => {
+  test('Update my location (in the status sheet) gives visible feedback', async ({ page, context }) => {
     await context.grantPermissions(['geolocation'])
     await context.setGeolocation({ latitude: 10, longitude: 20 })
     await setup(page)
+    await page.getByRole('button', { name: 'Location and conditions' }).click()
+    await expect(page.getByRole('dialog', { name: 'Location and conditions' })).toBeVisible()
     await page.getByRole('button', { name: 'Update my location' }).click()
     await expect(page.getByRole('button', { name: 'Update my location' })).toContainText('Updated')
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+  })
+
+  test('the status row is one line that does not scroll sideways, and the header is not crowded', async ({ page }) => {
+    await setup(page)
+    const row = page.getByRole('button', { name: 'Location and conditions' })
+    await expect(row).toContainText('Exampleton')
+    expect(await row.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    const box = await row.boundingBox()
+    expect(box.height).toBeLessThan(60)                                   // one row, not a wrapped block
+    const header = await page.locator('header').boundingBox()
+    expect(header.height).toBeLessThan(64)
+    await expect(page.locator('header').getByRole('button')).toHaveCount(3)  // history, New, notifications (Locate moved into the status sheet)
+  })
+
+  test('the composer has one action button: Live when empty, Send when typing', async ({ page }) => {
+    await setup(page)
+    await expect(page.getByRole('button', { name: 'Open live voice conversation' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Send message' })).toHaveCount(0)
+    await page.locator('textarea').fill('hello')
+    await expect(page.getByRole('button', { name: 'Send message' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Open live voice conversation' })).toHaveCount(0)
+    await page.locator('textarea').fill('')
+    await expect(page.getByRole('button', { name: 'Open live voice conversation' })).toBeVisible()
+  })
+
+  test('with a long conversation the last reply ends above the composer, not under it', async ({ page }) => {
+    const messages = Array.from({ length: 24 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `Message number ${i} with some words to fill the line and wrap on a phone screen.` }))
+    messages.push({ role: 'assistant', content: 'Your work address is 54 Marina, Lagos.' })
+    await setup(page, { messages })
+    await page.waitForTimeout(1500)                                        // the list scrolls to the end smoothly
+    const last = await page.getByText('Your work address is 54 Marina, Lagos.').boundingBox()
+    const actions = await page.getByRole('button', { name: 'Copy this reply' }).last().boundingBox()   // the reply's action row sits below its bubble
+    const composer = await page.locator('textarea').boundingBox()
+    expect(last.y + last.height).toBeLessThanOrEqual(composer.y)
+    expect(actions.y + actions.height).toBeLessThanOrEqual(composer.y)
+  })
+
+  test('a reply can be copied', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await setup(page)
+    await page.getByRole('button', { name: 'Copy this reply' }).click()
+    await expect(page.getByRole('button', { name: 'Copied' })).toBeVisible()
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('Welcome back.')
   })
 })
 

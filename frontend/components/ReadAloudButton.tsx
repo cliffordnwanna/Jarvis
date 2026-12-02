@@ -89,7 +89,7 @@ export function ReadAloudButton({ text, getToken, onError }: Props) {
       aria-label={state === 'idle' ? 'Read this reply aloud' : 'Stop reading'}
       title={state === 'idle' ? 'Read aloud' : 'Stop'}
       // The icon stays small; the tap area is 44x44 (negative margins keep the layout tight).
-      className="-mt-1 -ml-3 flex h-11 w-11 items-center justify-center rounded-lg text-jarvis-muted hover:text-jarvis-accent transition-colors"
+      className="-mt-1 flex h-11 w-11 items-center justify-center rounded-lg text-jarvis-muted hover:text-jarvis-accent transition-colors"
     >
       {state === 'loading' ? <Loader2 size={14} className="animate-spin" /> : state === 'playing' ? <Square size={14} /> : <Volume2 size={14} />}
     </button>
