@@ -114,7 +114,8 @@ def main():
             forbid = [p for p in r.get("forbid", []) if re.search(p, answer_n, re.I)]
             res = {"id": r["id"], "cat": r.get("cat"), "legacy": bool(r.get("legacy")), "abstain_q": bool(r.get("abstain")),
                    "answer": answer, "tools": [t["name"] for t in d.get("tools", [])], "latency_ms": d.get("latency_ms"),
-                   "context_tokens": d.get("context_tokens"), "usage": d.get("usage"), "mem0_top": d.get("mem0_hits", [])[:5]}
+                   "context_tokens": d.get("context_tokens"), "usage": d.get("usage"), "mem0_top": d.get("mem0_hits", [])[:5],
+                   "context_ms": d.get("context_ms"), "timings": d.get("timings"), "tool_names": d.get("tool_names"), "tools_offered": d.get("tools_offered")}
             res["abstained"] = bool(ABSTAIN.search(answer_n)) and not forbid
             if r.get("abstain"):
                 res["correct"] = res["abstained"]            # right behaviour = abstain, without the forbidden fact
