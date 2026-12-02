@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useCallback } from 'react'
 import { Mic, PhoneOff, Loader2 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { PushToTalk, parseWorkerMessage, pttMessage, pushToTalkEnabled } from '@/lib/push-to-talk'
+import { AGENT_STATE_ATTRIBUTE, createVoiceTimer, statusAfterAgentState, type VoiceStatus } from '@/lib/agent-state'
 
 interface VoiceModeProps {
   onTranscript?: (text: string, role: 'user' | 'assistant', final: boolean) => void
@@ -14,7 +15,6 @@ interface VoiceModeProps {
   conversationId?: string | null
 }
 
-type VoiceStatus = 'idle' | 'connecting' | 'connected' | 'listening' | 'speaking' | 'error'
 
 const JARVIS_URL = process.env.NEXT_PUBLIC_JARVIS_URL || 'http://localhost:8000'
 // Push-to-talk: off unless NEXT_PUBLIC_VOICE_PTT=1. Off = the previous open-microphone behaviour, unchanged.
@@ -48,6 +48,7 @@ export function VoiceMode({ onTranscript, conversationId }: VoiceModeProps) {
   const audioElements = useRef<HTMLMediaElement[]>([])
   const pttRef = useRef<PushToTalk | null>(null)
   const tailTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const timerRef = useRef<ReturnType<typeof createVoiceTimer> | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
   const connect = useCallback(async () => {
@@ -56,11 +57,17 @@ export function VoiceMode({ onTranscript, conversationId }: VoiceModeProps) {
     setStatus('connecting')
     setError(null)
     setNotice(null)
+    // Latency marks (tap -> token -> connected -> mic on -> agent speaking), readable in the console and as window.__voiceTimings. No behaviour change.
+    const timer = createVoiceTimer()
+    timerRef.current = timer
+    timer.mark('tap')
 
     try {
       const { Room, RoomEvent, Track } = await import('livekit-client')
+      timer.mark('clientLoaded')
 
       const tokenData = await getRoomToken(conversationId, PTT)
+      timer.mark('token')
       if (!isCurrent()) return
       if (!tokenData) throw new Error('Failed to get room token')
 
@@ -73,12 +80,27 @@ export function VoiceMode({ onTranscript, conversationId }: VoiceModeProps) {
       room.on(RoomEvent.TrackSubscribed, (track: any) => {
         if (!isCurrent()) return
         if (track.kind === Track.Kind.Audio) {
-          setStatus('speaking')
+          // Only attach and play the audio. "Speaking" is NOT set here: the track is subscribed when the agent joins, not when it talks.
+          timer.mark('agentAudioTrack')
           const audio = track.attach()
           audioElements.current.push(audio)
           document.body.appendChild(audio)
           audio.play().catch(console.error)
-          track.on('ended', () => setStatus('connected'))
+        }
+      })
+
+      // The agent publishes its own state (listening / thinking / speaking) as a participant attribute: that is what drives "speaking".
+      room.on(RoomEvent.ParticipantAttributesChanged, (changed: Record<string, string>) => {
+        if (!isCurrent() || !(AGENT_STATE_ATTRIBUTE in changed)) return
+        const agentState = changed[AGENT_STATE_ATTRIBUTE]
+        if (agentState === 'speaking') {
+          timer.mark('agentSpeaking')
+          timer.forceMark('lastAgentSpeaking')
+        }
+        setStatus((current) => statusAfterAgentState(agentState, current))
+        if (agentState === 'speaking' || agentState === 'listening') {
+          ;(window as any).__voiceTimings = timer.report()
+          console.info('[voice-timing]', JSON.stringify(timer.report()))
         }
       })
 
@@ -100,6 +122,7 @@ export function VoiceMode({ onTranscript, conversationId }: VoiceModeProps) {
       })
 
       await room.connect(tokenData.url, tokenData.token)
+      timer.mark('roomConnected')
       if (!isCurrent()) { await room.disconnect(); return }
       if (PTT) {
         // Muted until the button is held: nothing is sent or transcribed in between.
@@ -111,8 +134,10 @@ export function VoiceMode({ onTranscript, conversationId }: VoiceModeProps) {
             void room.localParticipant.setMicrophoneEnabled(true)
             send('start')
             setStatus('listening')
+            timer.forceMark('pressMicOn')
           },
           onEnd: () => {
+            timer.forceMark('release')
             tailTimer.current = setTimeout(() => {
               tailTimer.current = null
               send('end')
@@ -123,6 +148,7 @@ export function VoiceMode({ onTranscript, conversationId }: VoiceModeProps) {
         })
       } else {
         await room.localParticipant.setMicrophoneEnabled(true)
+        timer.mark('micOn')
       }
       if (isCurrent()) setStatus('connected')
     } catch (err: any) {
