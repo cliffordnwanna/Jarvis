@@ -60,7 +60,19 @@ class EvalEndpointTests(unittest.IsolatedAsyncioTestCase):
         for t in prod:
             if t.name in eval_api.WRITE_TOOLS:                                            # a write tool never reaches the real implementation
                 self.assertIsNone(t.func)
-                self.assertEqual(await t.coroutine(), eval_api.DRY_RUN_REPLY)
+                self.assertEqual(await t.coroutine(), eval_api.DRY_RUN_REPLY)             # (create_reminder validates only when given arguments)
+
+    async def test_dry_run_reminder_runs_the_real_time_checks_and_confirms_like_production(self):
+        from datetime import datetime, timezone
+        from backend.tools import time_tools
+        stub = next(t for t in eval_api.production_tools() if t.name == "create_reminder")
+        now = datetime(2026, 12, 2, 17, 30, tzinfo=timezone.utc)
+        with patch.object(time_tools, "user_timezone", AsyncMock(return_value="Africa/Lagos")), patch.object(time_tools, "utc_now", return_value=now):
+            ok = await stub.coroutine(user_id="u", title="t", scheduled_at="2026-12-03T07:20:00+01:00", messages=None)
+            bad = await stub.coroutine(user_id="u", title="t", scheduled_at="2026-12-02T09:00:00", messages=None)
+        self.assertEqual(ok["status"], "reminder_created")
+        self.assertIn("Africa/Lagos", ok["scheduled_local"])
+        self.assertEqual(bad["status"], "error")
 
     async def test_happy_path_returns_answer_hits_and_tools_without_persisting(self):
         fake_ctx = SimpleNamespace(total_tokens=1234)

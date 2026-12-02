@@ -4,7 +4,7 @@ import os
 import re
 import json
 import logging
-from typing import Annotated
+from typing import Annotated, Optional
 from openai import AsyncOpenAI
 from langchain_core.tools import tool
 from langgraph.prebuilt import InjectedState
@@ -453,6 +453,7 @@ async def create_reminder(
     scheduled_at: str,
     person_name: str = None,
     event_type: str = "reminder",
+    messages: Annotated[Optional[list], InjectedState("messages")] = None,   # the turn so far (text agent only); hidden from the model
 ) -> dict:
     """
     Create a future reminder or event that will fire as a nudge.
@@ -464,14 +465,22 @@ async def create_reminder(
     - "Add X to my schedule"
     - Any request about a future action with a specific time
 
-    IMPORTANT: Use the exact ISO dates from the world context injected above.
-    Do NOT calculate dates yourself — use pre-computed values:
-    - "tomorrow at 9am"  → use TOMORROW_ISO + "T09:00:00"
-    - "next Monday at 3pm" → use NEXT_MONDAY_ISO + "T15:00:00"
+    scheduled_at: get it from time_math (pass its result_local_iso). Never work out a clock time or date yourself.
+    A time without a timezone offset is read as the USER'S OWN local time and stored correctly; the reply gives
+    scheduled_local (day, time and timezone): tell the user exactly that, so they can check it.
+    A time that has already passed is refused: read the error and fix the time.
 
     event_type options: reminder, task, call, meeting, follow_up, check_in
     person_name: optional — links reminder to a person in relationship memory
     """
+    from backend.tools import time_tools
+    # One shared check (also run by the eval's dry-run stub): timezone-correct parse, not in the past, and the write guard: in the text
+    # agent (which sees the turn's messages) a time that is written must have been computed this turn by time_math or plan_departure.
+    try:
+        moment_utc, zone_used, tz_assumed, scheduled_local = await time_tools.prepare_write_time(user_id, scheduled_at, messages)
+    except time_tools.TimeError as exc:
+        return {"status": "error", "detail": f"Reminder was not created: {exc}"}
+
     db = get_supabase()
 
     person_id = None
@@ -500,7 +509,7 @@ async def create_reminder(
         row = {
             "user_id": user_id,
             "title": title,
-            "scheduled_at": scheduled_at,
+            "scheduled_at": moment_utc.isoformat(),       # always an explicit UTC instant: never a bare local string the database could misread
             "event_type": event_type,
             "nudge_sent": False,
             "context": {"created_via": "agent"},
@@ -514,9 +523,13 @@ async def create_reminder(
         logger.error("Reminder write failed (%s)", type(e).__name__)
         return {"status": "error", "detail": "Reminder storage failed."}
 
-    return {
+    out = {
         "status": "reminder_created",
         "title": title,
-        "scheduled_at": scheduled_at,
+        "scheduled_local": scheduled_local,
+        "scheduled_at_utc": moment_utc.isoformat(),
         "person": person_name or "general",
     }
+    if tz_assumed:
+        out["timezone_note"] = "No timezone is saved for this user, so UTC was assumed. Say so and ask the user to confirm their timezone."
+    return out

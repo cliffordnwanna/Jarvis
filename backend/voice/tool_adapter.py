@@ -95,8 +95,10 @@ def _build_voice_tool(tool, authenticated_user_id: str) -> Callable:
     # stripped -- the LLM is never given the option to supply it.
     if tool.args_schema:
         full_schema = tool.args_schema.model_json_schema()
-        properties = {k: v for k, v in full_schema.get("properties", {}).items() if k != "user_id"}
-        required = [r for r in full_schema.get("required", []) if r != "user_id"]
+        # Graph-injected state (user_id, the turn's messages) is never something the voice model should be offered.
+        hidden = {"user_id", "messages"}
+        properties = {k: v for k, v in full_schema.get("properties", {}).items() if k not in hidden}
+        required = [r for r in full_schema.get("required", []) if r not in hidden]
     else:
         properties, required = {}, []
 

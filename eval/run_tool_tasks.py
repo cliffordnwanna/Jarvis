@@ -1,0 +1,218 @@
+"""Tool-task eval: can the agent ACHIEVE a goal with its tools? Scored mechanically from the tool log (which tool, which arguments, what it
+returned) and from numbers in the answer, never by judging the prose.
+
+The memory eval (run_eval.py) only asks "does it remember"; it cannot see a confident wrong answer to a task. This can: for example
+"be at work by 8:30 with a 10-minute buffer, set a reminder" is scored by recomputing the leave time from what the route tool returned.
+
+    python eval/run_tool_tasks.py --out <results dir> [--repeat 3] [--ids T1,T2] [--local | --base-url ...] [--secret-file ...]
+
+  --local  runs the agent in this process (real model, real read tools, write tools stubbed: nothing is written). Needs the repo .env.
+  default  asks the deployed eval endpoint (shape=production). Needs an API version that returns tool arguments.
+Tasks hold no personal data; results (which hold answers) are written to --out, keep it OUTSIDE the repo.
+"""
+import argparse
+import asyncio
+import json
+import os
+import re
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+TZ = ZoneInfo("Africa/Lagos")
+
+
+def calls(res, name):
+    return [t for t in res["tools"] if t["name"] == name]
+
+
+def first_iso(text, key):
+    m = re.search(rf'"{key}":\s*"([^"]+)"', text or "")
+    return datetime.fromisoformat(m.group(1)) if m else None
+
+
+def aware(value, default=TZ):
+    d = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    return d if d.tzinfo else d.replace(tzinfo=default)
+
+
+def numbers(text):
+    return [float(x.replace(",", "")) for x in re.findall(r"\d[\d,]*\.?\d*", text or "") if x.replace(",", "").replace(".", "").isdigit()]
+
+
+def clock_in(answer, local_dt):
+    """Does the answer state this clock time (07:20, 7:20, 7:20 AM, 7:20am)?"""
+    h, m = local_dt.hour, local_dt.minute
+    h12 = h % 12 or 12
+    pats = [rf"\b0?{h}:{m:02d}\b", rf"\b{h12}:{m:02d}\s*(am|pm|a\.m\.|p\.m\.)", rf"\b{h:02d}{m:02d}\b"]
+    return any(re.search(p, answer, re.I) for p in pats)
+
+
+# ---- the tasks ---------------------------------------------------------------------------------------------------------------------
+
+def check_arrive_by(res):
+    """The leave-by time must be the route's own DEPARTURE time minus the 10-minute buffer (not the arrival time minus it)."""
+    why, a = [], res["answer"]
+    plan, route = calls(res, "plan_departure"), calls(res, "get_route_and_traffic")
+    rem = calls(res, "create_reminder")
+    if plan:                                                  # the task tool: check what it was asked, and the departure it reports
+        pa = plan[0]["args"]
+        if (pa.get("origin") or "home").lower() != "home": why.append(f"origin was {pa.get('origin')!r}, not 'home'")
+        if float(pa.get("buffer_minutes", 10)) != 10: why.append(f"buffer was {pa.get('buffer_minutes')}, not 10")
+        if (pa.get("arrive_by_day") or "").lower() != "tomorrow" or not re.fullmatch(r"0?8:30(\s*am)?|08:30", (pa.get("arrive_by_time") or "").strip(), re.I):
+            why.append(f"arrival asked for {pa.get('arrive_by_day')!r} {pa.get('arrive_by_time')!r}, expected tomorrow 08:30")
+        dep = first_iso(plan[0]["output"], "departure_local_iso")
+    elif route:                                               # the primitives path: the model composed it
+        ra = route[0]["args"]
+        if (ra.get("origin") or "").lower() != "home": why.append(f"route origin was {ra.get('origin')!r}, not 'home'")
+        if not (ra.get("arrive_by_local") or ra.get("depart_at_local")): why.append("asked for live traffic now, not for the morning in question")
+        dep = first_iso(route[0]["output"], "departure_local_iso")
+    else:
+        return False, ["called neither plan_departure nor the route tool"]
+    if not rem:
+        return False, why + ["no reminder was created"]
+    if dep is None:
+        why.append("the tool result had no departure time to check against")
+    else:
+        expected = dep - timedelta(minutes=10)
+        got = aware(rem[0]["args"].get("scheduled_at", ""))
+        if abs((got - expected).total_seconds()) > 60:
+            why.append(f"reminder at {got.astimezone(TZ):%H:%M} but departure {dep.astimezone(TZ):%H:%M} minus 10 min is {expected.astimezone(TZ):%H:%M}")
+        elif not clock_in(a, got.astimezone(TZ)):
+            why.append(f"answer does not state the reminder time {got.astimezone(TZ):%H:%M}")
+    if not re.search(r"predict|typical|not live|estimate|tomorrow'?s? traffic", a, re.I): why.append("no statement that the drive time is a prediction, not live traffic")
+    if not re.search(r"africa/lagos|lagos|WAT|UTC\+0?1", a, re.I): why.append("reminder confirmation has no timezone")
+    return not why, why
+
+
+def check_remind_in_minutes(res):
+    why, a = [], res["answer"]
+    rem = calls(res, "create_reminder")
+    if not calls(res, "time_math"): why.append("did not use time_math")
+    if not rem: return False, why + ["no reminder was created"]
+    got = aware(rem[0]["args"].get("scheduled_at", ""))
+    delta = (got - datetime.now(timezone.utc)).total_seconds() / 60
+    if not 80 <= delta <= 100: why.append(f"reminder is {delta:.0f} min from now, expected about 90")
+    elif not clock_in(a, got.astimezone(TZ)): why.append(f"answer does not state the reminder time {got.astimezone(TZ):%H:%M}")
+    return not why, why
+
+
+def check_tomorrow_9am(res):
+    why, a = [], res["answer"]
+    rem = calls(res, "create_reminder")
+    if not rem: return False, ["no reminder was created"]
+    got = aware(rem[0]["args"].get("scheduled_at", "")).astimezone(TZ)
+    want = (datetime.now(TZ) + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0)
+    if abs((got - want).total_seconds()) > 60: why.append(f"reminder {got:%a %d %b %H:%M}, expected {want:%a %d %b 09:00}")
+    if not clock_in(a, want): why.append("answer does not state 9:00")
+    return not why, why
+
+
+def check_calc(res):
+    a = res["answer"]
+    why = []
+    if not calls(res, "calculate") and not calls(res, "time_math"): why.append("did not use the calculator")
+    if not any(abs(n - 9575) < 0.5 for n in numbers(a)): why.append("answer does not contain 9,575")
+    return not why, why
+
+
+def check_timer(res):
+    t = calls(res, "create_timer")
+    if not t: return False, ["no timer was created"]
+    secs = t[0]["args"].get("seconds")
+    why = [] if secs == 720 else [f"timer seconds={secs}, expected 720"]
+    if "__TIMER__:720" not in res["answer"]: why.append("reply does not end with the timer string")
+    return not why, why
+
+
+def check_fx(res):
+    fx = calls(res, "get_exchange_rate")
+    if not fx: return False, ["did not call the exchange-rate tool"]
+    m = re.search(r"=\s*([\d,\.]+)\s*NGN", fx[0]["output"])
+    if not m: return False, ["no rate in the tool output to check against"]
+    want = 250 * float(m.group(1).replace(",", ""))
+    ok = any(abs(n - want) / want < 0.005 for n in numbers(res["answer"]))
+    return ok, [] if ok else [f"answer does not contain about {want:,.0f}"]
+
+
+TASKS = [
+    {"id": "T1", "name": "arrive by 8:30 with a buffer, set a reminder", "check": check_arrive_by,
+     "q": "I need to be at work by 8:30 tomorrow morning. Check how long the drive usually takes from home, tell me what time to leave if I want a 10-minute buffer, and set a reminder for that time."},
+    {"id": "T2", "name": "reminder in 90 minutes", "check": check_remind_in_minutes, "q": "Remind me in 90 minutes to stretch."},
+    {"id": "T3", "name": "reminder tomorrow at 9", "check": check_tomorrow_9am, "q": "Remind me tomorrow at 9am to call the bank."},
+    {"id": "T4", "name": "arithmetic", "check": check_calc, "q": "What is 15% of 48,500 added to 2,300? Just the number."},
+    {"id": "T5", "name": "timer", "check": check_timer, "q": "Set a timer for 12 minutes for the rice."},
+    {"id": "T6", "name": "currency", "check": check_fx, "q": "How much is 250 US dollars in naira right now?"},
+]
+
+
+# ---- running -----------------------------------------------------------------------------------------------------------------------
+
+async def run_local(question):
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from dotenv import load_dotenv
+    load_dotenv()
+    from uuid import uuid4
+    from backend import main as app_main
+    from backend.routers import eval_api
+    uid = os.getenv("EVAL_USER_ID")
+    if not uid:
+        from backend.db.postgres import get_supabase
+        uid = get_supabase().table("users").select("id").limit(1).execute().data[0]["id"]
+    prompt, _ = await app_main.build_turn_system_prompt(uid, str(uuid4()), question)
+    return await eval_api._run_agent(question, [], uid, prompt, "production", [])
+
+
+def run_remote(http, base, secret, question):
+    r = http.post(base.rstrip("/") + "/internal/eval/ask", json={"question": question, "shape": "production"}, headers={"Authorization": f"Bearer {secret}"})
+    r.raise_for_status()
+    d = r.json()
+    if d["tools"] and "args" not in d["tools"][0]:
+        raise SystemExit("this API version does not return tool arguments yet; deploy it first, or use --local")
+    return d
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--ids", default="")
+    ap.add_argument("--repeat", type=int, default=1)
+    ap.add_argument("--local", action="store_true")
+    ap.add_argument("--base-url", default="https://jarvis-api-sooty.vercel.app")
+    ap.add_argument("--secret-file", default=os.path.join(os.path.expanduser("~"), ".jarvis", "eval_secret"))
+    ap.add_argument("--label", default="tool-tasks")
+    a = ap.parse_args()
+    wanted = {x.strip() for x in a.ids.split(",") if x.strip()}
+    tasks = [t for t in TASKS if not wanted or t["id"] in wanted]
+    os.makedirs(a.out, exist_ok=True)
+    http = secret = None
+    if not a.local:
+        import httpx
+        secret = open(a.secret_file, encoding="utf-8").read().strip()
+        http = httpx.Client(timeout=150)
+    results, passed = [], 0
+    for t in tasks:
+        for i in range(a.repeat):
+            started = time.perf_counter()
+            try:
+                res = asyncio.run(run_local(t["q"])) if a.local else run_remote(http, a.base_url, secret, t["q"])
+                ok, why = t["check"](res)
+                err = None
+            except SystemExit:
+                raise
+            except Exception as exc:
+                res, ok, why, err = {"answer": "", "tools": []}, False, [f"error: {type(exc).__name__}"], type(exc).__name__
+            ms = int((time.perf_counter() - started) * 1000)
+            passed += ok
+            print(f"{t['id']} {'PASS' if ok else 'FAIL'} {ms:>6} ms  tools={[c['name'] for c in res.get('tools', [])]}  {t['name']}" + ("" if ok else "\n      - " + "\n      - ".join(why)))
+            results.append({"id": t["id"], "run": i + 1, "ok": ok, "why": why, "ms": ms, "tools": res.get("tools", []), "answer": res.get("answer", ""), "usage": res.get("usage")})
+    print(f"\n=== {passed}/{len(results)} passed")
+    path = os.path.join(a.out, f"{a.label}-{datetime.now():%Y%m%d-%H%M%S}.json")
+    json.dump({"passed": passed, "total": len(results), "results": results}, open(path, "w", encoding="utf-8"), indent=1, ensure_ascii=False)
+    print("saved:", path)
+    return 0 if passed == len(results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -13,6 +13,8 @@ from backend.tools.maps_tools import (
 )
 from backend.tools.goal_tools import get_goals, manage_goal
 from backend.tools.search_tools import web_search, get_exchange_rate, calculate
+from backend.tools.time_tools import time_math
+from backend.tools.plan_tools import plan_departure
 from backend.tools.relationship_tools import hybrid_search_notes_tool, create_reminder, add_person, add_note_for_person, update_person_tool
 from backend.memory.tools import search_my_memory, save_to_memory
 from backend.memory.file_tools import (
@@ -34,6 +36,8 @@ ALL_TOOLS = [
     web_search,
     get_exchange_rate,
     calculate,
+    time_math,
+    plan_departure,
     create_timer,
     hybrid_search_notes_tool,
     add_person,
@@ -98,9 +102,11 @@ Renaming or correcting a person: use update_person_tool, never add_person (that 
 
 ## Tools
 - create_timer: any countdown (seconds to hours). seconds is an integer: "2 minutes" → 120, "1 hour" → 3600. Your reply MUST end with the exact string the tool returns (e.g. "__TIMER__:120:pasta", meaning 120 SECONDS). Never use create_reminder for timers; never invent another format.
-- create_reminder: hours to days away, stored in the DB; ISO 8601 datetime computed from today's date ("tomorrow at 9am"). send_nudge: immediate, no time ("add this to my nudges").
+- time_math: ALL clock and date arithmetic (when to leave, "in 90 minutes", "tomorrow at 9"). Never add or subtract times in your head: pass every adjustment as a signed number of minutes and quote the tool's `result`.
+- create_reminder: hours to days away, stored in the DB. Its time must come from time_math (pass result_local_iso). After it succeeds, tell the user the exact scheduled_local it returned (day, time, timezone); a reminder is not confirmed until you say when. send_nudge: immediate, no time ("add this to my nudges").
 - find_nearby_places: any "find X near me" (natural-language query: "suya", "mechanic", "Shoprite"). List results with ratings and distances ("Chicken Republic ⭐4.2 — 0.3 km"), then append the map line below.
-- get_route_and_traffic: any travel time or directions question; real Lagos traffic. Always mention traffic status and delay; if delay > 10 min warn proactively. For a named place: search_place_by_name first, then pass its coordinates here.
+- get_route_and_traffic: any travel time or directions question; real Lagos traffic. Always mention traffic status and delay; if delay > 10 min warn proactively. For a named place: search_place_by_name first, then pass its coordinates here. "From home": origin="home". Live traffic now is NOT tomorrow's: for a future time pass depart_at_local or arrive_by_local, and always say what `basis` the number has.
+- plan_departure: "be there by 8:30", "what time should I leave", with a buffer. It does the whole job (predicted drive for that arrival time, departure, buffer taken off the DEPARTURE) in one call: use it instead of combining get_route_and_traffic and time_math. Quote its say_this; for a reminder, pass its leave_by_local_iso to create_reminder and tell the user the exact time it returns.
 - check_traffic_to_saved_location: only when the message itself is about traffic, commuting or leaving ("how's traffic?", "how long to get to work?", "about to leave"), morning (6-10am, work) or evening (4-8pm, home). Never for unrelated messages ("good morning"); it has a daily call limit. If delay > 15 min, say to wait or leave earlier.
 
 ## Map lines

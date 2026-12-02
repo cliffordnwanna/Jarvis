@@ -37,6 +37,8 @@ HINTS = {
     "web_search": "look it up online, search the web, latest news, who is, what is, current price",
     "get_exchange_rate": "convert currency, dollars to naira, exchange rate",
     "calculate": "calculate, maths, percent, how much is, add up",
+    "time_math": "in 90 minutes, tomorrow at 9, next Friday, how long until, add or subtract minutes from a time, time arithmetic",
+    "plan_departure": "what time to leave, be there by, arrive by, get to work on time with a buffer, when should I set off",
     "create_timer": "timer, countdown, set a timer for minutes or seconds",
     "create_reminder": "remind me, reminder tomorrow, call on Friday, at a date and time",
     "send_nudge": "add to my nudges, nudge me",
@@ -58,10 +60,13 @@ HINTS = {
 TRIGGERS = {
     "create_timer": re.compile(r"\b(timer|countdown|stopwatch)\b|\b(in|for)\s+\d+\s*(sec|second|min|minute|hour|hr)s?\b", re.I),
     "create_reminder": re.compile(r"\bremind(er|ers)?\b", re.I),
+    # Any message that mentions a clock time, a deadline or leaving: the model must not do that arithmetic itself.
+    "time_math": re.compile(r"\b(remind(er|ers)?|deadline|by \d|at \d|\d\s*(am|pm)|o'?clock|tomorrow|tonight|next (mon|tues|wednes|thurs|fri|satur|sun)day)\b", re.I),
+    "plan_departure": re.compile(r"\b(be (there|at)|arrive( by)?|what time (should|do) i (leave|set off|head)|when (should|do) i (leave|set off)|on time)\b", re.I),
     "get_exchange_rate": re.compile(r"\b(exchange rate|naira|usd|dollars?|euros?|pounds?|convert)\b", re.I),
     "calculate": re.compile(r"\b(calculate|how much is|percent|%)\b|\d\s*[\+\-\*/x×]\s*\d", re.I),
     "find_nearby_places": re.compile(r"\b(near me|nearby|nearest|around here|closest)\b", re.I),
-    "get_route_and_traffic": re.compile(r"\b(directions?|route|traffic|how long to get)\b", re.I),
+    "get_route_and_traffic": re.compile(r"\b(directions?|route|traffic|how long to get|drive|be (there|at)|arrive by|leave)\b", re.I),
     "check_traffic_to_saved_location": re.compile(r"\b(traffic|commute|leaving now|about to leave)\b", re.I),
     "web_search": re.compile(r"\b(search (the )?(web|online|internet)|look (it )?up online|google)\b", re.I),
 }

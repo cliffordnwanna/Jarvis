@@ -80,7 +80,17 @@ def production_tools() -> list:
     from backend.agent import ALL_TOOLS
 
     def stub(t):
-        async def _dry(**_kwargs):
+        async def _dry(**kwargs):
+            if t.name == "create_reminder" and kwargs:
+                # Run the real time validation and write guard (nothing is written), and answer in the real reply's shape, so the eval sees
+                # the refusals and the confirmation (exact local time and timezone) that production gives.
+                from backend.tools import time_tools
+                try:
+                    moment, _zone, _assumed, local = await time_tools.prepare_write_time(kwargs.get("user_id"), kwargs.get("scheduled_at", ""), kwargs.get("messages"))
+                except time_tools.TimeError as exc:
+                    return {"status": "error", "detail": f"Reminder was not created: {exc}"}
+                return {"status": "reminder_created", "title": kwargs.get("title"), "scheduled_local": local,
+                        "scheduled_at_utc": moment.isoformat(), "person": "general", "dry_run": "nothing was written"}
             return DRY_RUN_REPLY
         return StructuredTool(name=t.name, description=t.description, args_schema=t.args_schema, coroutine=_dry)
 
@@ -135,7 +145,7 @@ async def _run_agent(question: str, history: list[dict], user_id: str, system_pr
             tokens_out += usage.get("output_tokens", 0)
             cached += (usage.get("input_token_details") or {}).get("cache_read", 0)
             for call in getattr(m, "tool_calls", None) or []:
-                entry = {"name": call["name"], "output": ""}
+                entry = {"name": call["name"], "args": call.get("args") or {}, "output": ""}   # args let a scorer check what was asked of each tool
                 tools.append(entry)
                 pending[call["id"]] = entry
             if isinstance(m.content, str) and m.content.strip():

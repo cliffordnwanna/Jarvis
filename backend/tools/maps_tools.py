@@ -5,7 +5,7 @@ import os
 import math
 from typing import Annotated
 import httpx
-from datetime import date as date_type
+from datetime import date as date_type, datetime
 from langchain_core.tools import tool
 from langgraph.prebuilt import InjectedState
 from backend.db.cache import cache_get
@@ -167,6 +167,43 @@ async def find_nearby_places(
         return [{"error": str(e)}]
 
 
+async def _resolve_origin(user_id: str, origin: str):
+    """(lat, lng, label) or (None, None, error message the model can read). 'current' = the last known location; 'home' / 'work' = the saved ones."""
+    which = (origin or "current").strip().lower()
+    if which in ("home", "work"):
+        try:
+            res = get_supabase().table("users").select("home_lat,home_lng,home_address,work_lat,work_lng,work_address").eq("id", user_id).maybe_single().execute()
+            d = res.data if res and res.data else {}
+        except Exception:
+            return None, None, "Could not read the saved places."
+        lat, lng = d.get(f"{which}_lat"), d.get(f"{which}_lng")
+        if lat is None or lng is None:
+            return None, None, f"No {which} location is saved. Tell the user it is not recorded and offer to save it; do not guess one."
+        return lat, lng, d.get(f"{which}_address") or which.capitalize()
+    lat, lng = await _get_user_location(user_id)
+    if not lat:
+        return None, None, "Location not available"
+    return lat, lng, "Your current location"
+
+
+def route_time_params(depart_at: str, arrive_by: str, zone_name, now_utc):
+    """TomTom parameters + a plain statement of what the estimate is based on. Both empty = live traffic right now.
+    A time without an offset is the user's own local time. Raises time_tools.TimeError (a readable message)."""
+    from backend.tools import time_tools
+    if depart_at and arrive_by:
+        raise time_tools.TimeError("Give either depart_at_local or arrive_by_local, not both.")
+    value = depart_at or arrive_by
+    if not value:
+        return {}, "live traffic right now"
+    moment, zone_used, _ = time_tools.parse_when(value, zone_name, now_utc)
+    local = moment.astimezone(time_tools.get_zone(zone_name)[0])
+    key = "departAt" if depart_at else "arriveAt"
+    when = time_tools.describe(local, zone_used)
+    basis = (f"predicted from typical traffic for departing at {when}; not live" if depart_at
+             else f"predicted from typical traffic for arriving at {when}; not live")
+    return {key: local.isoformat()}, basis
+
+
 @tool
 async def get_route_and_traffic(
     user_id: Annotated[str, InjectedState("user_id")],
@@ -174,9 +211,12 @@ async def get_route_and_traffic(
     destination_lng: float,
     destination_label: str = "destination",
     mode: str = "car",
+    origin: str = "current",
+    depart_at_local: str = "",
+    arrive_by_local: str = "",
 ) -> dict:
     """
-    Get real-time traffic-aware route using TomTom Routing API.
+    Get a traffic-aware route using TomTom Routing API: live traffic now, or a prediction for a future time.
 
     ALWAYS use this for travel time and directions questions:
     - "how long to get to work?"
@@ -191,17 +231,30 @@ async def get_route_and_traffic(
         destination_lng: Destination longitude
         destination_label: Human-readable destination name (e.g. "Work", "Home")
         mode: car, pedestrian, bicycle, motorcycle
+        origin: where the trip starts: "current" (default), "home" or "work" (the saved places). When the user says "from home", pass "home".
+        depart_at_local: set this when the question is about a FUTURE departure ("leave at 7:30 tomorrow"); an ISO time from time_math.
+        arrive_by_local: set this when the user must ARRIVE by a time ("be at work by 8:30 tomorrow"); the tool then returns the
+            departure time that gets them there, and the prediction for that hour. Use this instead of guessing the drive time.
+        Leave both empty for "now". Never present live traffic as what tomorrow will be: read `basis` and say what the number is based on.
+
+    The result includes `basis` (what the estimate is based on), `departure_local` and `arrival_local` when known, and `origin_label`.
     """
     api_key = os.getenv("TOMTOM_API_KEY")
     if not api_key:
         return {"error": "TomTom API key not configured"}
 
+    from backend.tools import time_tools
+    try:
+        time_params, basis = route_time_params(depart_at_local, arrive_by_local, await time_tools.user_timezone(user_id), time_tools.utc_now())
+    except time_tools.TimeError as exc:
+        return {"error": str(exc)}
+
+    lat, lng, origin_label = await _resolve_origin(user_id, origin)
+    if lat is None:
+        return {"error": origin_label}
+
     if not await _check_and_increment_tomtom(user_id):
         return {"error": "You've used your daily map searches. Limit resets at midnight. Try asking me something else!"}
-
-    lat, lng = await _get_user_location(user_id)
-    if not lat:
-        return {"error": "Location not available"}
 
     try:
         async with httpx.AsyncClient(timeout=12.0) as client:
@@ -214,6 +267,7 @@ async def get_route_and_traffic(
                     "traffic": "true",
                     "routeType": "fastest",
                     "computeTravelTimeFor": "all",
+                    **time_params,
                 },
             )
             if r.status_code != 200:
@@ -235,18 +289,23 @@ async def get_route_and_traffic(
         km                 = round(distance_m / 1000, 1)
         delay              = minutes - minutes_no_traffic
 
+        predicted = bool(time_params)          # a future time: typical traffic for that hour, not what the roads are doing now
         if delay > 15:
             traffic_status = f"Heavy traffic — {delay} min delay"
             advice = (
+                f"Traffic is typically heavy at that time — {minutes} min vs {minutes_no_traffic} min without traffic. Allow extra time."
+                if predicted else
                 f"Traffic is bad right now — {minutes} min vs {minutes_no_traffic} min without traffic. "
                 f"Consider waiting 30-60 min or leaving now if you can't wait."
             )
         elif delay > 5:
             traffic_status = f"Moderate traffic — {delay} min delay"
-            advice = f"Some traffic on your route. Expect {minutes} min to {destination_label}."
+            advice = (f"Some traffic is typical then. Expect about {minutes} min to {destination_label}." if predicted
+                      else f"Some traffic on your route. Expect {minutes} min to {destination_label}.")
         else:
             traffic_status = "Light traffic"
-            advice = f"Roads are clear. About {minutes} min to {destination_label}."
+            advice = (f"Roads are typically clear then. About {minutes} min to {destination_label}." if predicted
+                      else f"Roads are clear. About {minutes} min to {destination_label}.")
 
         # Extract waypoints from route leg points
         waypoints = []
@@ -265,18 +324,36 @@ async def get_route_and_traffic(
         if not waypoints:
             waypoints = [[lat, lng], [destination_lat, destination_lng]]
 
-        return {
+        result = {
             "duration_minutes": minutes,
             "duration_no_traffic_minutes": minutes_no_traffic,
             "traffic_delay_minutes": delay,
             "distance_km": km,
             "traffic_status": traffic_status,
             "advice": advice,
-            "waypoints": waypoints,
-            "origin": {"lat": lat, "lng": lng},
-            "destination": {"lat": destination_lat, "lng": destination_lng, "label": destination_label},
-            "summary": f"{minutes} min with traffic ({km} km) — {traffic_status}",
+            "basis": basis,
+            "origin_label": origin_label,
         }
+        # The route's own departure/arrival times, in the user's timezone (for arrive_by_local this IS the answer to "when do I leave").
+        zone_name = await time_tools.user_timezone(user_id)
+        zone = time_tools.get_zone(zone_name)[0]
+        for field, label in (("departureTime", "departure_local"), ("arrivalTime", "arrival_local")):
+            raw = summary.get(field)
+            if raw:
+                try:
+                    result[label] = time_tools.describe(datetime.fromisoformat(raw).astimezone(zone), zone.key)
+                    result[label + "_iso"] = datetime.fromisoformat(raw).astimezone(zone).isoformat()
+                except ValueError:
+                    pass
+        if time_params:
+            result["note"] = ("This is a prediction from typical traffic for that time, not live traffic. Say so. "
+                              "To pick when to leave with a buffer, call time_math with offsets_minutes on departure_local_iso.")
+        # The bulky map data goes last, so the facts a person (and a log) needs come first.
+        result["waypoints"] = waypoints
+        result["origin"] = {"lat": lat, "lng": lng}
+        result["destination"] = {"lat": destination_lat, "lng": destination_lng, "label": destination_label}
+        result["summary"] = f"{minutes} min with traffic ({km} km) — {traffic_status}"
+        return result
 
     except Exception as e:
         print(f"[maps] get_route_and_traffic error: {e}")
