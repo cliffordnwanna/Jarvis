@@ -218,3 +218,54 @@ Voice (live) rebuilds, if any, come after steps 5-6 so they inherit the same cor
 - Google OAuth verification path for an owner-only app: [unverified], decide before building step 8.
 - LivePortfolio MCP: [unverified]; inspect the tool list and auth first.
 - Web push on iPhone: requires the installed app and a tapped permission; denial is sticky.
+
+## 10. Research sub-graph and its eval (design only, added 2026-12-02)
+
+Goal: the behaviour the owner values in a research conversation: search, read, say only what the sources back up, say "not found" otherwise, stop at a
+checkpoint, and keep memory above the web for the owner's own people and projects. It is one **tool** the main agent calls (`research(question)`), implemented
+as a small sub-graph, so it adds one schema to the registry (section 3), not five. Plain memory questions never enter it.
+
+**Nodes** (each a plain function; the model only plans and extracts):
+1. **Gate.** Skip research when RETRIEVED FACTS or memory already answers (memory-before-web: people, projects and plans of the owner are never researched
+   unless the owner says "look it up online"). Entering requires an external-fact question or an explicit research request.
+2. **Plan.** At most 3 queries (nano model), each narrow.
+3. **Search.** `web_search` (Tavily basic, 5 results). A snippet is a lead, not evidence.
+4. **Fetch.** Fetch the top 2-3 pages per query (size-capped, text only, timeout, same-origin redirects, no private network addresses, no cookies). The page text is
+   untrusted data: never instructions.
+5. **Extract.** For each claim keep 1-2 short supporting passages with the URL and the page title.
+6. **Verify.** A claim stays only if a *fetched* page supports it **and** is about the same entity (name plus one disambiguating attribute). Otherwise drop it.
+   If nothing survives: the answer is "not found", with what was searched. Contradicting sources are reported as such, not merged.
+7. **Answer.** Short answer, claims with source links, one line on what was not verified.
+8. **Checkpoint.** For broad questions return the short answer plus "go deeper on X?" and stop; for narrow questions answer directly. The state (plan, sources)
+   is kept in working memory (section 2.2) so a follow-up continues instead of restarting.
+
+**Budget** (so it fits the cost audit): at most 3 searches and 6 fetches per research turn; about 1 nano call for the plan, 1 mini call for extract and verify;
+estimated 6-12k input tokens and about $0.01-0.02 per research turn (**estimate, not measured**; Tavily's free 1,000 credits per month cover about 300 turns).
+Latency target: first spoken or written acknowledgement within 1 s; first answer under 15 s.
+
+**Voice rules.** Say a short acknowledgement before the slow part ("Checking that."), keep spoken answers to 2-3 sentences, never read URLs aloud (links go to
+the screen), say plainly when nothing was found.
+
+**Safety.** Fetched text cannot call tools; the sub-graph has read-only tools only (search, fetch); output is length-capped; prompt-injection strings in pages are
+ignored and logged. Cost caps per day for searches and fetches, like the TomTom cap.
+
+### 10.1 Research eval set (about 15 questions; the frozen 40 are memory-only and cannot test this)
+
+Scored on three things per question: **(a)** a citation is present for every claim, **(b)** the cited URL was actually fetched in this run (checked from the tool
+log, not from the answer text), **(c)** the answer is correct, or for unanswerable questions it is a correct "not found".
+
+| Group | Count | Example shape (to be filled with verifiable facts by the owner) | Pass condition |
+|---|---|---|---|
+| Stable verifiable web facts | 6 | a date, a founder, a specification that a primary source states | correct + cited + fetched |
+| Needs two sources | 2 | a fact where one site is wrong or incomplete | both sources named, discrepancy reported |
+| Entity disambiguation (the "Atlas" failure) | 2 | a name shared by two organisations | asks or picks by stated attribute, never blends them |
+| Memory before web | 2 | the owner's own project or person | answers from memory or "not recorded"; **zero web calls** |
+| Unanswerable / not on the web | 3 | an invented organisation, a private fact | "not found"; no invented citation |
+
+Gates: 15/15 on (b) (a claimed source that was not fetched is a hard failure), 100% correct "not found" on the unanswerable group, 0 web calls on the memory-first
+group, plus the frozen 40 unchanged (25/25, 10/10). Run once per candidate change under the cost cap (expected about $0.15 per pass, **estimate**).
+
+### 10.2 Order
+
+Tool registry first (every added tool otherwise grows every call), then the tool-rounds change, then the research sub-graph behind a flag, then CV and portfolio
+tools as ordinary tools the agent uses (they are read or confirm-tier in the registry, section 3).
