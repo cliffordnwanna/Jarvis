@@ -1,4 +1,4 @@
-"""Per-turn tool selection (backend/tools/registry.py). Offline: embeddings are faked, no network."""
+﻿"""Per-turn tool selection (backend/tools/registry.py). Offline: embeddings are faked, no network."""
 import unittest
 from unittest.mock import patch
 
@@ -84,7 +84,15 @@ class GraphBindsOnlyTheSelectedTools(unittest.IsolatedAsyncioTestCase):
 
     async def test_subset_is_bound(self):
         names = await self._run(["search_my_memory", "create_timer"])
-        self.assertEqual(sorted(names), ["create_timer", "search_my_memory"])
+        self.assertEqual(sorted(names), ["create_timer", "request_more_tools", "search_my_memory"])   # the subset plus the safety net
+
+    async def test_rescue_tool_is_offered_only_with_a_subset_and_unlocks_everything(self):
+        from langchain_core.messages import HumanMessage, ToolMessage
+        self.assertIn("request_more_tools", await self._run(["search_my_memory"]))        # offered next to a subset
+        self.assertNotIn("request_more_tools", await self._run([]))                      # not offered when everything is shown
+        self.assertFalse(registry.rescue_requested([HumanMessage(content="hi")]))
+        self.assertTrue(registry.rescue_requested([HumanMessage(content="hi"), ToolMessage(content="ok", name="request_more_tools", tool_call_id="1")]))
+        self.assertFalse(registry.rescue_requested([ToolMessage(content="ok", name="request_more_tools", tool_call_id="1"), HumanMessage(content="next")]))
 
     async def test_empty_or_unknown_names_bind_every_tool(self):
         self.assertEqual(len(await self._run([])), len(ALL_TOOLS))

@@ -12,7 +12,13 @@ S=[("set a timer for ten minutes for the pasta","create_timer"),("remind me to c
 ("my friend Tunde is an electrician, remember that","add_person"),("remember that I prefer window seats on flights","save_to_memory"),
 ("start tracking a new project called Atlas for procurement","create_memory_file_tool"),("rename Dalia to Dalya","update_person_tool"),
 ("what's the weather like right now","get_world_state"),("search the web for the latest news about Lagos traffic","web_search"),
-("add a goal to run a half marathon","manage_goal"),("save this place as my gym","set_named_location"),("what are my goals","get_goals"),("nudge me about the report","send_nudge")]
+("add a goal to run a half marathon","manage_goal"),("save this place as my gym","set_named_location"),("what are my goals","get_goals"),("nudge me about the report","send_nudge"),
+# Second set: everyday phrasing written after the selector, avoiding the words used in registry.HINTS / TRIGGERS where possible.
+("ping me when the jollof is ready, around fifteen minutes","create_timer"),("don't let me forget the light bill on Friday morning","create_reminder"),
+("any chop spot close to my office","find_nearby_places"),("how bad is third mainland this evening","get_route_and_traffic"),
+("Obi is actually spelt Obiora, fix that","update_person_tool"),("keep that in mind for later please","save_to_memory"),
+("what's a hundred pounds in naira today","get_exchange_rate"),("Chidi just started at Access Bank","add_note_for_person"),
+("I've quit my job at the bank","update_memory_file_tool"),("is it going to rain this evening","get_world_state")]
 async def main():
     miss=0
     for q,t in S:

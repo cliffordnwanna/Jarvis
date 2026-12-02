@@ -19,6 +19,8 @@ import os
 import re
 from collections import OrderedDict
 
+from langchain_core.tools import tool
+
 logger = logging.getLogger(__name__)
 
 # Always offered: the three lookups that most answers need. They cost about 640 tokens together.
@@ -68,6 +70,27 @@ _vectors: dict[str, list[float]] | None = None
 _lock = asyncio.Lock()
 _cache: "OrderedDict[str, list[str]]" = OrderedDict()
 _CACHE_MAX = 256
+
+
+RESCUE_TOOL_NAME = "request_more_tools"
+
+
+@tool(RESCUE_TOOL_NAME)
+def request_more_tools(reason: str = "") -> str:
+    """Call this only if none of the tools you can see can do what the user asked. All tools are then available on your next step."""
+    logger.info("[registry] rescue: the model asked for the full tool set")
+    return "All tools are now available. Continue with the request."
+
+
+def rescue_requested(messages: list) -> bool:
+    """True if the model called the rescue tool since the user's latest message (so the full set is shown for the rest of this turn)."""
+    for m in reversed(messages):
+        kind = m.__class__.__name__
+        if kind == "HumanMessage":
+            return False
+        if kind == "ToolMessage" and getattr(m, "name", None) == RESCUE_TOOL_NAME:
+            return True
+    return False
 
 
 def enabled() -> bool:
@@ -120,6 +143,7 @@ async def select_tool_names(query: str, k: int = DEFAULT_K) -> list[str]:
     from backend.utils import timing
     query = (query or "").strip()
     if len(query.split()) < 3:          # "yes", "do it", "and then?": too little to rank on; a follow-up may need any tool
+        logger.info("[registry] fallback=all reason=short_message")
         return []
     key = f"{k}|{query.lower()}"
     if key in _cache:
@@ -131,10 +155,14 @@ async def select_tool_names(query: str, k: int = DEFAULT_K) -> list[str]:
             valid = {t.name for t in ALL_TOOLS}
             vectors, qv = await asyncio.gather(_tool_vectors(), _embed([query]))
             chosen = [n for n in CORE if n in valid]
-            chosen += [n for n in triggered(query, valid) if n not in chosen]
-            chosen += rank(qv[0], vectors, set(chosen), k)
+            forced = [n for n in triggered(query, valid) if n not in chosen]
+            chosen += forced
+            ranked = rank(qv[0], vectors, set(chosen), k)
+            chosen += ranked
+        # Names and counts only, never the message text. `forced` = tools added by an exact-word trigger; `ranked` = by similarity.
+        logger.info("[registry] offered=%d forced=%s ranked=%s", len(chosen), ",".join(forced) or "-", ",".join(ranked))
     except Exception as exc:
-        logger.error("tool selection failed (%s): offering all tools", type(exc).__name__)
+        logger.error("[registry] fallback=all reason=error(%s)", type(exc).__name__)
         return []
     _cache[key] = chosen
     if len(_cache) > _CACHE_MAX:

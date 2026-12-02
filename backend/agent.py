@@ -173,16 +173,22 @@ def build_graph(checkpointer=None, tools=None):
         from langgraph.checkpoint.memory import MemorySaver
         checkpointer = MemorySaver()
 
+    from backend.tools.registry import RESCUE_TOOL_NAME, request_more_tools, rescue_requested
+
     def _model_for_turn(state, runtime=None):
+        # Shown tools keep the graph's own order, so the schemas sent for a given selection are always byte-identical (best for prompt caching).
         wanted = set(state.get("tool_names") or [])
-        shown = [t for t in tools if t.name in wanted] if wanted else list(tools)
-        if wanted and not shown:           # names that match nothing: never run a turn with no tools by accident
-            shown = list(tools)
+        pool = [t for t in tools if t.name != RESCUE_TOOL_NAME]
+        shown = [t for t in pool if t.name in wanted] if wanted else pool
+        if not shown or rescue_requested(state.get("messages") or []):
+            shown = pool                    # no match, or the model asked for the full set this turn
+        elif wanted:
+            shown = shown + [request_more_tools]   # the safety net is offered only while a subset is shown
         return llm.bind_tools(shown)
 
     return create_react_agent(
         model=_model_for_turn,
-        tools=tools,
+        tools=list(tools) + [request_more_tools],
         prompt=_dynamic_prompt,
         state_schema=JarvisState,
         checkpointer=checkpointer,
