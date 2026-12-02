@@ -160,6 +160,22 @@ class PlanDepartureTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("already passed", out["error"])
 
 
+class UserTimezoneSourceTests(unittest.IsolatedAsyncioTestCase):
+    """The zone follows the device (world state), not the stored profile default, so it is right after the user travels."""
+
+    async def test_device_zone_wins_over_the_stored_profile_default(self):
+        with patch("backend.db.cache.cache_get", AsyncMock(return_value={"temporal": {"timezone": "Australia/Sydney"}})):
+            self.assertEqual(await tt.user_timezone("u"), "Australia/Sydney")
+
+    async def test_falls_back_to_profile_when_world_state_has_no_usable_zone(self):
+        table = MagicMock()
+        table.select.return_value.eq.return_value.maybe_single.return_value.execute.return_value = MagicMock(data={"timezone": "Africa/Lagos"})
+        db = MagicMock(); db.table.return_value = table
+        with patch("backend.db.cache.cache_get", AsyncMock(return_value={"temporal": {"timezone": "Not/AZone"}})), \
+             patch("backend.db.postgres.get_supabase", return_value=db):
+            self.assertEqual(await tt.user_timezone("u"), "Africa/Lagos")
+
+
 class ReminderContractTests(unittest.IsolatedAsyncioTestCase):
     """create_reminder stores UTC computed from the user's timezone and reports the local time back."""
 

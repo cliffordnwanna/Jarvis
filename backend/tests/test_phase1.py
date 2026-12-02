@@ -36,6 +36,21 @@ class Phase1Tests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("data: [DONE]", response.text)
         self.assertEqual([row["role"] for row in self.db.rows["messages"]], ["user", "assistant"])
 
+    async def test_extraction_gets_the_users_words_only_never_this_turns_reply(self):
+        # synthetic fact: the fake graph echoes the user text as the "assistant reply", so the reply would be visible if it were sent
+        await self.client.post("/agent", json={"thread_id": CONVERSATION, "messages": [{"role": "user", "content": "My brother is called Kelechi and he lives in Enugu, near the old market."}]})
+        sent = self.remember.await_args.args[0]
+        self.assertEqual([m["role"] for m in sent], ["user"])
+        self.assertIn("USER", self.remember.await_args.kwargs["instructions"])
+
+    async def test_a_short_reply_also_carries_the_assistants_previous_message_as_context(self):
+        self.db.rows["messages"].append({"id": "m0", "conversation_id": CONVERSATION, "user_id": A, "role": "assistant",
+                                         "content": "Which gym is it, Lekki or Ikeja?", "meta": {}, "created_at": "2026-12-02T10:00:00+00:00"})
+        await self.client.post("/agent", json={"thread_id": CONVERSATION, "messages": [{"role": "user", "content": "the Lekki one"}]})
+        sent = self.remember.await_args.args[0]
+        self.assertEqual([m["role"] for m in sent], ["assistant", "user"])
+        self.assertIn("Lekki or Ikeja", sent[0]["content"])
+
     async def _post_and_get_world_text(self, thread_id):
         self.context.reset_mock()
         response = await self.client.post("/agent", json={"thread_id": thread_id, "messages": [{"role": "user", "content": "hi"}]})

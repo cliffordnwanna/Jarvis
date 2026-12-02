@@ -62,6 +62,7 @@ from backend.db.checkpointer import get_checkpointer, close_checkpointer, owned_
 from backend.ownership import ensure_conversation, persist_turn, require_owned_record, written_row
 from backend.context.builder import build_context, _count_tokens
 from backend.utils.titles import generate_title
+from backend.memory.write_policy import USER_ONLY_RULES, SHORT_REPLY_CHARS, extraction_messages
 from backend.memory.mem0_client import remember as mem0_remember, get_all_authoritative as mem0_get_all, delete_all as mem0_delete_all
 from openai import AsyncOpenAI
 import asyncio
@@ -198,6 +199,15 @@ def load_active_conversation_summary(conversation_id: str, user_id: str) -> str 
         return None
     summary = row.get("summary")
     return summary if isinstance(summary, str) and summary.strip() else None
+
+
+def _previous_assistant_message(thread_id: str, user_id: str) -> str | None:
+    """The assistant's last message in this conversation (call BEFORE the current turn is saved). Context for extraction only."""
+    from backend.ownership import recent_turns
+    for turn in reversed(recent_turns(thread_id, user_id, 4)):
+        if turn.get("role") == "assistant" and turn.get("content"):
+            return turn["content"]
+    return None
 
 
 async def persist_message(conversation_id: str, user_id: str, role: str, content: str) -> None:
@@ -339,6 +349,11 @@ async def agent_endpoint(body: AgentInput, background_tasks: BackgroundTasks, us
         graph = app.state.graph
         assistant_content = ""
         first_content_logged = False
+        # Memory write policy (backend/memory/write_policy.py): extraction reads the USER's words only. A short reply ("yes", "the Lekki one")
+        # also gets the assistant's PREVIOUS message as context; looked up now, alongside the model, before this turn is saved.
+        prev_assistant_task = None
+        if user_turn_content and len(user_turn_content.strip()) <= SHORT_REPLY_CHARS:
+            prev_assistant_task = asyncio.create_task(asyncio.to_thread(_previous_assistant_message, thread_id, user_id))
         try:
             async with asyncio.timeout(120):
                 async for chunk in graph.astream(
@@ -377,10 +392,13 @@ async def agent_endpoint(body: AgentInput, background_tasks: BackgroundTasks, us
         # Extraction remains awaited and non-destructive. DONE confirms the
         # turn was persisted; failures are reported before stream completion.
         if user_turn_content and assistant_content:
-            outcome = await mem0_remember([
-                {"role": "user", "content": user_turn_content},
-                {"role": "assistant", "content": assistant_content},
-            ], user_id=user_id)
+            previous = None
+            if prev_assistant_task is not None:
+                try:
+                    previous = await prev_assistant_task
+                except Exception:
+                    previous = None
+            outcome = await mem0_remember(extraction_messages(user_turn_content, previous), user_id=user_id, instructions=USER_ONLY_RULES)
             yield f"data: {json.dumps({'memory_status': outcome['status'], 'detail': outcome['detail']})}\n\n"
         yield "data: [DONE]\n\n"
 

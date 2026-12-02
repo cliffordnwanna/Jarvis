@@ -136,14 +136,16 @@ def check_fx(res):
     return ok, [] if ok else [f"answer does not contain about {want:,.0f}"]
 
 
+# "budget_s": the most a user should wait for the whole answer on the DEPLOYED API. PROVISIONAL: set from the owner's expectation (a few
+# seconds for one-tool tasks, longer for a multi-tool plan) until the first deployed measurement replaces them with real numbers.
 TASKS = [
-    {"id": "T1", "name": "arrive by 8:30 with a buffer, set a reminder", "check": check_arrive_by,
+    {"id": "T1", "name": "arrive by 8:30 with a buffer, set a reminder", "check": check_arrive_by, "budget_s": 15,
      "q": "I need to be at work by 8:30 tomorrow morning. Check how long the drive usually takes from home, tell me what time to leave if I want a 10-minute buffer, and set a reminder for that time."},
-    {"id": "T2", "name": "reminder in 90 minutes", "check": check_remind_in_minutes, "q": "Remind me in 90 minutes to stretch."},
-    {"id": "T3", "name": "reminder tomorrow at 9", "check": check_tomorrow_9am, "q": "Remind me tomorrow at 9am to call the bank."},
-    {"id": "T4", "name": "arithmetic", "check": check_calc, "q": "What is 15% of 48,500 added to 2,300? Just the number."},
-    {"id": "T5", "name": "timer", "check": check_timer, "q": "Set a timer for 12 minutes for the rice."},
-    {"id": "T6", "name": "currency", "check": check_fx, "q": "How much is 250 US dollars in naira right now?"},
+    {"id": "T2", "name": "reminder in 90 minutes", "check": check_remind_in_minutes, "budget_s": 8, "q": "Remind me in 90 minutes to stretch."},
+    {"id": "T3", "name": "reminder tomorrow at 9", "check": check_tomorrow_9am, "budget_s": 8, "q": "Remind me tomorrow at 9am to call the bank."},
+    {"id": "T4", "name": "arithmetic", "check": check_calc, "budget_s": 6, "q": "What is 15% of 48,500 added to 2,300? Just the number."},
+    {"id": "T5", "name": "timer", "check": check_timer, "budget_s": 6, "q": "Set a timer for 12 minutes for the rice."},
+    {"id": "T6", "name": "currency", "check": check_fx, "budget_s": 8, "q": "How much is 250 US dollars in naira right now?"},
 ]
 
 
@@ -182,6 +184,7 @@ def main():
     ap.add_argument("--base-url", default="https://jarvis-api-sooty.vercel.app")
     ap.add_argument("--secret-file", default=os.path.join(os.path.expanduser("~"), ".jarvis", "eval_secret"))
     ap.add_argument("--label", default="tool-tasks")
+    ap.add_argument("--latency", choices=["auto", "on", "off"], default="auto", help="enforce each task's budget_s: auto = only against the deployed API (local runs include this machine's network)")
     a = ap.parse_args()
     wanted = {x.strip() for x in a.ids.split(",") if x.strip()}
     tasks = [t for t in TASKS if not wanted or t["id"] in wanted]
@@ -191,6 +194,7 @@ def main():
         import httpx
         secret = open(a.secret_file, encoding="utf-8").read().strip()
         http = httpx.Client(timeout=150)
+    enforce = a.latency == "on" or (a.latency == "auto" and not a.local)
     results, passed = [], 0
     for t in tasks:
         for i in range(a.repeat):
@@ -204,10 +208,15 @@ def main():
             except Exception as exc:
                 res, ok, why, err = {"answer": "", "tools": []}, False, [f"error: {type(exc).__name__}"], type(exc).__name__
             ms = int((time.perf_counter() - started) * 1000)
+            if enforce and ok and ms > t["budget_s"] * 1000:
+                ok, why = False, [f"correct but slow: {ms / 1000:.1f} s > budget {t['budget_s']} s"]
             passed += ok
             print(f"{t['id']} {'PASS' if ok else 'FAIL'} {ms:>6} ms  tools={[c['name'] for c in res.get('tools', [])]}  {t['name']}" + ("" if ok else "\n      - " + "\n      - ".join(why)))
             results.append({"id": t["id"], "run": i + 1, "ok": ok, "why": why, "ms": ms, "tools": res.get("tools", []), "answer": res.get("answer", ""), "usage": res.get("usage")})
-    print(f"\n=== {passed}/{len(results)} passed")
+    times = sorted(r["ms"] for r in results)
+    if times:
+        print(f"\ntime per task: median {times[len(times) // 2] / 1000:.1f} s, worst {times[-1] / 1000:.1f} s ({'budgets enforced' if enforce else 'budgets NOT enforced: local run'})")
+    print(f"=== {passed}/{len(results)} passed")
     path = os.path.join(a.out, f"{a.label}-{datetime.now():%Y%m%d-%H%M%S}.json")
     json.dump({"passed": passed, "total": len(results), "results": results}, open(path, "w", encoding="utf-8"), indent=1, ensure_ascii=False)
     print("saved:", path)

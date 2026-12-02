@@ -191,21 +191,22 @@ def came_from_clock_tools(moment_utc: datetime, messages: list, tolerance_second
 # ---- the runtime side: where the user's timezone and the clock come from -------------------------------------------------
 
 async def user_timezone(user_id: str) -> Optional[str]:
-    """The saved profile timezone, else the one in the cached world state, else None."""
-    try:
-        from backend.db.postgres import get_supabase
-        res = get_supabase().table("users").select("timezone").eq("id", user_id).maybe_single().execute()
-        tz = (res.data or {}).get("timezone") if res else None
-        if tz:
-            return tz
-    except Exception as exc:
-        logger.warning("profile timezone lookup failed (%s)", type(exc).__name__)
+    """The zone the user is in NOW: the device-reported one in the cached world state (the same zone the prompt and the screen use, so it
+    follows the user when they travel), else the saved profile timezone (a stored default, 'Africa/Lagos'), else None."""
     try:
         from backend.db.cache import cache_get
         ws = await cache_get(user_id)
-        return ((ws or {}).get("temporal") or {}).get("timezone")
+        tz = ((ws or {}).get("temporal") or {}).get("timezone")
+        if tz and not get_zone(tz)[1]:      # only a zone name this machine can resolve
+            return tz
     except Exception as exc:
         logger.warning("world-state timezone lookup failed (%s)", type(exc).__name__)
+    try:
+        from backend.db.postgres import get_supabase
+        res = get_supabase().table("users").select("timezone").eq("id", user_id).maybe_single().execute()
+        return (res.data or {}).get("timezone") if res else None
+    except Exception as exc:
+        logger.warning("profile timezone lookup failed (%s)", type(exc).__name__)
         return None
 
 

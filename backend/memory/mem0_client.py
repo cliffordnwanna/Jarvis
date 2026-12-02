@@ -144,7 +144,7 @@ def search_deduped(query: str, user_id: str, top_k: int = 5) -> dict:
     return {"results": dedupe_results(raw.get("results", []), top_k)}
 
 
-async def remember(messages: list[dict], user_id: str = USER_ID) -> MemoryWriteResult:
+async def remember(messages: list[dict], user_id: str = USER_ID, instructions: Optional[str] = None) -> MemoryWriteResult:
     """
     Store memories from a conversation turn.
 
@@ -175,7 +175,8 @@ async def remember(messages: list[dict], user_id: str = USER_ID) -> MemoryWriteR
     Callers must not turn no_change or failed into a save acknowledgement.
     """
     def _sync_add():
-        return get_memory().add(messages, user_id=user_id)
+        # `instructions` = Mem0's per-call custom instructions (highest priority in its extraction prompt); see memory/write_policy.py
+        return get_memory().add(messages, user_id=user_id, prompt=instructions)
 
     try:
         loop = asyncio.get_event_loop()
