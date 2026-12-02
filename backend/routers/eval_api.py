@@ -222,6 +222,6 @@ async def research_ask(body: ResearchAsk, user_id: str = Depends(_authorize_dep)
         "answer": s.get("answer", ""), "status": s.get("status"), "route": s.get("route"),
         "ledger": [{"claim": e["claim"], "url": e["url"], "title": e["title"], "quote": e["quote"]} for e in s.get("ledger", [])],
         "fetched": s.get("fetched", []), "failed": s.get("failed", []), "log": s.get("log", []), "rejected": s.get("rejected", {}),
-        "notes": s.get("notes", []), "synth_fallback": s.get("synth_fallback", False),
+        "notes": s.get("notes", []), "synth_fallback": s.get("synth_fallback", False), "timings": s.get("timings", {}),
         "budget": {k: v for k, v in bd.items() if k != "started"}, "latency_ms": int((time.perf_counter() - started) * 1000),
     }

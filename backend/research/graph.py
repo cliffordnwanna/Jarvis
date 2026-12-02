@@ -53,13 +53,14 @@ class ResearchState(TypedDict, total=False):
     status: str                # answered | not_found | memory | budget | unavailable
     answer: str
     synth_fallback: bool
+    timings: dict              # seconds per step for this run (gate, plan, search, read, read_fetch, read_extract, verify, answer)
 
 
 def initial_input(user_id: str, goal: str) -> dict:
     """What one run starts from. The ledger and fetched list are NOT included, so a follow-up on the same thread keeps its evidence."""
     return {
         "user_id": user_id, "goal": goal.strip()[:600], "route": "", "plan": [], "queries": [], "candidates": [], "round_new": [],
-        "failed": [], "log": [], "notes": [], "status": "", "answer": "", "synth_fallback": False,
+        "failed": [], "log": [], "notes": [], "status": "", "answer": "", "synth_fallback": False, "timings": {},
         "rejected": {"quote_not_verbatim": 0, "number_not_in_quote": 0, "verifier_dropped": 0, "injection_pages": 0},
         "budget": {"searches": 0, "fetches": 0, "llm_calls": 0, "usd": 0.0, "started": config.now(), "rounds": 0},
     }
@@ -243,7 +244,9 @@ def build_research_graph(deps: Deps, checkpointer=None):
                 except Exception as exc:
                     return c, None, (str(exc) if exc.__class__.__name__ == "FetchError" else type(exc).__name__)
 
+        t_fetch = config.now()
         got = await asyncio.gather(*(one(c) for c in cands))
+        t_fetch = config.now() - t_fetch
         bd["fetches"] += len(cands)
         pages = []
         for c, page, err in got:
@@ -274,7 +277,9 @@ def build_research_graph(deps: Deps, checkpointer=None):
             data, usd = await asyncio.wait_for(deps.llm_json(config.READ_MODEL, EXTRACT_SYSTEM, user, 900), config.CALL_TIMEOUT["llm"])
             return page, data, usd
 
+        t_extract = config.now()
         results = await asyncio.gather(*(extract(p) for p in pages), return_exceptions=True)
+        t_extract = config.now() - t_extract
         new: list[dict] = []
         for res in results:
             if isinstance(res, Exception):
@@ -294,7 +299,8 @@ def build_research_graph(deps: Deps, checkpointer=None):
                     rejected["number_not_in_quote"] += 1
                     continue
                 new.append({"claim": claim[:300], "quote": quote[:400], "url": page.url, "title": page.title[:160] or _host(page.url)})
-        return {"round_new": new, "fetched": fetched, "failed": failed, "log": log, "rejected": rejected, "budget": bd, "candidates": []}
+        return {"round_new": new, "fetched": fetched, "failed": failed, "log": log, "rejected": rejected, "budget": bd, "candidates": [],
+                "timings": {"read_fetch": t_fetch, "read_extract": t_extract}}
 
     # ---- verify -----------------------------------------------------------------------------------------------------------------
     VERIFY_SYSTEM = (
@@ -416,8 +422,20 @@ def build_research_graph(deps: Deps, checkpointer=None):
                 "synth_fallback": fallback, "budget": state["budget"], "open_questions": [n for n in notes if n.startswith("sources disagree")]}
 
     g = StateGraph(ResearchState)
+    def timed(name, fn):
+        """Per-step wall time for this run, summed over rounds, in state['timings'] (seconds). Read also reports its fetch and extract halves."""
+        async def wrapper(state):
+            t0 = config.now()
+            out = dict(await fn(state))
+            tm = dict(state.get("timings") or {})
+            for key, secs in {name: config.now() - t0, **(out.pop("timings", None) or {})}.items():
+                tm[key] = round(tm.get(key, 0.0) + secs, 2)
+            out["timings"] = tm
+            return out
+        return wrapper
+
     for name, fn in (("gate", gate), ("memory_answer", memory_answer), ("plan", plan), ("search", search), ("read", read), ("verify", verify), ("answer", answer)):
-        g.add_node(name, fn)
+        g.add_node(name, timed(name, fn))
     g.add_edge(START, "gate")
     g.add_conditional_edges("gate", after_gate, {"memory_answer": "memory_answer", "plan": "plan"})
     g.add_edge("memory_answer", END)

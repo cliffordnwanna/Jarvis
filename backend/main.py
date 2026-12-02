@@ -212,8 +212,8 @@ def _previous_assistant_message(thread_id: str, user_id: str) -> str | None:
     return None
 
 
-async def persist_message(conversation_id: str, user_id: str, role: str, content: str) -> None:
-    persist_turn(conversation_id, user_id, role, content, source="text")
+async def persist_message(conversation_id: str, user_id: str, role: str, content: str, extra_meta: dict | None = None) -> None:
+    persist_turn(conversation_id, user_id, role, content, source="text", extra_meta=extra_meta)
 
 
 async def get_or_create_conversation(conversation_id: str, user_id: str) -> bool:

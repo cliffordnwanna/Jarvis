@@ -126,16 +126,17 @@ def ensure_conversation(conversation_id: str, user_id: str, title: str = "New co
         raise HTTPException(503, "Storage unavailable") from None
 
 
-def persist_turn(conversation_id: str, user_id: str, role: str, content: str, source: str | None = None) -> None:
-    """source ('text' | 'voice') is stored in messages.meta so the other modality can tell where a turn came from."""
+def persist_turn(conversation_id: str, user_id: str, role: str, content: str, source: str | None = None, extra_meta: dict | None = None) -> None:
+    """source ('text' | 'voice') is stored in messages.meta so the other modality can tell where a turn came from.
+    extra_meta is merged into meta (Deep research stores its per-run usage there for the daily cap)."""
     if role not in ("user", "assistant") or not content.strip():
         raise HTTPException(422, "Invalid conversation turn")
     db = get_supabase()
     require_owned_record("conversations", conversation_id, user_id, db=db)
     try:
         row = {"conversation_id": record_uuid(conversation_id), "user_id": user_id, "role": role, "content": content}
-        if source:
-            row["meta"] = {"source": source}
+        if source or extra_meta:
+            row["meta"] = {**({"source": source} if source else {}), **(extra_meta or {})}
         result = db.table("messages").insert(row).execute()
         if not result or not result.data:
             raise HTTPException(503, "Conversation turn was not saved")

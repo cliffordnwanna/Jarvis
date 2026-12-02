@@ -16,7 +16,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from backend.auth import get_current_user
-from backend.research import config
+from backend.research import config, usage
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -40,6 +40,23 @@ def _sse(payload: dict) -> str:
     return f"data: {json.dumps(payload)}\n\n"
 
 
+async def _remember_in_chat(app, thread_id: str, user_id: str, goal: str, answer: str) -> None:
+    """Put the Deep question and its final answer (with its Sources list) into the normal chat thread, so a plain-chat follow-up ("which of those
+    is newest?") sees them. Only the checked answer goes in, never raw pages. Failure is logged and never breaks the turn."""
+    try:
+        from langchain_core.messages import AIMessage, HumanMessage
+        from backend.db.checkpointer import owned_graph_config
+        chat = app.state.graph
+        cfg = await owned_graph_config(chat, thread_id, user_id)
+        await chat.aupdate_state(
+            cfg,
+            {"messages": [HumanMessage(content=goal), AIMessage(content=answer, additional_kwargs={"deep_research": True})], "user_id": user_id},
+            as_node="agent",
+        )
+    except Exception as exc:
+        logger.error("[research] could not add the answer to the chat thread (%s)", type(exc).__name__)
+
+
 @router.post("/agent/deep")
 async def agent_deep(request: Request, background_tasks: BackgroundTasks, user_id: str = Depends(get_current_user)):
     if not config.enabled():
@@ -55,6 +72,12 @@ async def agent_deep(request: Request, background_tasks: BackgroundTasks, user_i
     if prior.values and prior.values.get("user_id") != user_id:
         raise HTTPException(404, "Record not found")
     goal = body.messages[-1].content
+    limit_message = await asyncio.to_thread(usage.check, user_id)
+    if limit_message:
+        async def refused():
+            yield _sse({"content": limit_message})
+            yield "data: [DONE]\n\n"
+        return StreamingResponse(refused(), media_type="text/event-stream")
     if is_first:
         background_tasks.add_task(app_main._update_title_async, thread_id, user_id, goal)
 
@@ -71,15 +94,18 @@ async def agent_deep(request: Request, background_tasks: BackgroundTasks, user_i
             return
         answer = state.get("answer") or "I couldn't produce a checked answer."
         bd = state.get("budget", {})
-        logger.info("[research] status=%s route=%s searches=%s fetches=%s llm_calls=%s usd=%.4f seconds=%.1f ledger=%s fallback=%s",
+        logger.info("[research] status=%s route=%s searches=%s fetches=%s llm_calls=%s usd=%.4f seconds=%.1f ledger=%s fallback=%s timings=%s",
                     state.get("status"), state.get("route"), bd.get("searches"), bd.get("fetches"), bd.get("llm_calls"), bd.get("usd", 0),
-                    config.now() - bd.get("started", config.now()), len(state.get("ledger") or []), state.get("synth_fallback"))
+                    config.now() - bd.get("started", config.now()), len(state.get("ledger") or []), state.get("synth_fallback"), state.get("timings"))
         try:
             await app_main.persist_message(thread_id, user_id, "user", goal)
-            await app_main.persist_message(thread_id, user_id, "assistant", answer)
+            await app_main.persist_message(thread_id, user_id, "assistant", answer,
+                                           extra_meta={"deep": {"searches": int(bd.get("searches") or 0), "fetches": int(bd.get("fetches") or 0)}})
         except Exception as exc:
             logger.error("Deep research persistence failed (%s)", type(exc).__name__)
             yield _sse({"error": "The answer could not be saved to the conversation."})
+        else:
+            await _remember_in_chat(request.app, thread_id, user_id, goal, answer)
         yield _sse({"content": answer})
         yield "data: [DONE]\n\n"
 

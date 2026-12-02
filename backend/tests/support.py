@@ -89,6 +89,7 @@ class Query:
 
     def select(self, *args): return self
     def eq(self, key, value): self.filters.append(lambda row: row.get(key) == value); return self
+    def gte(self, key, value): self.filters.append(lambda row: str(row.get(key) or "") >= str(value)); return self
     def neq(self, key, value): self.filters.append(lambda row: row.get(key) != value); return self
     def is_(self, key, value): self.filters.append(lambda row: row.get(key) is None); return self
     def order(self, *args, **kwargs): return self

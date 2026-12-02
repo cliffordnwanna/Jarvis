@@ -167,6 +167,9 @@ class GraphFaithfulnessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state["rejected"]["verifier_dropped"], 1)
         self.assertTrue(any("Searching" in e["progress"] for e in events))
         self.assertTrue(any("Reading 2 pages" in e["progress"] for e in events))
+        for step in ("plan", "search", "read", "read_fetch", "read_extract", "verify", "answer"):
+            self.assertIn(step, state["timings"])               # per-step seconds are recorded for every run
+            self.assertGreaterEqual(state["timings"][step], 0)
 
     async def test_a_quote_that_is_not_on_the_page_never_reaches_the_ledger(self):
         s = web_script(extract={"claims": [{"claim": "Acme Robotics was founded in 1987.", "quote": "Acme Robotics was founded in 1987 by aliens in Leeds"}]})

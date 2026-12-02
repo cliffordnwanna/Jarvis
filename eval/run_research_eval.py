@@ -155,7 +155,7 @@ def main():
             r = {"answer": "", "status": f"error:{type(exc).__name__}", "log": [], "ledger": []}
         s = score(q, r)
         s.update({"seconds": round(r.get("latency_ms", 0) / 1000, 1), "usd": r.get("budget", {}).get("usd", 0), "searches": r.get("budget", {}).get("searches", 0),
-                  "fetches": r.get("budget", {}).get("fetches", 0), "rejected": r.get("rejected"), "synth_fallback": r.get("synth_fallback", False), "answer": r.get("answer", "")})
+                  "fetches": r.get("budget", {}).get("fetches", 0), "timings": r.get("timings", {}), "rejected": r.get("rejected"), "synth_fallback": r.get("synth_fallback", False), "answer": r.get("answer", "")})
         usd += s["usd"] or 0
         if a.judge and q["expect"] == "answer" and r.get("ledger"):
             try:
@@ -176,6 +176,11 @@ def main():
     print(f"(c) correct                       : answerable {sum(r['c_correct'] for r in ans)}/{len(ans)} | unanswerable correct not_found {sum(r['c_correct'] for r in unans)}/{len(unans)} | memory-first correct, zero web {sum(r['c_correct'] for r in mem)}/{len(mem)}")
     if rows:
         print(f"time per question                 : median {secs[len(secs)//2]} s, worst {secs[-1]} s | model cost total ${usd:.4f}, per question ${usd/len(rows):.4f} (Tavily searches extra: {sum(r['searches'] for r in rows)} credits)")
+    web = [r for r in rows if r.get("timings") and r["searches"]]
+    if web:
+        steps = ("plan", "search", "read_fetch", "read_extract", "verify", "answer")
+        med = lambda xs: sorted(xs)[len(xs) // 2]
+        print("per-step seconds, web runs (median / worst): " + " | ".join(f"{k} {med([r['timings'].get(k, 0) for r in web]):.1f}/{max(r['timings'].get(k, 0) for r in web):.1f}" for k in steps))
     print(f"answers replaced by the plain evidence list (draft failed checks): {sum(r['synth_fallback'] for r in rows)}")
     print(f"checks removed per run (wrong-subject page / quote not verbatim / number not in quote / verifier dropped): " + " / ".join(str(sum((r['rejected'] or {}).get(k, 0) for r in rows)) for k in ("entity_mismatch", "quote_not_verbatim", "number_not_in_quote", "verifier_dropped")))
     if a.judge:

@@ -57,6 +57,46 @@ class Phase1Tests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([row["role"] for row in self.db.rows["messages"]], ["user", "assistant"])
         self.remember.assert_not_awaited()                       # a web answer is not a fact about the user
 
+    async def _deep(self, text="When was Acme Robotics founded?"):
+        from backend.tests.test_research import web_script
+        main.app.state.research_graph = None
+        self.addCleanup(setattr, main.app.state, "research_graph", None)
+        with patch.dict("os.environ", {"JARVIS_RESEARCH": "1"}), patch("backend.research.deps.live", return_value=web_script().deps()):
+            return await self.client.post("/agent/deep", json={"thread_id": CONVERSATION, "messages": [{"role": "user", "content": text}]})
+
+    async def test_deep_answer_and_sources_are_added_to_the_plain_chat_thread(self):
+        r = await self._deep()
+        self.assertIn("founded in 1987 [1]", r.text)
+        state = await main.app.state.graph.aget_state({"configurable": {"thread_id": f"{A}:{CONVERSATION}"}})
+        texts = [m.content for m in state.values["messages"]]
+        self.assertEqual(texts[0], "When was Acme Robotics founded?")
+        self.assertIn("founded in 1987 [1]", texts[1])
+        self.assertIn("Sources", texts[1])
+        self.assertEqual(state.values["user_id"], A)               # ownership check in the chat path still passes afterwards
+        r2 = await self.client.post("/agent", json={"thread_id": CONVERSATION, "messages": [{"role": "user", "content": "and when did it move?"}]})
+        self.assertEqual(r2.status_code, 200)
+
+    async def test_deep_run_records_its_usage_and_the_daily_cap_stops_the_next_one(self):
+        await self._deep()
+        meta = [m["meta"] for m in self.db.rows["messages"] if m["role"] == "assistant"][0]
+        self.assertGreaterEqual(meta["deep"]["searches"], 1)
+        self.assertGreaterEqual(meta["deep"]["fetches"], 1)
+        with patch.dict("os.environ", {"RESEARCH_DAILY_SEARCHES": "1"}):
+            before = len(self.db.rows["messages"])
+            r = await self._deep("another question")
+        self.assertIn("today's limit", r.text)
+        self.assertNotIn('"progress"', r.text)
+        self.assertEqual(len(self.db.rows["messages"]), before)  # a refused run saves nothing and costs nothing
+
+    async def test_daily_cap_is_per_user_and_fails_open_on_a_database_error(self):
+        from backend.research import usage
+        self.db.rows["messages"].append({"id": "x", "conversation_id": CONVERSATION, "user_id": B, "role": "assistant", "content": "a",
+                                         "meta": {"deep": {"searches": 99, "fetches": 99}}, "created_at": "2999-01-01T00:00:00+00:00"})
+        self.assertIsNone(usage.check(A, self.db))                 # another user's usage does not count
+        self.assertIn("limit", usage.check(B, self.db))
+        self.db.failure = True
+        self.assertIsNone(usage.check(A, self.db))
+
     async def test_deep_mode_is_a_404_when_the_flag_is_off(self):
         with patch.dict("os.environ", {"JARVIS_RESEARCH": ""}):
             r = await self.client.post("/agent/deep", json={"thread_id": CONVERSATION, "messages": [{"role": "user", "content": "hi"}]})
