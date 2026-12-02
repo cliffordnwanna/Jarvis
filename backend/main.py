@@ -398,7 +398,12 @@ async def agent_endpoint(body: AgentInput, background_tasks: BackgroundTasks, us
                     previous = await prev_assistant_task
                 except Exception:
                     previous = None
-            outcome = await mem0_remember(extraction_messages(user_turn_content, previous), user_id=user_id, instructions=USER_ONLY_RULES)
+            if os.getenv("JARVIS_MEMORY_POLICY", "").strip().lower() == "legacy":
+                # Rollback switch: the old extraction (this turn's user AND assistant text, no rules). Set the env var and redeploy.
+                outcome = await mem0_remember([{"role": "user", "content": user_turn_content},
+                                               {"role": "assistant", "content": assistant_content}], user_id=user_id)
+            else:
+                outcome = await mem0_remember(extraction_messages(user_turn_content, previous), user_id=user_id, instructions=USER_ONLY_RULES)
             yield f"data: {json.dumps({'memory_status': outcome['status'], 'detail': outcome['detail']})}\n\n"
         yield "data: [DONE]\n\n"
 

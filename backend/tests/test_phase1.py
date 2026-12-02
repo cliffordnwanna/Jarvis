@@ -43,6 +43,12 @@ class Phase1Tests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([m["role"] for m in sent], ["user"])
         self.assertIn("USER", self.remember.await_args.kwargs["instructions"])
 
+    async def test_rollback_switch_restores_the_old_extraction(self):
+        with patch.dict("os.environ", {"JARVIS_MEMORY_POLICY": "legacy"}):
+            await self.client.post("/agent", json={"thread_id": CONVERSATION, "messages": [{"role": "user", "content": "synthetic fact"}]})
+        self.assertEqual([m["role"] for m in self.remember.await_args.args[0]], ["user", "assistant"])
+        self.assertNotIn("instructions", self.remember.await_args.kwargs)
+
     async def test_a_short_reply_also_carries_the_assistants_previous_message_as_context(self):
         self.db.rows["messages"].append({"id": "m0", "conversation_id": CONVERSATION, "user_id": A, "role": "assistant",
                                          "content": "Which gym is it, Lekki or Ikeja?", "meta": {}, "created_at": "2026-12-02T10:00:00+00:00"})
