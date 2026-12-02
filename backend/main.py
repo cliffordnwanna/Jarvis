@@ -325,7 +325,12 @@ async def agent_endpoint(body: AgentInput, background_tasks: BackgroundTasks, us
         background_tasks.add_task(_update_title_async, thread_id, user_id, user_turn["content"])
 
     user_turn_content = user_turn.get("content", "") if user_turn else ""
-    system_prompt, context_result = await build_turn_system_prompt(user_id, thread_id, user_turn_content)
+    from backend.tools import registry
+    # Tool selection runs alongside the context build (no added wait). [] = offer every tool (flag off, or any selection problem).
+    (system_prompt, context_result), tool_names = await asyncio.gather(
+        build_turn_system_prompt(user_id, thread_id, user_turn_content),
+        registry.select_tool_names(user_turn_content) if registry.enabled() else _no_tool_filter(),
+    )
     timing.mark("before_model_total", int((time.perf_counter() - request_started) * 1000))
     request_timings = timing.snapshot()
     timing.log_line("agent", request_timings)       # numbers only; read with `vercel logs`
@@ -337,7 +342,7 @@ async def agent_endpoint(body: AgentInput, background_tasks: BackgroundTasks, us
         try:
             async with asyncio.timeout(120):
                 async for chunk in graph.astream(
-                    {"messages": messages, "system_prompt": system_prompt, "user_id": user_id},
+                    {"messages": messages, "system_prompt": system_prompt, "user_id": user_id, "tool_names": tool_names},
                     config=graph_config,
                     stream_mode="messages",
                 ):
@@ -380,6 +385,10 @@ async def agent_endpoint(body: AgentInput, background_tasks: BackgroundTasks, us
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(stream(), media_type="text/event-stream")
+
+
+async def _no_tool_filter() -> list:
+    return []
 
 
 @app.get("/health")

@@ -68,6 +68,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--base-url", default="https://jarvis-api-sooty.vercel.app")
     ap.add_argument("--shape", default="eval", choices=["eval", "production"])
+    ap.add_argument("--registry", action="store_true", help="use per-turn tool selection for every request")
     ap.add_argument("--secret-file", default=os.path.join(os.path.expanduser("~"), ".jarvis", "eval_secret"))
     ap.add_argument("--label", default="baseline")
     ap.add_argument("--ids", default="")
@@ -87,6 +88,8 @@ def main():
             if r.get("skip"):
                 results.append({"id": r["id"], "skipped": r["skip"]}); print(f"{r['id']:>2} SKIP  {r['skip']}"); continue
             body = {"question": r["question"], "history": r.get("history", [])}
+            if a.registry:
+                body["registry"] = True          # per-turn tool selection for this request (needs the matching API version)
             if a.shape != "eval":
                 body["shape"] = a.shape          # "production": all 24 tool schemas, write tools stubbed (needs the matching API version)
             resp, err = None, None

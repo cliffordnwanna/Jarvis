@@ -146,6 +146,10 @@ class JarvisState(AgentState):
     # only by a system-prompt instruction with no code-level guarantee.
     user_id: str
 
+    # Names of the tools to SHOW the model on this turn (set per request by the caller). Empty or absent = show every tool, i.e. the old behaviour.
+    # Every tool stays registered in the graph either way; this only changes which schemas are sent. See backend/tools/registry.py.
+    tool_names: list[str]
+
 
 def _dynamic_prompt(state: JarvisState) -> list:
     prompt_text = state.get("system_prompt") or BASE_SYSTEM_PROMPT
@@ -169,8 +173,15 @@ def build_graph(checkpointer=None, tools=None):
         from langgraph.checkpoint.memory import MemorySaver
         checkpointer = MemorySaver()
 
+    def _model_for_turn(state, runtime=None):
+        wanted = set(state.get("tool_names") or [])
+        shown = [t for t in tools if t.name in wanted] if wanted else list(tools)
+        if wanted and not shown:           # names that match nothing: never run a turn with no tools by accident
+            shown = list(tools)
+        return llm.bind_tools(shown)
+
     return create_react_agent(
-        model=llm,
+        model=_model_for_turn,
         tools=tools,
         prompt=_dynamic_prompt,
         state_schema=JarvisState,

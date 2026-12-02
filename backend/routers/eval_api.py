@@ -44,6 +44,8 @@ class EvalAsk(BaseModel):
     history: list[EvalTurn] = Field(default_factory=list, max_length=30)
     # "eval" (default): 13 read tools, as in every run so far. "production": all 24 tool schemas, write tools stubbed (nothing is written).
     shape: str = Field(default="eval", pattern="^(eval|production)$")
+    # true: use the per-turn tool selection (backend/tools/registry.py) for this request even if JARVIS_TOOL_REGISTRY is off in production.
+    registry: bool = False
 
 
 def _mask(text: str, limit: int) -> str:
@@ -114,12 +116,13 @@ async def _mem0_hits(question: str, user_id: str) -> list[dict]:
              "text": _mask(r.get("memory", ""), 200)} for r in rows]
 
 
-async def _run_agent(question: str, history: list[dict], user_id: str, system_prompt: str, shape: str = "eval") -> dict:
+async def _run_agent(question: str, history: list[dict], user_id: str, system_prompt: str, shape: str = "eval",
+                     tool_names: list[str] | None = None) -> dict:
     graph = _get_graph(shape)
     thread_id = str(uuid4())
     messages = [{"role": h["role"], "content": h["content"]} for h in history] + [{"role": "user", "content": question}]
     result = await asyncio.wait_for(graph.ainvoke(
-        {"messages": messages, "system_prompt": system_prompt, "user_id": user_id},
+        {"messages": messages, "system_prompt": system_prompt, "user_id": user_id, "tool_names": tool_names or []},
         config={"configurable": {"thread_id": thread_id, "user_id": user_id}, "recursion_limit": 16},
     ), timeout=90)
     answer, tools, tokens_in, tokens_out, cached = "", [], 0, 0, 0
@@ -156,11 +159,18 @@ async def ask(body: EvalAsk, user_id: str = Depends(_authorize_dep)):
     started = time.perf_counter()
     timing.start()
     thread_id = str(uuid4())
-    system_prompt, context = await app_main.build_turn_system_prompt(user_id, thread_id, body.question)
+    from backend.tools import registry
+    use_registry = body.registry or registry.enabled()
+    async def _none():
+        return []
+    (system_prompt, context), tool_names = await asyncio.gather(
+        app_main.build_turn_system_prompt(user_id, thread_id, body.question),
+        registry.select_tool_names(body.question) if use_registry else _none(),
+    )
     context_ms = int((time.perf_counter() - started) * 1000)   # world state + profile + retrieval + prompt assembly (what /agent pays before the model starts)
     hits, run = await asyncio.gather(
         _mem0_hits(body.question, user_id),
-        _run_agent(body.question, [h.model_dump() for h in body.history], user_id, system_prompt, body.shape),
+        _run_agent(body.question, [h.model_dump() for h in body.history], user_id, system_prompt, body.shape, tool_names),
     )
     return {
         "answer": run["answer"],
@@ -171,5 +181,6 @@ async def ask(body: EvalAsk, user_id: str = Depends(_authorize_dep)):
         "timings": timing.snapshot(),   # ms per step; overlapping steps can sum to more than context_ms
         "usage": run["usage"],
         "latency_ms": int((time.perf_counter() - started) * 1000),
-        "tools_offered": len(production_tools() if body.shape == "production" else eval_tools()),
+        "tools_offered": len(tool_names) if tool_names else len(production_tools() if body.shape == "production" else eval_tools()),
+        "tool_names": tool_names,
     }

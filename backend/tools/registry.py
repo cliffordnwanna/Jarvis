@@ -1,0 +1,142 @@
+"""Per-turn tool selection: offer the model only the tools this message can plausibly need.
+
+Why: all 24 tool schemas are sent on every model call (about 3,900 tokens as OpenAI counts them, measured). A turn like "who is my sister?" needs
+three of them. The selector keeps a small always-on core (the memory lookups) and adds the best matches by embedding similarity plus a few
+exact-word triggers for tools whose name is a safety property (the timer sentinel). The tool *implementations* are untouched and every tool stays
+registered in the graph; only what the model is *shown* changes.
+
+Safe by construction:
+  * Off unless JARVIS_TOOL_REGISTRY=1 (or an eval request asks for it): the default behaviour is unchanged.
+  * Any failure (embedding error, missing key, bad input) returns [] which means "offer every tool".
+  * Tool names are matched against the real tool list, so a name that drifts out of ALL_TOOLS is simply skipped (a test guards it).
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import math
+import os
+import re
+from collections import OrderedDict
+
+logger = logging.getLogger(__name__)
+
+# Always offered: the three lookups that most answers need. They cost about 640 tokens together.
+CORE = ("search_my_memory", "read_memory_file_tool", "hybrid_search_notes_tool")
+
+# How many tools to add from the similarity ranking on top of the core.
+DEFAULT_K = 6
+
+# Extra text that is embedded with each tool so that the way people ASK for it matches it. Data, not logic: edit freely.
+HINTS = {
+    "get_world_state": "current time, date, weather, temperature, rain, where am I",
+    "get_goals": "my goals, what am I working towards, progress",
+    "manage_goal": "add, update, complete or drop a goal",
+    "web_search": "look it up online, search the web, latest news, who is, what is, current price",
+    "get_exchange_rate": "convert currency, dollars to naira, exchange rate",
+    "calculate": "calculate, maths, percent, how much is, add up",
+    "create_timer": "timer, countdown, set a timer for minutes or seconds",
+    "create_reminder": "remind me, reminder tomorrow, call on Friday, at a date and time",
+    "send_nudge": "add to my nudges, nudge me",
+    "find_nearby_places": "find near me, nearest, restaurant, mechanic, shop, around here",
+    "get_route_and_traffic": "directions, how long to get to, route, travel time, traffic to a place",
+    "check_traffic_to_saved_location": "how is traffic, leaving for work or home, commute",
+    "search_place_by_name": "where is a named place, address of, locate a place",
+    "set_named_location": "save this place as home or work, remember this location",
+    "add_person": "new person, meet someone, my friend named, add a contact",
+    "add_note_for_person": "note about a person, remember that someone likes or works at, tell me about their details",
+    "update_person_tool": "rename a person, correct their name, change relationship",
+    "save_to_memory": "remember this, save this, note that, I prefer, I like",
+    "create_memory_file_tool": "new project, new goal, start a business, a durable topic to keep",
+    "update_memory_file_tool": "I moved, I now work at, I changed, I left, update my employer or location",
+    "append_to_memory_file_tool": "add a new fact to an existing topic file",
+}
+
+# Exact-word triggers: if the message matches, the tool is offered regardless of ranking. Kept to cases where a miss would be a visible defect.
+TRIGGERS = {
+    "create_timer": re.compile(r"\b(timer|countdown|stopwatch)\b|\b(in|for)\s+\d+\s*(sec|second|min|minute|hour|hr)s?\b", re.I),
+    "create_reminder": re.compile(r"\bremind(er|ers)?\b", re.I),
+    "get_exchange_rate": re.compile(r"\b(exchange rate|naira|usd|dollars?|euros?|pounds?|convert)\b", re.I),
+    "calculate": re.compile(r"\b(calculate|how much is|percent|%)\b|\d\s*[\+\-\*/x×]\s*\d", re.I),
+    "find_nearby_places": re.compile(r"\b(near me|nearby|nearest|around here|closest)\b", re.I),
+    "get_route_and_traffic": re.compile(r"\b(directions?|route|traffic|how long to get)\b", re.I),
+    "check_traffic_to_saved_location": re.compile(r"\b(traffic|commute|leaving now|about to leave)\b", re.I),
+    "web_search": re.compile(r"\b(search (the )?(web|online|internet)|look (it )?up online|google)\b", re.I),
+}
+
+_vectors: dict[str, list[float]] | None = None
+_lock = asyncio.Lock()
+_cache: "OrderedDict[str, list[str]]" = OrderedDict()
+_CACHE_MAX = 256
+
+
+def enabled() -> bool:
+    return os.getenv("JARVIS_TOOL_REGISTRY", "").strip() == "1"
+
+
+def _tool_text(tool) -> str:
+    first = (tool.description or "").strip().split("\n")[0].strip()
+    return f"{tool.name}: {first}. {HINTS.get(tool.name, '')}".strip()
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a)) or 1.0
+    nb = math.sqrt(sum(y * y for y in b)) or 1.0
+    return dot / (na * nb)
+
+
+async def _embed(texts: list[str]) -> list[list[float]]:
+    from openai import AsyncOpenAI
+    client = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+    res = await client.embeddings.create(model="text-embedding-3-small", input=[t[:2000] for t in texts])
+    return [d.embedding for d in res.data]
+
+
+async def _tool_vectors() -> dict[str, list[float]]:
+    """Embeds every tool description once per process (24 short texts, one call), then reuses the vectors."""
+    global _vectors
+    if _vectors is not None:
+        return _vectors
+    async with _lock:
+        if _vectors is None:
+            from backend.agent import ALL_TOOLS
+            vecs = await _embed([_tool_text(t) for t in ALL_TOOLS])
+            _vectors = {t.name: v for t, v in zip(ALL_TOOLS, vecs)}
+    return _vectors
+
+
+def rank(query_vec: list[float], vectors: dict[str, list[float]], exclude: set[str], k: int) -> list[str]:
+    scored = sorted(((_cosine(query_vec, v), n) for n, v in vectors.items() if n not in exclude), reverse=True)
+    return [n for _, n in scored[:k]]
+
+
+def triggered(query: str, valid: set[str]) -> list[str]:
+    return [n for n, rx in TRIGGERS.items() if n in valid and rx.search(query or "")]
+
+
+async def select_tool_names(query: str, k: int = DEFAULT_K) -> list[str]:
+    """Names of the tools to offer for this message. [] means "offer everything" (the safe default on any problem)."""
+    from backend.utils import timing
+    query = (query or "").strip()
+    if len(query.split()) < 3:          # "yes", "do it", "and then?": too little to rank on; a follow-up may need any tool
+        return []
+    key = f"{k}|{query.lower()}"
+    if key in _cache:
+        _cache.move_to_end(key)
+        return list(_cache[key])
+    try:
+        with timing.span("tool_select"):
+            from backend.agent import ALL_TOOLS
+            valid = {t.name for t in ALL_TOOLS}
+            vectors, qv = await asyncio.gather(_tool_vectors(), _embed([query]))
+            chosen = [n for n in CORE if n in valid]
+            chosen += [n for n in triggered(query, valid) if n not in chosen]
+            chosen += rank(qv[0], vectors, set(chosen), k)
+    except Exception as exc:
+        logger.error("tool selection failed (%s): offering all tools", type(exc).__name__)
+        return []
+    _cache[key] = chosen
+    if len(_cache) > _CACHE_MAX:
+        _cache.popitem(last=False)
+    return list(chosen)
