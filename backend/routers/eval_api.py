@@ -194,3 +194,34 @@ async def ask(body: EvalAsk, user_id: str = Depends(_authorize_dep)):
         "tools_offered": len(tool_names) if tool_names else len(production_tools() if body.shape == "production" else eval_tools()),
         "tool_names": tool_names,
     }
+
+
+class ResearchAsk(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    question: str = Field(min_length=1, max_length=500)
+
+
+_research_graph = None
+
+
+@router.post("/research")
+async def research_ask(body: ResearchAsk, user_id: str = Depends(_authorize_dep)):
+    """Runs the deep-research graph for the eval user: real search, fetch and models, but an in-memory checkpointer and no conversation row.
+    Works whether or not JARVIS_RESEARCH is on (the secret is the gate), so the eval can run before the product flag is ever switched on."""
+    global _research_graph
+    from langgraph.checkpoint.memory import MemorySaver
+    from backend.research import config as rconfig, deps, graph as research
+    if _research_graph is None:
+        _research_graph = research.build_research_graph(deps.live(), MemorySaver())
+    started = time.perf_counter()
+    run_config = {"configurable": {"thread_id": str(uuid4())}, "recursion_limit": 40}
+    await asyncio.wait_for(_research_graph.ainvoke(research.initial_input(user_id, body.question), run_config), timeout=rconfig.budget().max_seconds + 30)
+    s = (await _research_graph.aget_state(run_config)).values
+    bd = s.get("budget", {})
+    return {
+        "answer": s.get("answer", ""), "status": s.get("status"), "route": s.get("route"),
+        "ledger": [{"claim": e["claim"], "url": e["url"], "title": e["title"], "quote": e["quote"]} for e in s.get("ledger", [])],
+        "fetched": s.get("fetched", []), "failed": s.get("failed", []), "log": s.get("log", []), "rejected": s.get("rejected", {}),
+        "notes": s.get("notes", []), "synth_fallback": s.get("synth_fallback", False),
+        "budget": {k: v for k, v in bd.items() if k != "started"}, "latency_ms": int((time.perf_counter() - started) * 1000),
+    }

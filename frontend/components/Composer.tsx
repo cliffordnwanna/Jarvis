@@ -1,6 +1,6 @@
 'use client'
 
-import { AudioLines, Send, Square } from 'lucide-react'
+import { AudioLines, Send, Square, Telescope } from 'lucide-react'
 import { DictationButton } from '@/components/DictationButton'
 import { composerAction } from '@/lib/home-ui'
 
@@ -19,6 +19,9 @@ interface Props {
   getToken: () => Promise<string | null>
   onDictated: (text: string) => void
   onError: (message: string) => void
+  deepAvailable: boolean                  // the Deep feature flag
+  deep: boolean                           // Deep mode is switched on for the next message
+  onToggleDeep: () => void
 }
 
 const ACTION = 'flex h-11 min-w-[44px] shrink-0 items-center justify-center rounded-xl transition-colors'
@@ -31,6 +34,17 @@ export function Composer(p: Props) {
   return (
     <div className="shrink-0 border-t border-jarvis-border bg-jarvis-surface px-3 pt-2 pb-[max(8px,env(safe-area-inset-bottom))] pl-[max(12px,env(safe-area-inset-left))] pr-[max(12px,env(safe-area-inset-right))]">
       <div className="mx-auto flex w-full max-w-3xl items-end gap-2">
+        {p.deepAvailable && p.signedIn && (
+          <button
+            onClick={p.onToggleDeep}
+            aria-pressed={p.deep}
+            aria-label={p.deep ? 'Deep research is on: answers are checked against pages I read' : 'Turn on deep research'}
+            title={p.deep ? 'Deep research: on (about 20 seconds, checked against sources)' : 'Deep research: off'}
+            className={`${ACTION} border ${p.deep ? 'border-jarvis-accent bg-jarvis-accent/20 text-jarvis-accent' : 'border-jarvis-border bg-jarvis-bg text-jarvis-muted hover:text-jarvis-text'}`}
+          >
+            <Telescope size={18} />
+          </button>
+        )}
         <div className="relative min-w-0 flex-1">
           <textarea
             value={p.input}

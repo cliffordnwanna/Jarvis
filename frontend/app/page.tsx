@@ -19,11 +19,14 @@ import { CopyButton } from '@/components/CopyButton'
 import { viewportBox } from '@/lib/home-ui'
 import { ReadAloudButton } from '@/components/ReadAloudButton'
 import { flagOn } from '@/lib/dictation'
+import { parseDeepAnswer } from '@/lib/deep'
 
 const JARVIS_URL = process.env.NEXT_PUBLIC_JARVIS_URL || 'http://localhost:8000'
 // Off unless set to 1 at build time. Off = the composer mic still opens live voice, exactly as before.
 const DICTATION = flagOn(process.env.NEXT_PUBLIC_DICTATION)
 const READ_ALOUD = flagOn(process.env.NEXT_PUBLIC_READ_ALOUD)
+// Deep research (needs JARVIS_RESEARCH=1 on the API too). Off = no toggle, /agent only.
+const DEEP = flagOn(process.env.NEXT_PUBLIC_DEEP)
 
 interface ConversationSummary {
   id: string
@@ -58,6 +61,8 @@ export default function HomePage() {
     try { window.localStorage.setItem('jarvis_dictation_send', on ? '1' : '0') } catch {}
   }
   const [streaming, setStreaming] = useState(false)
+  const [deep, setDeep] = useState(false)               // Deep mode for the next messages (only when the DEEP flag is on)
+  const [progress, setProgress] = useState('')           // 'Reading 3 pages', streamed by /agent/deep
   const [locationPermission, setLocationPermission] = useState<'granted' | 'denied' | 'prompt' | 'unknown'>('unknown')
   const [activeTimer, setActiveTimer] = useState<{ label: string; seconds: number; msgIndex: number } | null>(null)
   const [activeMap, setActiveMap] = useState<{
@@ -597,6 +602,7 @@ export default function HomePage() {
           try {
             const data = JSON.parse(line.slice(6))
             if (data.error) { streamFailed = true; setRequestError(data.error) }
+            if (typeof data.progress === 'string') setProgress(data.progress)
             if (data.memory_status === 'failed') setRequestError('The conversation was saved, but long-term memory storage failed.')
             if (data.content) {
               receivedAny = true
@@ -667,10 +673,10 @@ export default function HomePage() {
         }
       }
     } finally {
-      if (isCurrent()) setStreaming(false)
+      if (isCurrent()) { setStreaming(false); setProgress('') }
       if (streamAbort.current === controller) streamAbort.current = null
     }
-  }, [input, streaming, userToken, messages, contextReady, refreshContext, handleTimerFromResponse, handleMapFromResponse, threadId, refreshConversations])
+  }, [input, streaming, deep, userToken, messages, contextReady, refreshContext, handleTimerFromResponse, handleMapFromResponse, threadId, refreshConversations])
 
   const stopStreaming = () => { streamAbort.current?.abort() }
 
@@ -793,7 +799,9 @@ export default function HomePage() {
                 </div>
               )}
               {messages.map((msg, i) => {
-                const displayContent = msg.content
+                // A deep-research answer carries a Sources list of links: show them as real (web-only) links, and keep the rest as plain text.
+                const deepAnswer = msg.role === 'assistant' ? parseDeepAnswer(msg.content) : null
+                const displayContent = (deepAnswer ? deepAnswer.body : msg.content)
                   .replace(/\s*__TIMER__:\d+(?:\.\d+)?:[^\n]+/gm, '')
                   .replace(/\s*__MAP_PLACES__:\[[\s\S]+?\](?:\n|$)/gm, '')
                   .replace(/\s*__MAP_ROUTE__:\{[\s\S]+?\}(?:\n|$)/gm, '')
@@ -809,11 +817,24 @@ export default function HomePage() {
                         ? 'bg-jarvis-accent text-white rounded-br-sm'
                         : 'bg-jarvis-surface text-jarvis-text rounded-bl-sm border border-jarvis-border'
                     }`}>
-                      {displayContent || (streaming && i === messages.length - 1 ? '▋' : '')}
+                      {displayContent || (streaming && i === messages.length - 1 ? (progress ? `${progress}…` : '▋') : '')}
+                      {deepAnswer && (
+                        <div className="mt-2 border-t border-jarvis-border pt-2 text-xs text-jarvis-muted">
+                          <p className="mb-1 font-medium">Sources</p>
+                          <ol className="space-y-1">
+                            {deepAnswer.sources.map(s => (
+                              <li key={s.n} className="whitespace-normal">
+                                {s.n}. <a href={s.url} target="_blank" rel="noopener noreferrer nofollow" className="break-all text-jarvis-accent underline">{s.title}</a>
+                              </li>
+                            ))}
+                          </ol>
+                          {deepAnswer.tail && <p className="mt-2 whitespace-normal">{deepAnswer.tail}</p>}
+                        </div>
+                      )}
                     </div>
                     {msg.role === 'assistant' && displayContent && !(streaming && i === messages.length - 1) && (
                       <div className="-ml-3 flex items-center">
-                        <CopyButton text={displayContent} onError={setRequestError} />
+                        <CopyButton text={deepAnswer ? displayContent + '\n\nSources:\n' + deepAnswer.sources.map(s => s.n + '. ' + s.title + ' ' + s.url).join('\n') : displayContent} onError={setRequestError} />
                         {READ_ALOUD && <ReadAloudButton text={msg.content} getToken={getToken} onError={setRequestError} />}
                       </div>
                     )}
@@ -856,6 +877,9 @@ export default function HomePage() {
               dictationDisabled={!threadId}
               getToken={getToken}
               onError={setRequestError}
+              deepAvailable={DEEP}
+              deep={deep}
+              onToggleDeep={() => setDeep(d => !d)}
               onDictated={text => {
                 setRequestError(null)
                 // Review first by default; "send immediately" sends it, unless a reply is still streaming.

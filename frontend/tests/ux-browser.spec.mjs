@@ -168,6 +168,19 @@ test.describe('phone viewport', () => {
     await expect(page.getByRole('button', { name: 'Copied' })).toBeVisible()
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('Welcome back.')
   })
+
+  test('a deep-research answer shows its sources as real web links, and a hostile link is never clickable', async ({ page }) => {
+    const answer = 'Python was first released in 1991 [1].\n\nSources:\n' +
+      '1. [Python (programming language) - Wikipedia](https://en.wikipedia.org/wiki/Python_(programming_language))\n' +
+      '2. [bad](javascript:alert(1))\n\nNot verified or limited: 2 pages could not be read.'
+    await setup(page, { messages: [{ role: 'user', content: 'When was Python released?' }, { role: 'assistant', content: answer }] })
+    const link = page.getByRole('link', { name: 'Python (programming language) - Wikipedia' })
+    await expect(link).toBeVisible()
+    await expect(link).toHaveAttribute('href', 'https://en.wikipedia.org/wiki/Python_(programming_language)')
+    await expect(link).toHaveAttribute('rel', /noopener/)
+    await expect(page.getByText('2 pages could not be read')).toBeVisible()
+    await expect(page.locator('a[href^="javascript"]')).toHaveCount(0)
+  })
 })
 
 test.describe('desktop viewport', () => {

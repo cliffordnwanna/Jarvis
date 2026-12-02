@@ -45,6 +45,8 @@ async def delete_owned_conversation(graph: CompiledStateGraph, conversation_id: 
             raise HTTPException(404, "Record not found")
         if state.values:
             await graph.checkpointer.adelete_thread(thread_id)
+    # Deep-research state for this conversation (its key embeds the authenticated user id and the conversation id just verified as owned).
+    await graph.checkpointer.adelete_thread(f"research:{user_id}:{conversation_id}")
     result = db.table("conversations").delete().eq("id", conversation_id).eq("user_id", user_id).execute()
     if not result or not result.data:
         raise HTTPException(404, "Record not found")

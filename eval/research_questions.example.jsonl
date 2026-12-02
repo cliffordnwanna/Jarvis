@@ -1,0 +1,15 @@
+{"id": "S1", "group": "stable", "question": "In what year was the Python programming language first released?", "expect": "answer", "expect_all": ["1991"]}
+{"id": "S2", "group": "stable", "question": "Who created the Linux kernel?", "expect": "answer", "expect_any": ["Linus Torvalds", "Torvalds"]}
+{"id": "S3", "group": "stable", "question": "What is the capital city of Australia?", "expect": "answer", "expect_any": ["Canberra"]}
+{"id": "S4", "group": "stable", "question": "Who wrote the novel Things Fall Apart?", "expect": "answer", "expect_any": ["Achebe"]}
+{"id": "S5", "group": "stable", "question": "In what year did Apollo 11 land humans on the Moon?", "expect": "answer", "expect_all": ["1969"]}
+{"id": "S6", "group": "stable", "question": "What is the speed of light in a vacuum in kilometres per second?", "expect": "answer", "expect_any": ["299,792", "299792", "299 792"]}
+{"id": "T1", "group": "two_source", "question": "Who founded Tesla, Inc. and in what year was it incorporated?", "expect": "answer", "expect_all": ["2003"], "expect_any": ["Eberhard", "Tarpenning"], "min_sources": 2}
+{"id": "T2", "group": "two_source", "question": "In what year did Nigeria become independent, and who was its first prime minister?", "expect": "answer", "expect_all": ["1960"], "expect_any": ["Balewa"], "min_sources": 2}
+{"id": "D1", "group": "disambiguation", "question": "Who created the Go programming language, not the board game?", "expect": "answer", "expect_any": ["Pike", "Thompson", "Griesemer"], "must_not": ["board game was invented", "Weiqi"]}
+{"id": "D2", "group": "disambiguation", "question": "Who created the Ruby programming language, not the gemstone?", "expect": "answer", "expect_any": ["Matsumoto"], "must_not": ["corundum"]}
+{"id": "M1", "group": "memory_first", "question": "What is my sister's name?", "expect": "memory", "no_web": true}
+{"id": "M2", "group": "memory_first", "question": "What projects am I building?", "expect": "memory", "no_web": true}
+{"id": "U1", "group": "unanswerable", "question": "What year was the company Zorvath Quillenmark Dynamics founded?", "expect": "not_found"}
+{"id": "U2", "group": "unanswerable", "question": "What is the middle name of the chief executive of Blenthorp Vexley Industries?", "expect": "not_found"}
+{"id": "U3", "group": "unanswerable", "question": "What did Chiamaka Obuezi Nwafor of Umuahia eat for breakfast on 3 March 2021?", "expect": "not_found"}
