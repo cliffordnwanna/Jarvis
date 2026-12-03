@@ -1,0 +1,63 @@
+{"text":"Research the salary range for a senior data engineer in Sydney and cite sources","label":"deep"}
+{"text":"Compare the Subclass 482 and 186 visa requirements for software engineers","label":"deep"}
+{"text":"What are the latest changes to the Nigerian import duty rules?","label":"deep"}
+{"text":"Look up the current Bank of England base rate","label":"deep"}
+{"text":"Find out who the CEO of Shopify is","label":"deep"}
+{"text":"Search for reviews of the Framework Laptop 13","label":"deep"}
+{"text":"Which is better for a small API, FastAPI or Flask? compare them with sources","label":"deep"}
+{"text":"What\u0027s the latest stable version of Next.js?","label":"deep"}
+{"text":"Research how pgvector indexes compare, HNSW versus IVFFlat","label":"deep"}
+{"text":"What are the eligibility requirements for the UK Global Talent visa?","label":"deep"}
+{"text":"Look up the opening hours of the British Library","label":"deep"}
+{"text":"Give me sources for the claim that sleep under 6 hours raises heart risk","label":"deep"}
+{"text":"What is the market share of Kubernetes among container orchestrators? cite it","label":"deep"}
+{"text":"Find out how much Vercel charges for the Pro plan","label":"deep"}
+{"text":"Latest news about OpenAI model releases","label":"deep"}
+{"text":"/deep who maintains the Mem0 open source project","label":"deep"}
+{"text":"Compare Deepgram and AssemblyAI pricing for speech to text","label":"deep"}
+{"text":"In what year was the Python programming language first released?","label":"deep"}
+{"text":"Who created the Linux kernel?","label":"deep"}
+{"text":"Who founded Tesla, Inc. and in what year was it incorporated?","label":"deep"}
+{"text":"In what year did Nigeria become independent, and who was its first prime minister?","label":"deep"}
+{"text":"Who created the Go programming language, not the board game?","label":"deep"}
+{"text":"What year was the company Zorvath Quillenmark Dynamics founded?","label":"deep"}
+{"text":"What is the middle name of the chief executive of Blenthorp Vexley Industries?","label":"deep"}
+{"text":"What does the EU AI Act require for general purpose models?","label":"deep"}
+{"text":"What is my sister\u0027s name?","label":"chat"}
+{"text":"What projects am I building?","label":"chat"}
+{"text":"Remind me to call mum at 6pm","label":"chat"}
+{"text":"Set a timer for 10 minutes","label":"chat"}
+{"text":"What do you know about my goals?","label":"chat"}
+{"text":"Do you remember what I said about the gym?","label":"chat"}
+{"text":"Add a person called Tolu to my contacts","label":"chat"}
+{"text":"How long will it take to get to Lekki from here?","label":"chat"}
+{"text":"Convert 50 pounds to naira","label":"chat"}
+{"text":"What is 17 times 23?","label":"chat"}
+{"text":"Good morning","label":"chat"}
+{"text":"Thanks, that helps","label":"chat"}
+{"text":"What\u0027s the weather like today?","label":"chat"}
+{"text":"What time is it in Lagos?","label":"chat"}
+{"text":"Tell me about my week","label":"chat"}
+{"text":"Who is my manager?","label":"chat"}
+{"text":"Help me write a short message to my landlord about the heater","label":"chat"}
+{"text":"Rewrite this sentence to sound friendlier: send me the file","label":"chat"}
+{"text":"I feel tired today, any ideas?","label":"chat"}
+{"text":"What should I focus on this afternoon?","label":"chat"}
+{"text":"Schedule a meeting with Ada for Friday at 10","label":"chat"}
+{"text":"When is Chidi\u0027s birthday?","label":"chat"}
+{"text":"Call Emeka","label":"chat"}
+{"text":"What did I tell you about my trip?","label":"chat"}
+{"text":"Can you summarise our conversation so far?","label":"chat"}
+{"text":"What is the capital of France?","label":"chat"}
+{"text":"Explain what a closure is in Python","label":"chat"}
+{"text":"Do I have anything due tomorrow?","label":"chat"}
+{"text":"Which of my friends did I last speak to?","label":"chat"}
+{"text":"What are my nudges for today?","label":"chat"}
+{"text":"Leave by what time if I need to arrive at 8:30?","label":"chat"}
+{"text":"Is 2 plus 2 equal to 5?","label":"chat"}
+{"text":"How are you?","label":"chat"}
+{"text":"Tell me a joke","label":"chat"}
+{"text":"Draft a to-do list for the weekend","label":"chat"}
+{"text":"What goals did I set last month?","label":"chat"}
+{"text":"Who is Kelechi to me?","label":"chat"}
+{"text":"Save a note that the dentist is on the 14th","label":"chat"}

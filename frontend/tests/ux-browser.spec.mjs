@@ -37,6 +37,7 @@ async function setup(page, { agent, timezone = 'Europe/Paris', signedIn = true, 
     if (p === '/context/update') { seen.contextUpdates++; return json({ status: 'ok' }) }
     if (p === '/world-state') return json({ temporal: { timezone, time_of_day: 'afternoon' }, location: { city: 'Exampleton' }, environment: { weather: { temp_c: 24, condition: 'Clouds' } } })
     if (p === '/nudges') return json([])
+    if (p === '/agent/deep') { seen.deep = (seen.deep || 0) + 1; seen.deepBody = req.postDataJSON(); return route.fulfill({ headers: h, contentType: 'text/event-stream', body: 'data: {"progress":"Reading 2 pages"}\n\ndata: {"content":"Checked answer [1].\\n\\nSources:\\n1. [Example](https://example.com/a)"}\n\ndata: [DONE]\n\n' }) }
     if (p === '/agent') { seen.agent++; return agent ? agent(route, h, seen.agent) : route.fulfill({ headers: h, contentType: 'text/event-stream', body: 'data: {"content":"Hello"}\n\ndata: [DONE]\n\n' }) }
     return json({})
   })
@@ -167,6 +168,23 @@ test.describe('phone viewport', () => {
     await page.getByRole('button', { name: 'Copy this reply' }).click()
     await expect(page.getByRole('button', { name: 'Copied' })).toBeVisible()
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('Welcome back.')
+  })
+
+  test('Verify with sources re-asks the question in Deep mode, and /deep forces it; plain messages stay on /agent', async ({ page }) => {
+    const seen = await setup(page, { messages: [{ role: 'user', content: 'When was Python released?' }, { role: 'assistant', content: 'In 1991.' }] })
+    await page.getByRole('button', { name: 'Verify this answer with sources' }).click()
+    await expect(page.getByRole('link', { name: 'Example' })).toBeVisible()
+    expect(seen.deep).toBe(1)
+    expect(seen.deepBody.messages[0].content).toBe('When was Python released?')
+    expect(seen.agent).toBe(0)
+    await page.getByLabel('Message JARVIS').fill('/deep who maintains Mem0')
+    await page.getByLabel('Message JARVIS').press('Enter')
+    await expect.poll(() => seen.deep).toBe(2)
+    await page.getByLabel('Message JARVIS').fill('hello there')
+    await page.getByLabel('Message JARVIS').press('Enter')
+    await expect.poll(() => seen.agent).toBe(1)
+    expect(seen.deep).toBe(2)
+    await expect(page.getByRole('button', { name: /Turn on deep research|Deep research/ })).toHaveCount(0)    // the composer toggle is gone
   })
 
   test('a deep-research answer shows its sources as real web links, and a hostile link is never clickable', async ({ page }) => {

@@ -20,6 +20,7 @@ import { viewportBox } from '@/lib/home-ui'
 import { ReadAloudButton } from '@/components/ReadAloudButton'
 import { flagOn } from '@/lib/dictation'
 import { parseDeepAnswer } from '@/lib/deep'
+import { Telescope } from 'lucide-react'
 
 const JARVIS_URL = process.env.NEXT_PUBLIC_JARVIS_URL || 'http://localhost:8000'
 // Off unless set to 1 at build time. Off = the composer mic still opens live voice, exactly as before.
@@ -61,7 +62,6 @@ export default function HomePage() {
     try { window.localStorage.setItem('jarvis_dictation_send', on ? '1' : '0') } catch {}
   }
   const [streaming, setStreaming] = useState(false)
-  const [deep, setDeep] = useState(false)               // Deep mode for the next messages (only when the DEEP flag is on)
   const [progress, setProgress] = useState('')           // 'Reading 3 pages', streamed by /agent/deep
   const [locationPermission, setLocationPermission] = useState<'granted' | 'denied' | 'prompt' | 'unknown'>('unknown')
   const [activeTimer, setActiveTimer] = useState<{ label: string; seconds: number; msgIndex: number } | null>(null)
@@ -550,9 +550,12 @@ export default function HomePage() {
     }
   }, [worldState])
 
-  const sendMessage = useCallback(async (overrideInput?: string) => {
+  const sendMessage = useCallback(async (overrideInput?: string, forceDeep = false) => {
     const text = (overrideInput ?? input).trim()
     if (!text || streaming || !userToken || !threadId) return
+    // Deep research: "/deep question" or the Verify-with-sources action goes to /agent/deep (needs NEXT_PUBLIC_DEEP). Everything else goes to /agent,
+    // where the server decides on its own whether a research question should be answered by Deep (JARVIS_DEEP_AUTO) and streams the same events.
+    const useDeep = DEEP && (forceDeep || /^\/deep\b/i.test(text))
     const owner = accountScope.current.snapshot()
     const isCurrent = () => accountScope.current.isCurrent(owner) && threadRef.current === threadId
 
@@ -579,7 +582,7 @@ export default function HomePage() {
       const token = await getToken()
       if (!isCurrent()) return
       if (!token) throw new Error('No auth token')
-      const res = await fetch(`${JARVIS_URL}/agent`, {
+      const res = await fetch(`${JARVIS_URL}${useDeep ? '/agent/deep' : '/agent'}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ messages: [userMsg], thread_id: threadId }),
@@ -676,7 +679,7 @@ export default function HomePage() {
       if (isCurrent()) { setStreaming(false); setProgress('') }
       if (streamAbort.current === controller) streamAbort.current = null
     }
-  }, [input, streaming, deep, userToken, messages, contextReady, refreshContext, handleTimerFromResponse, handleMapFromResponse, threadId, refreshConversations])
+  }, [input, streaming, userToken, messages, contextReady, refreshContext, handleTimerFromResponse, handleMapFromResponse, threadId, refreshConversations])
 
   const stopStreaming = () => { streamAbort.current?.abort() }
 
@@ -821,10 +824,13 @@ export default function HomePage() {
                       {deepAnswer && (
                         <div className="mt-2 border-t border-jarvis-border pt-2 text-xs text-jarvis-muted">
                           <p className="mb-1 font-medium">Sources</p>
-                          <ol className="space-y-1">
+                          <ol className="flex flex-wrap gap-1.5">
                             {deepAnswer.sources.map(s => (
                               <li key={s.n} className="whitespace-normal">
-                                {s.n}. <a href={s.url} target="_blank" rel="noopener noreferrer nofollow" className="break-all text-jarvis-accent underline">{s.title}</a>
+                                <a href={s.url} target="_blank" rel="noopener noreferrer nofollow" title={s.title}
+                                   className="inline-flex max-w-[16rem] min-h-[32px] items-center gap-1 rounded-full border border-jarvis-border bg-jarvis-bg px-2.5 py-1 text-jarvis-accent hover:border-jarvis-accent">
+                                  <span className="text-jarvis-muted">{s.n}</span><span className="truncate">{s.title}</span>
+                                </a>
                               </li>
                             ))}
                           </ol>
@@ -836,6 +842,14 @@ export default function HomePage() {
                       <div className="-ml-3 flex items-center">
                         <CopyButton text={deepAnswer ? displayContent + '\n\nSources:\n' + deepAnswer.sources.map(s => s.n + '. ' + s.title + ' ' + s.url).join('\n') : displayContent} onError={setRequestError} />
                         {READ_ALOUD && <ReadAloudButton text={msg.content} getToken={getToken} onError={setRequestError} />}
+                        {DEEP && !deepAnswer && !streaming && i > 0 && messages[i - 1].role === 'user' && (
+                          <button
+                            onClick={() => void sendMessage(messages[i - 1].content.replace(/^\s*\/deep\b[:\s]*/i, ''), true)}
+                            aria-label="Verify this answer with sources"
+                            title="Re-run this question as checked research, with sources"
+                            className="flex min-h-[44px] items-center gap-1 rounded-lg px-3 text-xs text-jarvis-muted transition-colors hover:text-jarvis-text"
+                          ><Telescope size={14} aria-hidden /> Verify with sources</button>
+                        )}
                       </div>
                     )}
                     {activeTimer && activeTimer.msgIndex === i && (
@@ -877,9 +891,6 @@ export default function HomePage() {
               dictationDisabled={!threadId}
               getToken={getToken}
               onError={setRequestError}
-              deepAvailable={DEEP}
-              deep={deep}
-              onToggleDeep={() => setDeep(d => !d)}
               onDictated={text => {
                 setRequestError(null)
                 // Review first by default; "send immediately" sends it, unless a reply is still streaming.

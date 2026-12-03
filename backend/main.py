@@ -314,9 +314,19 @@ async def build_turn_system_prompt(user_id: str, thread_id: str, user_turn_conte
 
 
 @app.post("/agent")
-async def agent_endpoint(body: AgentInput, background_tasks: BackgroundTasks, user_id: str = Depends(get_current_user)):
+async def agent_endpoint(request: Request, body: AgentInput, background_tasks: BackgroundTasks, user_id: str = Depends(get_current_user)):
     from backend.utils import timing
     request_started = time.perf_counter()
+    # Deep auto-routing (flag JARVIS_DEEP_AUTO, needs JARVIS_RESEARCH too; both off by default): a research question goes to the Deep graph, which
+    # streams the same SSE shape plus progress events. Memory, tool and chat turns never leave this function.
+    from backend.research import router as deep_router, config as research_config
+    if deep_router.enabled() and research_config.enabled() and body.messages:
+        from backend.research import deps as research_deps
+        live = research_deps.live()
+        route, reason = await deep_router.decide(body.messages[-1].content, deep_router.nano_route, lambda q: live.memory(q, user_id))
+        logger.info("[router] route=%s reason=%s", route, reason)
+        if route == "deep":
+            return await research_api.run_deep(request, background_tasks, user_id, body)
     timing.start()
     raw_messages = [message.model_dump() for message in body.messages]
     thread_id = str(body.thread_id or uuid4())

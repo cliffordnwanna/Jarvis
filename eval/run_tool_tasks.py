@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 TZ = ZoneInfo("Africa/Lagos")
+REGISTRY = False
 
 
 def calls(res, name):
@@ -167,7 +168,7 @@ async def run_local(question):
 
 
 def run_remote(http, base, secret, question):
-    r = http.post(base.rstrip("/") + "/internal/eval/ask", json={"question": question, "shape": "production"}, headers={"Authorization": f"Bearer {secret}"})
+    r = http.post(base.rstrip("/") + "/internal/eval/ask", json={"question": question, "shape": "production", "registry": bool(REGISTRY)}, headers={"Authorization": f"Bearer {secret}"})
     r.raise_for_status()
     d = r.json()
     if d["tools"] and "args" not in d["tools"][0]:
@@ -183,9 +184,12 @@ def main():
     ap.add_argument("--local", action="store_true")
     ap.add_argument("--base-url", default="https://jarvis-api-sooty.vercel.app")
     ap.add_argument("--secret-file", default=os.path.join(os.path.expanduser("~"), ".jarvis", "eval_secret"))
+    ap.add_argument("--registry", action="store_true", help="use per-turn tool selection (deployed API only)")
     ap.add_argument("--label", default="tool-tasks")
     ap.add_argument("--latency", choices=["auto", "on", "off"], default="auto", help="enforce each task's budget_s: auto = only against the deployed API (local runs include this machine's network)")
     a = ap.parse_args()
+    global REGISTRY
+    REGISTRY = a.registry
     wanted = {x.strip() for x in a.ids.split(",") if x.strip()}
     tasks = [t for t in TASKS if not wanted or t["id"] in wanted]
     os.makedirs(a.out, exist_ok=True)

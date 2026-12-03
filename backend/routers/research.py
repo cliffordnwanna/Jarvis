@@ -62,8 +62,14 @@ async def agent_deep(request: Request, background_tasks: BackgroundTasks, user_i
     if not config.enabled():
         raise HTTPException(404, "Not found")
     from backend import main as app_main            # lazy: main imports this router
-    from backend.research import graph as research
     body = app_main.AgentInput.model_validate(await request.json())
+    return await run_deep(request, background_tasks, user_id, body)
+
+
+async def run_deep(request: Request, background_tasks: BackgroundTasks, user_id: str, body):
+    """The Deep turn itself. Called by POST /agent/deep and by the /agent auto-router (backend/research/router.py)."""
+    from backend import main as app_main
+    from backend.research import graph as research
     thread_id = str(body.thread_id or uuid4())
     is_first = await app_main.get_or_create_conversation(thread_id, user_id)
     graph = get_research_graph(request.app)
@@ -71,7 +77,8 @@ async def agent_deep(request: Request, background_tasks: BackgroundTasks, user_i
     prior = await graph.aget_state(run_config)
     if prior.values and prior.values.get("user_id") != user_id:
         raise HTTPException(404, "Record not found")
-    goal = body.messages[-1].content
+    from backend.research.router import strip_prefix
+    goal = strip_prefix(body.messages[-1].content) or body.messages[-1].content
     limit_message = await asyncio.to_thread(usage.check, user_id)
     if limit_message:
         async def refused():
