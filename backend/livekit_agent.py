@@ -59,7 +59,7 @@ from backend.db.postgres import get_supabase
 from backend.db.cache import cache_get
 from backend.voice.tool_adapter import get_voice_tools
 from backend.voice.context import build_voice_system_prompt, shared_context_texts
-from backend.voice.ptt import IdleWatchdog, PttController, idle_seconds, parse_control, ptt_allowed
+from backend.voice.idle import IdleWatchdog, idle_seconds
 from backend.voice.tts import build_tts
 from backend.voice.pronunciation import tts_text_transforms
 from backend.voice.conversation import validate_voice_identity, persist_voice_turn, load_voice_history
@@ -102,24 +102,28 @@ class JarvisVoiceAgent(Agent):
 
 
 async def entrypoint(ctx: JobContext):
+    boot = time.monotonic()
+
+    def phase(name: str) -> None:
+        logger.info("[voice-boot] %s at +%.2fs job=%s room=%s", name, time.monotonic() - boot, ctx.job.id, ctx.room.name)
+
     try:
+        phase("job received")                      # the worker took the dispatch; if this line never appears the dispatch found no worker
         await ctx.connect()
+        phase("connected to room")
 
         import json
         participant = await ctx.wait_for_participant()
+        phase("user joined")
         # Sync Supabase calls inside: run off the event loop (they blocked audio for 125-441 ms).
         user_id, conversation_id = await asyncio.to_thread(
             validate_voice_identity, ctx.room.name, participant.identity, participant.metadata,
         )
 
-        # Push-to-talk is requested by the page through the token metadata, so page and worker always agree.
-        try:
-            ptt_mode = bool(json.loads(participant.metadata).get("ptt")) and ptt_allowed()
-        except (TypeError, ValueError, AttributeError):
-            ptt_mode = False
-
+        phase("identity validated")
         shared = await shared_context_texts(user_id)
         system_prompt = await build_voice_system_prompt(user_id, shared=shared)
+        phase("system prompt built")
         logger.info("[livekit] shared text/voice context: %s", "on" if shared else "off")
         logger.info(f"[livekit] System prompt built: {len(system_prompt)} chars")
 
@@ -173,8 +177,6 @@ async def entrypoint(ctx: JobContext):
             # __annotations__.
             turn_handling=TurnHandlingOptions(
                 interruption=InterruptionOptions(enabled=True, mode="vad"),
-                # Push-to-talk: the turn ends only when the page says "end" (commit_user_turn).
-                **({"turn_detection": "manual"} if ptt_mode else {}),
             ),
         )
 
@@ -301,9 +303,10 @@ async def entrypoint(ctx: JobContext):
             logger.info("[voice-metrics] tools_executed names=%s", [c.name for c in event.function_calls])
 
         await session.start(room=ctx.room, agent=agent)
-        logger.info("[livekit] Session started; waiting for user input (ptt=%s)", ptt_mode)
+        phase("session started")
+        logger.info("[livekit] Session started; agent is listening")
 
-        # ---- Push-to-talk and idle auto-disconnect (backend/voice/ptt.py) ----
+        # ---- Idle auto-disconnect (backend/voice/idle.py) ----
         async def _on_idle():
             logger.info("[livekit] idle for %ss: leaving the room", idle_seconds())
             await _publish_control({"type": "idle_disconnect"})
@@ -327,22 +330,6 @@ async def entrypoint(ctx: JobContext):
         ctx.add_shutdown_callback(_stop_watchdog)
         session.on("user_state_changed", lambda _e: watchdog.touch())
         session.on("agent_state_changed", lambda _e: watchdog.touch())
-
-        if ptt_mode:
-            ptt = PttController(session, on_activity=watchdog.touch)
-            ptt.mute()                    # nothing is transcribed until the button is held
-
-            def _on_data(packet):
-                if packet.participant is None or packet.participant.identity != user_id:
-                    return                # only the owner of this room can drive the turn
-                state = parse_control(packet.data)
-                if state is None:
-                    return
-                if state == "end":
-                    marks["user_stopped"] = time.time()   # release = end of the user's turn, for time_to_first_audio
-                asyncio.create_task(ptt.handle(state))
-
-            ctx.room.on("data_received", _on_data)
 
     except Exception as e:
         logger.error(f"[livekit] Entrypoint crashed: {e}", exc_info=True)

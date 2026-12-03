@@ -73,21 +73,8 @@ async def evaluate_nudges(world_state: dict, user_id: str) -> list[dict]:
             except Exception:
                 pass
 
-        # --- RELATIONSHIP: COOLING / COLD ---
-        cold_res = db.table("people") \
-            .select("id, name, strength_signal, contact_frequency_days") \
-            .eq("user_id", user_id) \
-            .in_("strength_signal", ["cooling", "cold"]) \
-            .execute()
-
-        for person in (cold_res.data or []):
-            nudges.append({
-                "user_id": user_id,
-                "nudge_type": "relationship_cooling",
-                "person_id": person["id"],
-                "message": f"You haven't connected with {person['name']} in a while. It might be a good time to reach out.",
-                "priority": "low",
-            })
+        # "relationship_cooling" nudges are no longer generated: one row per cooling contact every day buried the bell
+        # (326 undismissed rows). The strength signal itself is still kept and shown elsewhere (people list, briefing).
     except Exception:
         pass
 

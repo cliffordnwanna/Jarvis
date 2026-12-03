@@ -24,7 +24,7 @@ How: the eval was frozen with written pass criteria before any change was run, a
 - **Grounded memory:** facts are retrieved before the model answers, tagged by person, and anything about someone else is fenced off. If memory has nothing, it says so.
 - **Dictation** (tap, speak, tap): audio goes to speech-to-text with names derived from the user's own data as keyterms. Nothing is recorded unless you tap, and audio is never stored.
 - **Read aloud** on any reply, only when tapped.
-- **Live voice** over LiveKit, with push-to-talk and an idle disconnect.
+- **Live voice** over LiveKit, hands-free, with an idle disconnect.
 
 ## Architecture
 

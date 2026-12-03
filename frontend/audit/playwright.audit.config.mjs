@@ -24,7 +24,6 @@ export default defineConfig({
       NEXT_PUBLIC_JARVIS_URL: 'https://phase1-api.invalid',
       NEXT_PUBLIC_DICTATION: '1',
       NEXT_PUBLIC_READ_ALOUD: '1',
-      NEXT_PUBLIC_VOICE_PTT: '1',
     },
   },
 })

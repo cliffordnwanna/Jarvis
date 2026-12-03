@@ -13,7 +13,7 @@ function session(userId) {
     user: { id: userId, aud: 'authenticated', email: 'synthetic@example.invalid', app_metadata: {}, user_metadata: {} } }
 }
 
-async function setup(page, { agent, reminders = [], timezone = 'Europe/Paris', signedIn = true, messages = [{ role: 'assistant', content: 'Welcome back.' }] } = {}) {
+async function setup(page, { agent, reminders = [], timezone = 'Europe/Paris', signedIn = true, voice = 'limit', messages = [{ role: 'assistant', content: 'Welcome back.' }] } = {}) {
   const seen = { agent: 0, contextUpdates: 0 }
   await page.addInitScript(({ key, initial, A, aThread, signedIn }) => {
     if (signedIn) {
@@ -38,6 +38,7 @@ async function setup(page, { agent, reminders = [], timezone = 'Europe/Paris', s
     if (p === '/world-state') return json({ temporal: { timezone, time_of_day: 'afternoon' }, location: { city: 'Exampleton' }, environment: { weather: { temp_c: 24, condition: 'Clouds' } } })
     if (p === '/nudges') return json([])
     if (p === '/reminders') return json(reminders)
+    if (p === '/voice/token' && voice === 'unreachable') { seen.voiceToken = (seen.voiceToken || 0) + 1; return json({ token: 'x.y.z', room: 'jarvis-x', url: 'wss://livekit.invalid', conversation_id: aThread }) }   // a token, but no LiveKit behind it
     if (p === '/voice/token') { seen.voiceToken = (seen.voiceToken || 0) + 1; return json({ detail: 'Live voice is at today\'s limit (30 of 30 minutes). It resets at midnight UTC.' }, 429) }
     if (p === '/agent/deep') { seen.deep = (seen.deep || 0) + 1; seen.deepBody = req.postDataJSON(); return route.fulfill({ headers: h, contentType: 'text/event-stream', body: 'data: {"progress":"Reading 2 pages"}\n\ndata: {"content":"Checked answer [1].\\n\\nSources:\\n1. [Example](https://example.com/a)"}\n\ndata: [DONE]\n\n' }) }
     if (p === '/agent') { seen.agent++; return agent ? agent(route, h, seen.agent) : route.fulfill({ headers: h, contentType: 'text/event-stream', body: 'data: {"content":"Hello"}\n\ndata: [DONE]\n\n' }) }
@@ -224,6 +225,23 @@ test.describe('phone viewport', () => {
     await dialog.getByRole('button', { name: 'End voice conversation' }).click()
     await expect(dialog).toHaveCount(0)
     await expect(page.getByLabel('Message JARVIS')).toBeVisible()
+  })
+
+  test('Live voice is hands-free only: mute and end, no push-to-talk; a start that fails says so and a tap on the orb retries', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })                            // iPhone
+    const seen = await setup(page, { voice: 'unreachable' })
+    await page.getByRole('button', { name: 'Open live voice conversation' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Live voice conversation' })
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByText("Couldn't start voice. Tap to retry")).toBeVisible({ timeout: 30000 })
+    await expect(dialog.getByText(/push to talk/i)).toHaveCount(0)
+    await expect(dialog.getByText(/hold the button/i)).toHaveCount(0)
+    const buttons = await dialog.getByRole('button').evaluateAll(els => els.map(e => e.getAttribute('aria-label')))
+    expect(buttons.filter(b => b !== 'Try voice again').sort()).toEqual(['End voice conversation', 'Mute microphone'])
+    await page.screenshot({ path: 'test-results/voice-orb-iphone.png' })
+    const before = seen.voiceToken
+    await dialog.getByRole('button', { name: 'Try voice again' }).click()
+    await expect.poll(() => seen.voiceToken).toBeGreaterThan(before)                   // the tap starts a new attempt
   })
 
   test('a deep-research answer shows its sources as real web links, and a hostile link is never clickable', async ({ page }) => {

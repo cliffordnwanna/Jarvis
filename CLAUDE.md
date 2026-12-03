@@ -132,7 +132,7 @@ Use `prompt=` not `state_modifier=` in `create_react_agent()` — older versions
 
 The flow, rollbacks and the two traps that bit this project (BOM in `vercel.json`, line-ending conversion of the tiktoken cache) are in `docs/DEPLOYMENT.md`; the original runbook is `deploy/vercel/RUNBOOK.md`. Summary:
 - **API project:** env set with `deploy/vercel/push-env.ps1` (names only in `.env.example`). Deployment Protection (Vercel Authentication) must be OFF for this project; the API enforces its own auth. API previews are deliberately off (a preview would run branch code with production secrets and data).
-- **Frontend project:** `NEXT_PUBLIC_*` variables exist for both Production and Preview (Preview points at the production API; previews are behind Vercel login and not in the API's CORS list). Flags: `NEXT_PUBLIC_DICTATION`, `NEXT_PUBLIC_READ_ALOUD`, `NEXT_PUBLIC_VOICE_PTT`. New frontend URLs must also be added to Supabase Auth redirect URLs.
+- **Frontend project:** `NEXT_PUBLIC_*` variables exist for both Production and Preview (Preview points at the production API; previews are behind Vercel login and not in the API's CORS list). Flags: `NEXT_PUBLIC_DICTATION`, `NEXT_PUBLIC_READ_ALOUD`. New frontend URLs must also be added to Supabase Auth redirect URLs.
 - **Voice worker:** LiveKit injects LIVEKIT_URL/API_KEY/API_SECRET itself, never set them as agent secrets. Free Build plan: 1,000 min/month, 5 concurrent sessions, scale-to-zero cold start.
 - **Rollback:** promote the previous Vercel deployment, or `vercel rollback`; `lk agent versions` / `lk agent rollback` for the worker; RLS rollback block at the bottom of migration 006.
 
