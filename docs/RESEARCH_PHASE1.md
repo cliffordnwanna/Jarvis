@@ -52,6 +52,8 @@ Final run, after the fixes below:
 | model cost per question | $0.0050 mean (the cap per run is $0.05); plus up to 3 Tavily credits |
 | answers replaced by the plain ledger list because the draft failed the checks | 0 |
 
+**On the deployed API (2026-12-03, commit c8033bb, flags off, via `/internal/eval/research`):** same 15 questions: cited pages fetched 15/15, 0 hard failures; answerable 10/10; not-found 3/3; memory-first 2/2 with zero web; 0 plain-list fallbacks. Time per question median 8.2 s, worst 13.1 s (faster than the local run). Per step, web runs, median / worst seconds: plan 1.1/2.0, search 2.0/3.9, page fetch 1.6/5.7, extract 1.1/1.5, verify 0.9/1.3, answer 0.7/1.0. Model cost $0.0061 per question; 39 Tavily credits for the set. Not judged by the second model on this run. A first attempt had 14 of 15 connection errors from the test machine's network (not the API) and was discarded. Frozen 40 on the deployed API after the first merge: 25/25, abstention 10/10, legacy 3/5 (same as before), median 2.39 s, 14,262 input tokens per question; tool tasks 6/6, median 4.3 s, worst 9.3 s.
+
 What the checks removed across the 15 runs: 20 pages about a different subject (never read), 3 quotes not verbatim, 2 numbers not in their quote, 4 claims dropped by the verifier.
 
 What the eval found and what was fixed (each is a test now):
