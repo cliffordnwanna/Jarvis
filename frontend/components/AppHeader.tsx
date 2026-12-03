@@ -1,6 +1,7 @@
 'use client'
 
-import { Bell, MessageSquare, Plus } from 'lucide-react'
+import Link from 'next/link'
+import { Bell, MessageSquare, Plus, Settings } from 'lucide-react'
 import { badgeLabel } from '@/lib/home-ui'
 
 interface Props {
@@ -19,9 +20,14 @@ export function AppHeader({ onToggleSidebar, onNewChat, onToggleNudges, nudgeCou
   return (
     <header className="shrink-0 border-b border-jarvis-border bg-jarvis-surface pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
       <div className="grid grid-cols-[auto_1fr_auto] items-center px-1">
-        <button onClick={onToggleSidebar} className={ICON_BUTTON} aria-label="Conversations and settings" title="Conversations and settings">
-          <MessageSquare size={20} />
-        </button>
+        <div className="flex items-center">
+          <button onClick={onToggleSidebar} className={ICON_BUTTON} aria-label="Conversations" title="Conversations">
+            <MessageSquare size={20} />
+          </button>
+          <Link href="/settings" className={ICON_BUTTON} aria-label="Settings" title="Settings">
+            <Settings size={20} />
+          </Link>
+        </div>
         <h1 className="text-center text-base font-semibold tracking-tight">JARVIS</h1>
         <div className="flex items-center">
           <button onClick={onNewChat} className={ICON_BUTTON} aria-label="New chat" title="New chat">

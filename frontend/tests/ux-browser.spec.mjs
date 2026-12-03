@@ -68,9 +68,19 @@ test.describe('phone viewport', () => {
     expect(controls.filter(c => c.w < 44 || c.h < 44)).toEqual([])
     expect(controls.filter(c => !c.name)).toEqual([])
     // the read-aloud control and the sidebar rows too
-    await page.getByRole('button', { name: 'Conversations and settings' }).click()
+    await page.getByRole('button', { name: 'Conversations', exact: true }).click()
     const sidebar = await collectControls(page)
     expect(sidebar.filter(c => c.tag !== 'input' && (c.w < 44 || c.h < 44))).toEqual([])
+  })
+
+  test('a Settings gear sits in the header next to Conversations and opens /settings', async ({ page }) => {
+    await setup(page)
+    const gear = page.getByRole('link', { name: 'Settings', exact: true })
+    await expect(gear).toHaveAttribute('href', '/settings')
+    const [g, c] = await Promise.all([gear.boundingBox(), page.getByRole('button', { name: 'Conversations', exact: true }).boundingBox()])
+    expect(g.x).toBeLessThan(200)                       // top left, with the conversations button
+    expect(g.height).toBeGreaterThanOrEqual(44)
+    expect(Math.abs(g.y - c.y)).toBeLessThan(2)
   })
 
   test('pinch-zoom is allowed (no user-scalable=no / maximum-scale)', async ({ page }) => {

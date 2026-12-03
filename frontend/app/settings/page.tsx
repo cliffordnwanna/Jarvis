@@ -1,7 +1,8 @@
 'use client'
-// Settings. Phase 2 will add profile, location and nudge time. Real sections now: Connections (Google: Gmail, Calendar, Drive) and LivePortfolio.
+// Settings (the gear in the header). Only what exists now: Connections (Google: Gmail, Calendar, Drive), LivePortfolio, and your location and time zone.
 // A section is hidden only when the server says the feature is not offered (404 / not configured). Any other failure shows
 // "couldn't check status" with a Retry, so a broken call is never mistaken for a missing feature.
+import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 
@@ -18,6 +19,8 @@ type PortfolioStatus = {
 type Conflict = { topic: string; memory: string; portfolio: string }
 type Service = { provider: string; label: string; can: string; status: 'not_connected' | 'connected' | 'needs_reconnect'; account_email: string | null; last_error: string | null }
 type Connections = { google: { configured: boolean }; services: Service[] }
+type Place = { city?: string; area?: string; country?: string }
+type Where = { place: Place; source: string; fixAgeMin: number | null; timezone: string | null }
 type Load<T> = { state: 'loading' } | { state: 'hidden' } | { state: 'failed' } | { state: 'ok'; data: T }
 
 async function call(path: string, init: RequestInit = {}): Promise<Response> {
@@ -31,6 +34,23 @@ async function load<T>(path: string): Promise<Load<T>> {
     if (res.status === 404) return { state: 'hidden' }          // the server does not offer this feature
     if (!res.ok) return { state: 'failed' }
     return { state: 'ok', data: await res.json() }
+  } catch {
+    return { state: 'failed' }
+  }
+}
+
+const SOURCE_TEXT: Record<string, string> = { gps: 'browser GPS', cached: 'browser GPS, replayed from an earlier visit', default: "a default place, not your position" }
+
+async function loadWhere(): Promise<Load<Where>> {
+  try {
+    const [ctx, profile] = await Promise.all([call('/context/latest'), call('/users/profile')])
+    if (!ctx.ok) return { state: 'failed' }
+    const state = await ctx.json()
+    const prof = profile.ok ? await profile.json() : {}
+    const meta = state?._meta || {}
+    const ms = typeof meta.fix_time_ms === 'number' && meta.fix_time_ms > 0 ? meta.fix_time_ms : null
+    return { state: 'ok', data: { place: state?.location || {}, source: meta.fix_source || 'unknown',
+      fixAgeMin: ms ? Math.max(0, Math.round((Date.now() - ms) / 60000)) : null, timezone: prof?.timezone || state?.temporal?.timezone || null } }
   } catch {
     return { state: 'failed' }
   }
@@ -51,6 +71,7 @@ function StatusFailed({ name, retry }: { name: string; retry: () => void }) {
 export default function SettingsPage() {
   const [portfolio, setPortfolio] = useState<Load<PortfolioStatus>>({ state: 'loading' })
   const [connections, setConnections] = useState<Load<Connections>>({ state: 'loading' })
+  const [where, setWhere] = useState<Load<Where>>({ state: 'loading' })
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [conflicts, setConflicts] = useState<Conflict[] | null>(null)
@@ -61,7 +82,10 @@ export default function SettingsPage() {
     setConnections(r.state === 'ok' && (!r.data.google?.configured || !Array.isArray(r.data.services)) ? { state: 'hidden' } : r)     // credentials not set on the server: nothing to offer yet
   }, [])
 
+  const loadWhereNow = useCallback(async () => setWhere(await loadWhere()), [])
+
   useEffect(() => {
+    loadWhereNow()
     loadPortfolio()
     loadConnections()
     const q = new URLSearchParams(window.location.search)
@@ -73,7 +97,7 @@ export default function SettingsPage() {
     if (conn === 'connected') setMessage('Connected.')
     if (conn === 'declined') setMessage('You did not approve the connection, so nothing changed.')
     if (conn === 'error') setMessage(`The connection could not be completed${q.get('reason') ? `: ${q.get('reason')}` : '. Try again.'}`)
-  }, [loadPortfolio, loadConnections])
+  }, [loadPortfolio, loadConnections, loadWhereNow])
 
   const run = async (path: string, init?: RequestInit, done?: (body: any) => void, after: () => void = loadPortfolio) => {
     setBusy(true)
@@ -94,9 +118,22 @@ export default function SettingsPage() {
 
   return (
     <div className="p-8 text-jarvis-muted max-w-xl">
+      <Link href="/" className="inline-flex min-h-[44px] items-center text-jarvis-muted hover:text-jarvis-text">← Back to chat</Link>
       <h1 className="text-2xl font-semibold text-jarvis-text mb-2">Settings</h1>
-      <p>Coming in Phase 2: profile, location, morning nudge time.</p>
       {message && <p role="status" className="mt-4 text-jarvis-text">{message}</p>}
+
+      {where.state === 'failed' && <StatusFailed name="Location and time" retry={loadWhereNow} />}
+      {where.state === 'ok' && (
+        <section aria-labelledby="where-heading" className="mt-8 border border-white/10 rounded-xl p-4">
+          <h2 id="where-heading" className="text-lg font-medium text-jarvis-text">Location and time</h2>
+          <p className="mt-1">
+            {[where.data.place.area, where.data.place.city, where.data.place.country].filter(Boolean).join(', ') || 'No location yet'}
+            {where.data.fixAgeMin !== null && ` · fix ${where.data.fixAgeMin < 2 ? 'just now' : `${where.data.fixAgeMin} min ago`}`}
+          </p>
+          <p>Source: {SOURCE_TEXT[where.data.source] || 'unknown'}{where.data.fixAgeMin !== null && where.data.fixAgeMin > 15 ? '. This may be out of date: open the app with location on to refresh it.' : ''}</p>
+          <p>Time zone: {where.data.timezone || 'not set'}</p>
+        </section>
+      )}
 
       {connections.state === 'failed' && <StatusFailed name="Connections" retry={loadConnections} />}
       {connections.state === 'ok' && (

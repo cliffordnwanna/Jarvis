@@ -21,6 +21,8 @@ async function open(page, { status, connections, portfolioFails = false, onCall 
     const json = (d, s = 200) => route.fulfill({ status: s, headers: h, json: d })
     if (req.method() === 'OPTIONS') return json({})
     onCall(req.method(), url.pathname)
+    if (url.pathname === '/context/latest') return json({ location: { area: 'Lekki', city: 'Lagos', country: 'Nigeria' }, _meta: { fix_source: 'gps', fix_time_ms: Date.now() - 7 * 60000 } })
+    if (url.pathname === '/users/profile') return json({ timezone: 'Africa/Lagos' })
     if (url.pathname === '/connections') return connections === 'fail' ? json({ detail: 'boom' }, 500) : connections ? json(connections) : json({ detail: 'Not found' }, 404)
     if (url.pathname === '/portfolio/status' && portfolioFails) return json({ detail: 'boom' }, 500)
     if (url.pathname === '/portfolio/status') return status ? json(status) : json({ detail: 'Not found' }, 404)
@@ -90,6 +92,16 @@ test.describe('settings: LivePortfolio', () => {
     await open(page, { status: null, connections: { google: { configured: false }, services: [] } })
     await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Connections' })).toHaveCount(0)
+  })
+
+  test('location and time shows the place, the fix age and the time zone; the Phase 2 stub is gone', async ({ page }) => {
+    await open(page, { status: null })
+    await expect(page.getByRole('heading', { name: 'Location and time' })).toBeVisible()
+    await expect(page.getByText(/Lekki, Lagos, Nigeria · fix 7 min ago/)).toBeVisible()
+    await expect(page.getByText('Source: browser GPS')).toBeVisible()
+    await expect(page.getByText('Time zone: Africa/Lagos')).toBeVisible()
+    await expect(page.getByText(/Coming in Phase 2/)).toHaveCount(0)
+    await expect(page.getByRole('link', { name: /Back to chat/ })).toHaveAttribute('href', '/')
   })
 
   test('a failed sync is shown as an alert', async ({ page }) => {
