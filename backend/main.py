@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.routers import context, nudges, people, goals, memory, llm, briefing, voice, reminders, users, conversations, internal, eval_api, transcribe
-from backend.routers import research as research_api
+from backend.routers import research as research_api, portfolio as portfolio_api
 from backend.scheduler import start_scheduler
 from backend.auth import get_current_user, require_development_access
 from backend.db.cache import cache_get, cache_get_or_recent
@@ -55,6 +55,7 @@ app.include_router(conversations.router, prefix="/conversations", tags=["convers
 app.include_router(internal.router, prefix="/internal", tags=["internal"])
 app.include_router(eval_api.router, prefix="/internal/eval", tags=["eval"])
 app.include_router(research_api.router, tags=["research"])   # POST /agent/deep (404 unless JARVIS_RESEARCH=1)
+app.include_router(portfolio_api.router, prefix="/portfolio", tags=["portfolio"])   # all 404 unless JARVIS_PORTFOLIO=1
 
 
 from fastapi import Request

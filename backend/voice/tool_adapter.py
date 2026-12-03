@@ -122,4 +122,8 @@ def get_voice_tools(authenticated_user_id: str) -> list:
     across sessions/users), so each session's tools are scoped to exactly
     the user who authenticated for that LiveKit room token.
     """
-    return [_build_voice_tool(t, authenticated_user_id) for t in ALL_TOOLS]
+    return [_build_voice_tool(t, authenticated_user_id) for t in ALL_TOOLS if t.name not in VOICE_EXCLUDED]
+
+
+# Text-only tools. portfolio_read is read-only, but voice gets portfolio access later as an explicit decision.
+VOICE_EXCLUDED = {"portfolio_read"}

@@ -50,6 +50,7 @@ HINTS = {
     "add_person": "new person, meet someone, my friend named, add a contact",
     "add_note_for_person": "note about a person, remember that someone likes or works at, tell me about their details",
     "update_person_tool": "rename a person, correct their name, change relationship",
+    "portfolio_read": "my portfolio, CV, resume, my projects, my skills, my experience, where I worked, my education, cover letter",
     "save_to_memory": "remember this, save this, note that, I prefer, I like",
     "create_memory_file_tool": "new project, new goal, start a business, a durable topic to keep",
     "update_memory_file_tool": "I moved, I now work at, I changed, I left, update my employer or location",
@@ -68,6 +69,7 @@ TRIGGERS = {
     "find_nearby_places": re.compile(r"\b(near me|nearby|nearest|around here|closest)\b", re.I),
     "get_route_and_traffic": re.compile(r"\b(directions?|route|traffic|how long to get|drive|be (there|at)|arrive by|leave)\b", re.I),
     "check_traffic_to_saved_location": re.compile(r"\b(traffic|commute|leaving now|about to leave)\b", re.I),
+    "portfolio_read": re.compile(r"\b(portfolio|c\.?v\.?|r[eé]sum[eé]|my projects?|my skills|add to my portfolio|cover letter)\b", re.I),
     "web_search": re.compile(r"\b(search (the )?(web|online|internet)|look (it )?up online|google)\b", re.I),
 }
 

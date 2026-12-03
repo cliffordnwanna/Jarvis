@@ -12,6 +12,7 @@ import os
 from fastapi import APIRouter, Header, HTTPException
 
 from backend import scheduler as jobs
+from backend.portfolio import job as portfolio_job
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -22,6 +23,7 @@ JOBS = {
     "check_birthdays": jobs.check_birthdays,                    # 08:00 UTC
     "recompute_strength_signals": jobs.recompute_strength_signals,  # 00:00 UTC
     "morning_weather_briefing": jobs.morning_weather_briefing,  # 02:00 UTC
+    "portfolio_sync": portfolio_job.run,                        # 03:00 UTC; a no-op unless JARVIS_PORTFOLIO=1
 }
 JOB_TIMEOUT_SECONDS = 240
 

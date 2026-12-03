@@ -24,8 +24,9 @@ class RegistryTests(unittest.IsolatedAsyncioTestCase):
 
     def test_every_configured_name_is_a_real_tool(self):
         self.assertTrue(set(registry.CORE) <= NAMES)
-        self.assertTrue(set(registry.HINTS) <= NAMES, set(registry.HINTS) - NAMES)
-        self.assertTrue(set(registry.TRIGGERS) <= NAMES, set(registry.TRIGGERS) - NAMES)
+        optional = {"portfolio_read"}        # only registered when JARVIS_PORTFOLIO=1 (hints/triggers for it are inert otherwise)
+        self.assertTrue(set(registry.HINTS) <= NAMES | optional, set(registry.HINTS) - NAMES)
+        self.assertTrue(set(registry.TRIGGERS) <= NAMES | optional, set(registry.TRIGGERS) - NAMES)
 
     async def test_core_is_always_offered_and_the_list_is_short(self):
         qv = [0.0] * len(ALL_TOOLS)

@@ -1,0 +1,25 @@
+{
+  "version": 12,
+  "name": "Sam Example",
+  "role": "Data and AI engineer",
+  "headline": "Builds evaluated, reliable AI agents",
+  "about": "Sam designs retrieval and agent systems and measures them on fixed question sets before shipping.",
+  "location": "Harbourtown",
+  "links": ["https://example.org/sam"],
+  "experience": [
+    {"company": "Northwind Labs", "title": "Machine learning engineer", "period": "Mar 2023 - Present", "bullets": ["Runs the evaluation harness for the support assistant", "Cut answer cost by a third with prompt caching"]},
+    {"company": "Contoso Retail", "title": "Data analyst", "period": "Jan 2021 - Feb 2023", "bullets": ["Built the weekly sales dashboard", "Moved reporting from spreadsheets to SQL"]},
+    {"company": "Fabrikam Schools", "title": "IT support officer", "period": "2019 - 2020", "bullets": ["Administered the Microsoft 365 tenant for 300 staff"]}
+  ],
+  "projects": [
+    {"title": "Ledger Lens", "problem": "Finance teams could not trace which invoice produced a figure.", "solution": "A retrieval layer over invoices with line-level citations.", "outcome": "Used by 40 analysts; 2,100 questions answered in the first quarter.", "stack": ["Python", "pgvector", "FastAPI"]},
+    {"title": "Contract Checker", "problem": "Reviewing supplier contracts took days.", "solution": "Clause extraction with a rule-based verifier for dates and amounts.", "outcome": "Review time fell from three days to four hours on the pilot set.", "stack": ["LangGraph", "Postgres"]},
+    {"title": "Field Notes Bot", "problem": "Technicians lost handwritten notes.", "solution": "A voice-first notes assistant with offline capture.", "outcome": "Adopted by two regional teams.", "stack": ["LiveKit", "Next.js"]},
+    {"title": "Release Radar", "problem": "Teams missed breaking changes in dependencies.", "solution": "A weekly digest that diffs changelogs against the lockfile.", "outcome": "Caught 17 breaking upgrades before deploy.", "stack": ["Python", "GitHub Actions"]}
+  ],
+  "skills": {"Languages": ["Python", "SQL", "TypeScript"], "AI and data": ["RAG", "LangGraph", "evaluation design", "pgvector"], "Platform": ["Docker", "Supabase", "Vercel"]},
+  "education": [{"school": "Riverside University", "degree": "BSc Computer Science", "period": "2015 - 2019"}],
+  "certifications": [],
+  "awards": [{"title": "Hackathon winner", "issuer": "City Tech Week", "year": "2022"}],
+  "testimonials": []
+}

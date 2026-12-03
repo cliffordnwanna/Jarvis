@@ -162,8 +162,15 @@ async def build_block(question: str, user_id: str, mem_top_k: int = 8) -> str:
         tasks = [_mem0(question, user_id, mem_top_k)]
         if wants_people:
             tasks.append(_notes(question, user_id))
+        from backend.portfolio import enabled as portfolio_on, retrieve as portfolio
+        wants_portfolio = portfolio_on() and portfolio.is_career_question(question)
+        if wants_portfolio:
+            tasks.append(portfolio.search(user_id, question, k=4))        # never raises: [] when not synced
         results = await asyncio.gather(*tasks)
-        return format_block(question, results[0], results[1] if wants_people else [])
+        block = format_block(question, results[0], results[1] if wants_people else [])
+        if wants_portfolio and results[-1]:
+            block = (block + "\n\n" if block else "") + portfolio.format_block(results[-1])
+        return block
     except Exception as exc:
         logger.error("preretrieve failed (%s)", type(exc).__name__)
         return ""

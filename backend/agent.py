@@ -57,6 +57,13 @@ ALL_TOOLS = [
     create_memory_file_tool,
 ]
 
+# LivePortfolio (read-only). Present only when JARVIS_PORTFOLIO=1 at start-up, so the flag off leaves the tool list (and its token cost) unchanged.
+# Not offered in voice: voice gets portfolio access later, as an explicit decision (backend/voice/tool_adapter.py).
+from backend.portfolio import enabled as _portfolio_enabled  # noqa: E402
+if _portfolio_enabled():
+    from backend.tools.portfolio_tools import portfolio_read
+    ALL_TOOLS.append(portfolio_read)
+
 
 def render_tool_list() -> str:
     """

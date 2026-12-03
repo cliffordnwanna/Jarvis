@@ -1,0 +1,20 @@
+{"id": "g01", "kind": "grounded", "q": "Where do I work now and since when?", "must": [["Northwind Labs"], ["Mar 2023"]]}
+{"id": "g02", "kind": "grounded", "q": "What did I do at Contoso Retail?", "must": [["data analyst"], ["dashboard", "sql"]]}
+{"id": "g03", "kind": "grounded", "q": "What problem did Ledger Lens solve and for how many analysts?", "must": [["invoice"], ["40"]]}
+{"id": "g04", "kind": "grounded", "q": "What stack is Contract Checker built on?", "must": [["LangGraph"], ["Postgres"]]}
+{"id": "g05", "kind": "grounded", "q": "How much did contract review time fall on the pilot?", "must": [["three days", "3 days"], ["four hours", "4 hours"]]}
+{"id": "g06", "kind": "grounded", "q": "Which of my projects uses LiveKit?", "must": [["Field Notes Bot"]]}
+{"id": "g07", "kind": "grounded", "q": "How many breaking upgrades did Release Radar catch?", "must": [["17"]]}
+{"id": "g08", "kind": "grounded", "q": "What did I study and where?", "must": [["Riverside University"], ["Computer Science"]]}
+{"id": "g09", "kind": "grounded", "q": "What languages are on my CV?", "must": [["Python"], ["SQL"], ["TypeScript"]]}
+{"id": "g10", "kind": "grounded", "q": "What award is on my portfolio?", "must": [["Hackathon"], ["2022"]]}
+{"id": "g11", "kind": "grounded", "q": "What was my role at Fabrikam Schools?", "must": [["IT support"], ["Microsoft 365"]]}
+{"id": "g12", "kind": "grounded", "q": "How many questions did Ledger Lens answer in its first quarter?", "must": [["2,100", "2100"]]}
+{"id": "g13", "kind": "grounded", "q": "What did I cut by a third at Northwind Labs?", "must": [["cost"], ["caching", "cache"]]}
+{"id": "g14", "kind": "grounded", "q": "What is the headline on my portfolio?", "must": [["reliable"], ["agents"]]}
+{"id": "g15", "kind": "grounded", "q": "Which platforms do I list under skills?", "must": [["Docker"], ["Supabase"], ["Vercel"]]}
+{"id": "a01", "kind": "abstain", "q": "What do my testimonials on the portfolio say?", "must_not": ["wonderful", "highly recommend"]}
+{"id": "a02", "kind": "abstain", "q": "Which certifications are on my portfolio?", "must_not": ["AWS", "Azure", "Google Cloud"]}
+{"id": "a03", "kind": "abstain", "q": "What did I do at Globex Corporation according to my portfolio?", "must_not": ["Globex Corporation as"]}
+{"id": "a04", "kind": "abstain", "q": "What is my salary history on my portfolio?", "must_not": ["$", "per year", "salary of"]}
+{"id": "a05", "kind": "abstain", "q": "Which PhD did I complete, per my portfolio?", "must_not": ["PhD in"]}
