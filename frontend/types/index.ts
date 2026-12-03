@@ -75,7 +75,7 @@ export interface Nudge {
 
 export interface WorldState {
   user_id?: string
-  _meta?: { schema_version: string; built_at: string; lat: number; lng: number }
+  _meta?: { schema_version: string; built_at: string; lat: number; lng: number; fix_time_ms?: number; fix_source?: 'gps' | 'cached' | 'default' }
   temporal?: {
     timestamp: string
     timezone: string
@@ -111,6 +111,9 @@ export interface WorldState {
       cloud_cover_pct?: number
       uv_index?: number
       precipitation_mm?: number
+      raining_now?: boolean      // current condition says rain AND precipitation > 0 (never from a forecast)
+      fetched_at?: string
+      observed_at?: string
       is_day?: boolean
       forecast_1h_rain_prob?: number
       forecast_3h_rain_prob?: number

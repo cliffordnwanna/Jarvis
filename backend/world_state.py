@@ -19,7 +19,7 @@ import asyncio
 import math
 import os
 import httpx
-from datetime import datetime, date
+from datetime import datetime, date, timedelta, timezone
 from typing import Optional
 from zoneinfo import ZoneInfo
 
@@ -244,6 +244,29 @@ def build_trajectory(location_history: list[dict]) -> dict:
 
 # ─── LAYER 4: ENVIRONMENT ─────────────────────────────────────────────────────
 
+# WMO codes that mean it is raining (or a shower or thunderstorm with rain) AT the reported time: drizzle 51-57, rain 61-67, showers 80-82, thunderstorm 95-99.
+RAIN_CODES = frozenset(list(range(51, 58)) + list(range(61, 68)) + list(range(80, 83)) + list(range(95, 100)))
+
+
+def rain_now(weather_code, precipitation_mm) -> bool:
+    """True only when the CURRENT condition says rain AND the model reports precipitation. Open-Meteo's `precipitation` alone is the sum over the
+    preceding period (so it stays above zero for a while after rain stops) and it comes from a weather model, not a gauge: on its own it
+    produced "Raining now" under a dry sky. A forecast (hourly probability) never sets this."""
+    try:
+        return int(weather_code) in RAIN_CODES and float(precipitation_mm or 0) > 0.1
+    except (TypeError, ValueError):
+        return False
+
+
+def observed_at_utc(current_time: str | None, utc_offset_seconds) -> str | None:
+    """Open-Meteo's `current.time` is local wall-clock time (timezone=auto); return it as a UTC ISO string, or None if unusable."""
+    try:
+        local = datetime.fromisoformat(str(current_time))
+        return (local.replace(tzinfo=timezone.utc) - timedelta(seconds=int(utc_offset_seconds or 0))).isoformat()
+    except (TypeError, ValueError):
+        return None
+
+
 async def fetch_environment(lat: float, lng: float) -> dict:
     weather = {}
     air_quality = {}
@@ -284,6 +307,10 @@ async def fetch_environment(lat: float, lng: float) -> dict:
                 "cloud_cover_pct": curr.get("cloud_cover"),
                 "uv_index": curr.get("uv_index"),
                 "precipitation_mm": curr.get("precipitation"),
+                "raining_now": rain_now(curr.get("weather_code"), curr.get("precipitation")),
+                "observed_at": observed_at_utc(curr.get("time"), data.get("utc_offset_seconds")),
+                "fetched_at": datetime.now(timezone.utc).isoformat(),
+                "source": "Open-Meteo model analysis (not a rain gauge)",
                 "is_day": bool(curr.get("is_day")),
                 "forecast_1h_rain_prob": rain_probs[1] / 100 if len(rain_probs) > 1 else 0,
                 "forecast_3h_rain_prob": max(rain_probs[1:4]) / 100 if len(rain_probs) > 3 else 0,

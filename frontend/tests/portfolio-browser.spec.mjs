@@ -11,7 +11,8 @@ function session(userId) {
     user: { id: userId, aud: 'authenticated', email: 'synthetic@example.invalid', app_metadata: {}, user_metadata: {} } }
 }
 
-async function open(page, { status, connections, portfolioFails = false, onCall = () => {} }) {
+const profileSaved = []
+async function open(page, { status, connections, portfolioFails = false, profileName = 'Clifford', onCall = () => {} }) {
   await page.addInitScript(({ key, initial }) => localStorage.setItem(key, JSON.stringify(initial)), { key: authKey, initial: session(A) })
   await page.route('**/*', async (route) => {
     const req = route.request(); const url = new URL(req.url())
@@ -22,7 +23,8 @@ async function open(page, { status, connections, portfolioFails = false, onCall 
     if (req.method() === 'OPTIONS') return json({})
     onCall(req.method(), url.pathname)
     if (url.pathname === '/context/latest') return json({ location: { area: 'Lekki', city: 'Lagos', country: 'Nigeria' }, _meta: { fix_source: 'gps', fix_time_ms: Date.now() - 7 * 60000 } })
-    if (url.pathname === '/users/profile') return json({ timezone: 'Africa/Lagos' })
+    if (url.pathname === '/users/profile' && req.method() === 'PATCH') { onCall('PATCH', '/users/profile'); profileSaved.push(req.postDataJSON()); return json({ status: 'updated' }) }
+    if (url.pathname === '/users/profile') return json({ timezone: 'Africa/Lagos', display_name: profileName })
     if (url.pathname === '/connections') return connections === 'fail' ? json({ detail: 'boom' }, 500) : connections ? json(connections) : json({ detail: 'Not found' }, 404)
     if (url.pathname === '/portfolio/status' && portfolioFails) return json({ detail: 'boom' }, 500)
     if (url.pathname === '/portfolio/status') return status ? json(status) : json({ detail: 'Not found' }, 404)
@@ -102,6 +104,45 @@ test.describe('settings: LivePortfolio', () => {
     await expect(page.getByText('Time zone: Africa/Lagos')).toBeVisible()
     await expect(page.getByText(/Coming in Phase 2/)).toHaveCount(0)
     await expect(page.getByRole('link', { name: /Back to chat/ })).toHaveAttribute('href', '/')
+  })
+
+  test('Settings scrolls: the last section is reachable on a 360x640 phone and on a desktop', async ({ browser }) => {
+    for (const viewport of [{ width: 360, height: 640 }, { width: 1280, height: 720 }]) {
+      const context = await browser.newContext({ viewport })
+      const page = await context.newPage()
+      const services = ['google_gmail', 'google_calendar', 'google_drive'].map((p) => ({ provider: p, label: p, can: 'x', status: 'not_connected', account_email: null, last_error: null }))
+      await open(page, { status: connected, connections: { google: { configured: true }, services } })
+      const box = page.getByTestId('settings-scroll')
+      await expect(page.getByRole('heading', { name: 'LivePortfolio' })).toBeAttached()
+      if (viewport.width < 500) expect(await box.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)     // it really needs to scroll here
+      await page.getByRole('button', { name: 'Disconnect', exact: true }).last().scrollIntoViewIfNeeded()
+      await page.getByRole('button', { name: 'Check for differences' }).click()                                      // clickable at the bottom of the page
+      await expect(page.getByText(/Nothing was changed/)).toBeVisible()
+      await context.close()
+    }
+  })
+
+  test('Profile: the name field shows the stored name and Save sends only display_name', async ({ page }) => {
+    profileSaved.length = 0
+    await open(page, { status: { ...connected, suggested_name: 'Clifford N.' }, profileName: 'Clifford' })
+    const field = page.getByLabel('What JARVIS should call you')
+    await expect(field).toHaveValue('Clifford')
+    await expect(page.getByRole('button', { name: 'Save' })).toBeDisabled()                       // nothing changed yet
+    await page.getByRole('button', { name: /Use .Clifford N\.. from your portfolio/ }).click()   // a suggestion is offered, never applied for you
+    await expect(field).toHaveValue('Clifford N.')
+    await page.getByRole('button', { name: 'Save' }).click()
+    await expect(page.getByText(/JARVIS will call you Clifford N\./)).toBeVisible()
+    expect(profileSaved).toEqual([{ display_name: 'Clifford N.' }])
+  })
+
+  test('Voice and dictation: the preference moved here from the chat and is remembered', async ({ page }) => {
+    await open(page, { status: null })
+    const box = page.getByLabel('Send dictated messages immediately')
+    await expect(box).not.toBeChecked()
+    await box.check()
+    expect(await page.evaluate(() => localStorage.getItem('jarvis_dictation_send'))).toBe('1')
+    await page.reload()
+    await expect(page.getByLabel('Send dictated messages immediately')).toBeChecked()
   })
 
   test('a failed sync is shown as an alert', async ({ page }) => {

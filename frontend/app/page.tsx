@@ -16,7 +16,7 @@ import { AppHeader } from '@/components/AppHeader'
 import { StatusBar } from '@/components/StatusBar'
 import { Composer } from '@/components/Composer'
 import { CopyButton } from '@/components/CopyButton'
-import { viewportBox } from '@/lib/home-ui'
+import { nextDue, viewportBox } from '@/lib/home-ui'
 import { ReadAloudButton } from '@/components/ReadAloudButton'
 import { flagOn } from '@/lib/dictation'
 import { parseDeepAnswer } from '@/lib/deep'
@@ -52,19 +52,16 @@ export default function HomePage() {
   const [failedText, setFailedText] = useState<string | null>(null)        // the text of a send that failed, offered for Retry
   const [online, setOnline] = useState(true)
   const [syncStatus, setSyncStatus] = useState<'idle' | 'working' | 'done' | 'failed'>('idle')
-  // "Send immediately": a dictated message is sent without review. Off by default; remembered in this browser only.
+  // "Send immediately": a dictated message is sent without review. Off by default; remembered in this browser only. Changed in Settings > Voice and dictation.
   const [sendDictated, setSendDictated] = useState(false)
   useEffect(() => {
     try { setSendDictated(window.localStorage.getItem('jarvis_dictation_send') === '1') } catch {}
   }, [])
-  const toggleSendDictated = (on: boolean) => {
-    setSendDictated(on)
-    try { window.localStorage.setItem('jarvis_dictation_send', on ? '1' : '0') } catch {}
-  }
   const [streaming, setStreaming] = useState(false)
   const [progress, setProgress] = useState('')           // 'Reading 3 pages', streamed by /agent/deep
   const [locationPermission, setLocationPermission] = useState<'granted' | 'denied' | 'prompt' | 'unknown'>('unknown')
-  const [activeTimer, setActiveTimer] = useState<{ label: string; seconds: number; msgIndex: number } | null>(null)
+  const [activeTimer, setActiveTimer] = useState<{ label: string; seconds: number; msgIndex: number; endsAt: number } | null>(null)
+  const [reminders, setReminders] = useState<{ title: string; scheduled_at: string }[]>([])
   const [activeMap, setActiveMap] = useState<{
     type: 'places' | 'route'
     title: string
@@ -302,6 +299,10 @@ export default function HomePage() {
         }
       }
       if (!accountScope.current.isCurrent(owner)) return
+      try {
+        const rem = await fetch(`${JARVIS_URL}/reminders`, { headers: { Authorization: `Bearer ${token}` } })
+        if (rem.ok && accountScope.current.isCurrent(owner)) { const list = await rem.json(); setReminders(Array.isArray(list) ? list : []) }
+      } catch {}
       await refreshNudges()
     } catch (e) {
       console.error('[context] error:', e)
@@ -475,9 +476,8 @@ export default function HomePage() {
     const interval = setInterval(() => setNow(new Date()), 1000)
     return () => clearInterval(interval)
   }, [])
-  const currentTime = now
-    ? now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: userTz })
-    : ''
+  const nowMs = now ? now.getTime() : Date.now()
+  const due = nextDue(activeTimer ? { label: activeTimer.label, endsAt: activeTimer.endsAt } : null, reminders, nowMs)
 
   useEffect(() => {
     const update = () => setOnline(navigator.onLine)
@@ -493,7 +493,7 @@ export default function HomePage() {
     if (m) {
       const seconds = Math.round(parseFloat(m[1]))
       const label = m[2].trim()
-      setActiveTimer({ seconds, label, msgIndex })
+      setActiveTimer({ seconds, label, msgIndex, endsAt: Date.now() + seconds * 1000 })
       if ('Notification' in window && Notification.permission === 'default') {
         Notification.requestPermission()
       }
@@ -504,7 +504,7 @@ export default function HomePage() {
     if (m) {
       const seconds = Math.round(parseFloat(m[1]) * 60)
       const label = m[2].trim()
-      setActiveTimer({ seconds, label, msgIndex })
+      setActiveTimer({ seconds, label, msgIndex, endsAt: Date.now() + seconds * 1000 })
       if ('Notification' in window && Notification.permission === 'default') {
         Notification.requestPermission()
       }
@@ -750,7 +750,7 @@ export default function HomePage() {
       )}
 
       {/* Location, weather and time: one row that does not scroll sideways; details in a sheet */}
-      {worldState && <StatusBar worldState={worldState} currentTime={currentTime} syncStatus={syncStatus} onSync={syncLocation} />}
+      {worldState && <StatusBar worldState={worldState} now={nowMs} due={due} syncStatus={syncStatus} onSync={syncLocation} />}
 
       {/* Chat or Voice */}
       <div className="flex-1 overflow-hidden flex flex-col min-h-0">
@@ -914,14 +914,6 @@ export default function HomePage() {
                 </button>
               ))}
             </div>
-            {DICTATION && (
-              <div className="shrink-0 border-t border-jarvis-border px-3 py-1">
-                <label className="flex min-h-[44px] cursor-pointer select-none items-center gap-3 text-sm text-jarvis-text">
-                  <input type="checkbox" className="h-5 w-5" checked={sendDictated} onChange={e => toggleSendDictated(e.target.checked)} />
-                  Send dictated messages immediately
-                </label>
-              </div>
-            )}
           </div>
         </div>
       )}

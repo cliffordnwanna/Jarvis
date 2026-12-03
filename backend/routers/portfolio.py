@@ -26,7 +26,10 @@ async def status(user_id: str = Depends(get_current_user)):
     state = await asyncio.to_thread(store.get_state, user_id)
     row = await asyncio.to_thread(store.get_oauth, user_id)
     chunks = await asyncio.to_thread(store.load_chunks, user_id)
-    return {"enabled": True, "connected": bool(row.get("refresh_token_enc")), "last_version": state.get("last_version"),
+    snap = await asyncio.to_thread(store.latest_snapshot, user_id) if row.get("refresh_token_enc") else None
+    name = ((snap or {}).get("content") or {}).get("name")
+    suggested = name.strip() if isinstance(name, str) and 0 < len(name.strip()) <= 60 else None      # offered in Settings > Profile, never applied automatically
+    return {"enabled": True, "suggested_name": suggested, "connected": bool(row.get("refresh_token_enc")), "last_version": state.get("last_version"),
             "last_synced_at": state.get("last_synced_at"), "last_error": state.get("last_error"), "chunks": len(chunks)}
 
 

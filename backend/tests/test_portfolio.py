@@ -386,7 +386,7 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
         self.db.rows["portfolio_sync_state"] = [{"user_id": A, "last_version": 129, "last_synced_at": "2026-12-03T01:00:00+00:00", "last_error": None}]
         with patch.dict("os.environ", KEY):
             r = await self.client.get("/portfolio/status")
-        self.assertEqual(r.json(), {"enabled": True, "connected": True, "last_version": 129, "last_synced_at": "2026-12-03T01:00:00+00:00", "last_error": None, "chunks": 0})
+        self.assertEqual(r.json(), {"enabled": True, "suggested_name": None, "connected": True, "last_version": 129, "last_synced_at": "2026-12-03T01:00:00+00:00", "last_error": None, "chunks": 0})
         self.assertNotIn("ciphertext", r.text)
 
     async def test_connect_without_the_key_is_a_503_with_a_plain_reason(self):

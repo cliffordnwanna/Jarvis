@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 from typing import Optional
 from backend.auth import get_current_user
 from backend.db.postgres import get_supabase
@@ -9,7 +9,12 @@ router = APIRouter()
 
 
 class ProfileUpdate(BaseModel):
-    display_name: Optional[str] = None
+    display_name: Optional[str] = Field(default=None, min_length=1, max_length=60)      # "What JARVIS should call you"
+
+    @field_validator("display_name", mode="before")
+    @classmethod
+    def _strip_name(cls, value):
+        return value.strip() if isinstance(value, str) else value
     timezone: Optional[str] = None
     morning_nudge_time: Optional[str] = None
     home_lat: Optional[float] = None

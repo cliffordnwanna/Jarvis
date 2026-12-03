@@ -7,6 +7,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 
 const JARVIS_URL = process.env.NEXT_PUBLIC_JARVIS_URL || 'http://localhost:8000'
+const DICTATION = ['1', 'true', 'on', 'yes'].includes((process.env.NEXT_PUBLIC_DICTATION || '').toLowerCase())
+const DICTATION_KEY = 'jarvis_dictation_send'     // read by the chat page
 
 type PortfolioStatus = {
   enabled: boolean
@@ -15,6 +17,7 @@ type PortfolioStatus = {
   last_synced_at: string | null
   last_error: string | null
   chunks: number
+  suggested_name?: string | null
 }
 type Conflict = { topic: string; memory: string; portfolio: string }
 type Service = { provider: string; label: string; can: string; status: 'not_connected' | 'connected' | 'needs_reconnect'; account_email: string | null; last_error: string | null }
@@ -72,6 +75,10 @@ export default function SettingsPage() {
   const [portfolio, setPortfolio] = useState<Load<PortfolioStatus>>({ state: 'loading' })
   const [connections, setConnections] = useState<Load<Connections>>({ state: 'loading' })
   const [where, setWhere] = useState<Load<Where>>({ state: 'loading' })
+  const [name, setName] = useState('')
+  const [savedName, setSavedName] = useState<string | null>(null)       // null = not loaded yet
+  const [profileFailed, setProfileFailed] = useState(false)
+  const [sendDictated, setSendDictated] = useState(false)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [conflicts, setConflicts] = useState<Conflict[] | null>(null)
@@ -83,9 +90,42 @@ export default function SettingsPage() {
   }, [])
 
   const loadWhereNow = useCallback(async () => setWhere(await loadWhere()), [])
+  const loadProfile = useCallback(async () => {
+    try {
+      const res = await call('/users/profile')
+      if (!res.ok) throw new Error()
+      const p = await res.json()
+      setSavedName(p?.display_name || '')
+      setName(p?.display_name || '')
+      setProfileFailed(false)
+    } catch {
+      setProfileFailed(true)
+    }
+  }, [])
+  const saveName = async () => {
+    const value = name.trim()
+    if (!value) return
+    setBusy(true)
+    setMessage('')
+    try {
+      const res = await call('/users/profile', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ display_name: value }) })
+      if (!res.ok) throw new Error()
+      setSavedName(value)
+      setMessage(`Saved. JARVIS will call you ${value}.`)
+    } catch {
+      setMessage('Could not save your name. Try again.')
+    }
+    setBusy(false)
+  }
+  const toggleDictated = (on: boolean) => {
+    setSendDictated(on)
+    try { window.localStorage.setItem(DICTATION_KEY, on ? '1' : '0') } catch {}
+  }
 
   useEffect(() => {
     loadWhereNow()
+    loadProfile()
+    try { setSendDictated(window.localStorage.getItem(DICTATION_KEY) === '1') } catch {}
     loadPortfolio()
     loadConnections()
     const q = new URLSearchParams(window.location.search)
@@ -97,7 +137,7 @@ export default function SettingsPage() {
     if (conn === 'connected') setMessage('Connected.')
     if (conn === 'declined') setMessage('You did not approve the connection, so nothing changed.')
     if (conn === 'error') setMessage(`The connection could not be completed${q.get('reason') ? `: ${q.get('reason')}` : '. Try again.'}`)
-  }, [loadPortfolio, loadConnections, loadWhereNow])
+  }, [loadPortfolio, loadConnections, loadWhereNow, loadProfile])
 
   const run = async (path: string, init?: RequestInit, done?: (body: any) => void, after: () => void = loadPortfolio) => {
     setBusy(true)
@@ -117,10 +157,38 @@ export default function SettingsPage() {
   const status = portfolio.state === 'ok' ? portfolio.data : null
 
   return (
-    <div className="p-8 text-jarvis-muted max-w-xl">
+    <div className="fixed inset-0 overflow-y-auto overscroll-contain bg-jarvis-bg" data-testid="settings-scroll">
+    <div className="mx-auto max-w-xl px-6 pt-[max(24px,env(safe-area-inset-top))] pb-[max(64px,calc(env(safe-area-inset-bottom)+40px))] text-jarvis-muted">
       <Link href="/" className="inline-flex min-h-[44px] items-center text-jarvis-muted hover:text-jarvis-text">← Back to chat</Link>
       <h1 className="text-2xl font-semibold text-jarvis-text mb-2">Settings</h1>
       {message && <p role="status" className="mt-4 text-jarvis-text">{message}</p>}
+
+      {profileFailed && <StatusFailed name="Profile" retry={loadProfile} />}
+      {!profileFailed && savedName !== null && (
+        <section aria-labelledby="profile-heading" className="mt-8 border border-white/10 rounded-xl p-4">
+          <h2 id="profile-heading" className="text-lg font-medium text-jarvis-text">Profile</h2>
+          <label htmlFor="display-name" className="mt-1 block">What JARVIS should call you</label>
+          <input id="display-name" value={name} maxLength={60} onChange={(e) => setName(e.target.value)}
+            className="mt-2 min-h-[44px] w-full rounded-lg border border-white/15 bg-transparent px-3 text-base text-jarvis-text" />
+          {status?.suggested_name && status.suggested_name !== name.trim() && (
+            <button className={`${button} mt-2`} onClick={() => setName(status.suggested_name || '')}>Use &ldquo;{status.suggested_name}&rdquo; from your portfolio</button>
+          )}
+          <div className="mt-3">
+            <button className={button} disabled={busy || !name.trim() || name.trim() === savedName} onClick={saveName}>Save</button>
+          </div>
+        </section>
+      )}
+
+      {DICTATION && (
+        <section aria-labelledby="voice-heading" className="mt-8 border border-white/10 rounded-xl p-4">
+          <h2 id="voice-heading" className="text-lg font-medium text-jarvis-text">Voice and dictation</h2>
+          <label className="mt-2 flex min-h-[44px] cursor-pointer select-none items-center gap-3 text-jarvis-text">
+            <input type="checkbox" className="h-5 w-5" checked={sendDictated} onChange={(e) => toggleDictated(e.target.checked)} />
+            Send dictated messages immediately
+          </label>
+          <p className="text-sm">Off: a dictated message waits in the box for you to review. Remembered in this browser only.</p>
+        </section>
+      )}
 
       {where.state === 'failed' && <StatusFailed name="Location and time" retry={loadWhereNow} />}
       {where.state === 'ok' && (
@@ -221,6 +289,7 @@ export default function SettingsPage() {
           )}
         </section>
       )}
+    </div>
     </div>
   )
 }

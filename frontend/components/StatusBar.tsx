@@ -1,13 +1,14 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { Cloud, CloudFog, CloudLightning, CloudMoon, CloudRain, CloudSnow, CloudSun, Droplets, MapPin, Moon, Sun, Wind, X } from 'lucide-react'
+import { Bell, Cloud, CloudFog, CloudLightning, CloudMoon, CloudRain, CloudSnow, CloudSun, Droplets, MapPin, Moon, Sun, Timer, Wind, X } from 'lucide-react'
 import type { WorldState } from '@/types'
-import { fullLocation, shortLocation, weatherKind, type WeatherKind } from '@/lib/home-ui'
+import { fullLocation, rainLabel, shortLocation, weatherIsCurrent, weatherKind, type NextDue, type WeatherKind } from '@/lib/home-ui'
 
 interface Props {
   worldState: WorldState
-  currentTime: string
+  now: number                  // ms; ticks once a second in the page
+  due: NextDue | null          // the soonest timer or reminder, shown only when one exists (the phone already shows the clock)
   syncStatus: 'idle' | 'working' | 'done' | 'failed'
   onSync: () => void
 }
@@ -17,9 +18,9 @@ const ICONS: Record<WeatherKind, typeof Sun> = {
   'partly-day': CloudSun, 'partly-night': CloudMoon, cloud: Cloud, night: Moon, sun: Sun,
 }
 
-// One row that never scrolls sideways: a short place name, the weather and the temperature, and the clock. The detail
+// One row that never scrolls sideways: a short place name, the weather and the temperature, and the time until the next timer or reminder (nothing when there is none). The detail
 // (full place, rain chance, UV, humidity, wind, tomorrow, Update my location) is behind a tap, in a sheet.
-export function StatusBar({ worldState, currentTime, syncStatus, onSync }: Props) {
+export function StatusBar({ worldState, now, due, syncStatus, onSync }: Props) {
   const [open, setOpen] = useState(false)
   const opener = useRef<HTMLButtonElement>(null)
   const weather = worldState.environment?.weather
@@ -27,7 +28,8 @@ export function StatusBar({ worldState, currentTime, syncStatus, onSync }: Props
   const Icon = ICONS[weatherKind(weather?.condition, weather?.is_day, weather?.precipitation_mm)]
   const temp = typeof weather?.temp_c === 'number' ? `${Math.round(weather.temp_c)}°C` : ''
   const rain1h = weather?.forecast_1h_rain_prob || 0
-  const raining = (weather?.precipitation_mm || 0) > 0.1
+  const current = weatherIsCurrent(weather, worldState._meta, now)       // fresh data for a recent real fix
+  const rain = rainLabel(weather, worldState._meta, now)
 
   useEffect(() => {
     if (!open) return
@@ -52,14 +54,20 @@ export function StatusBar({ worldState, currentTime, syncStatus, onSync }: Props
           <span className="truncate">{shortLocation(loc)}</span>
         </span>
         {temp && (
-          <span className="flex shrink-0 items-center gap-1.5">
+          <span className={`flex shrink-0 items-center gap-1.5 ${current ? '' : 'opacity-60'}`} title={current ? undefined : 'Last known weather: your location or the data is not current'}>
             <Icon size={14} className="text-gray-400" aria-hidden="true" />
             <span>{temp}</span>
+            {!current && <span className="text-[10px] text-gray-500">not live</span>}
           </span>
         )}
-        {raining && <span className="shrink-0 text-blue-400">Raining now</span>}
-        {!raining && rain1h > 0.4 && <span className="shrink-0 text-blue-400">{Math.round(rain1h * 100)}% rain soon</span>}
-        {currentTime && <span className="ml-auto shrink-0 tabular-nums text-gray-400">{currentTime}</span>}
+        {rain && <span className="min-w-0 truncate text-blue-400">{rain}</span>}
+        {due && (
+          <span className="ml-auto flex min-w-0 shrink items-center gap-1 text-gray-300" aria-label={`Next ${due.kind}: ${due.title} in ${due.until}`}>
+            {due.kind === 'timer' ? <Timer size={13} className="shrink-0 text-amber-400" aria-hidden="true" /> : <Bell size={13} className="shrink-0 text-amber-400" aria-hidden="true" />}
+            <span className="truncate">{due.title}</span>
+            <span className="shrink-0 tabular-nums text-gray-400">{due.until}</span>
+          </span>
+        )}
       </button>
 
       {open && (
@@ -79,7 +87,7 @@ export function StatusBar({ worldState, currentTime, syncStatus, onSync }: Props
             </div>
             <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
               {weather?.description || weather?.condition ? <Row label="Now" value={`${temp ? temp + ', ' : ''}${(weather?.description || weather?.condition || '').replace(/_/g, ' ')}`} /> : null}
-              {rain1h > 0 && <Row label="Rain in the next hour" value={`${Math.round(rain1h * 100)}%`} />}
+              {rain1h > 0 && <Row label="Rain chance, next hour (forecast)" value={`${Math.round(rain1h * 100)}%`} />}
               {(weather?.uv_index ?? 0) > 0 && <Row label="UV index" value={String(weather?.uv_index)} />}
               {typeof weather?.humidity_pct === 'number' && <Row label="Humidity" value={`${weather.humidity_pct}%`} icon={<Droplets size={14} aria-hidden="true" />} />}
               {typeof weather?.wind_speed_kmh === 'number' && <Row label="Wind" value={`${weather.wind_speed_kmh} km/h`} icon={<Wind size={14} aria-hidden="true" />} />}

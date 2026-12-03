@@ -13,7 +13,7 @@ function session(userId) {
     user: { id: userId, aud: 'authenticated', email: 'synthetic@example.invalid', app_metadata: {}, user_metadata: {} } }
 }
 
-async function setup(page, { agent, timezone = 'Europe/Paris', signedIn = true, messages = [{ role: 'assistant', content: 'Welcome back.' }] } = {}) {
+async function setup(page, { agent, reminders = [], timezone = 'Europe/Paris', signedIn = true, messages = [{ role: 'assistant', content: 'Welcome back.' }] } = {}) {
   const seen = { agent: 0, contextUpdates: 0 }
   await page.addInitScript(({ key, initial, A, aThread, signedIn }) => {
     if (signedIn) {
@@ -37,6 +37,7 @@ async function setup(page, { agent, timezone = 'Europe/Paris', signedIn = true, 
     if (p === '/context/update') { seen.contextUpdates++; return json({ status: 'ok' }) }
     if (p === '/world-state') return json({ temporal: { timezone, time_of_day: 'afternoon' }, location: { city: 'Exampleton' }, environment: { weather: { temp_c: 24, condition: 'Clouds' } } })
     if (p === '/nudges') return json([])
+    if (p === '/reminders') return json(reminders)
     if (p === '/voice/token') { seen.voiceToken = (seen.voiceToken || 0) + 1; return json({ detail: 'Live voice is at today\'s limit (30 of 30 minutes). It resets at midnight UTC.' }, 429) }
     if (p === '/agent/deep') { seen.deep = (seen.deep || 0) + 1; seen.deepBody = req.postDataJSON(); return route.fulfill({ headers: h, contentType: 'text/event-stream', body: 'data: {"progress":"Reading 2 pages"}\n\ndata: {"content":"Checked answer [1].\\n\\nSources:\\n1. [Example](https://example.com/a)"}\n\ndata: [DONE]\n\n' }) }
     if (p === '/agent') { seen.agent++; return agent ? agent(route, h, seen.agent) : route.fulfill({ headers: h, contentType: 'text/event-stream', body: 'data: {"content":"Hello"}\n\ndata: [DONE]\n\n' }) }
@@ -249,11 +250,19 @@ test.describe('desktop viewport', () => {
     expect(width).toBeGreaterThan(400)
   })
 
-  test('the clock uses the user\'s own timezone from the world state, not a fixed city', async ({ page }) => {
+  test('the status row has no clock (the phone shows the time); with nothing due it shows no countdown either', async ({ page }) => {
     await setup(page, { timezone: 'Pacific/Auckland' })
-    const shown = (await page.locator('text=/\\d{2}:\\d{2} (AM|PM)/').first().innerText()).trim()
-    const expected = (offsetMin) => new Date(Date.now() + offsetMin * 60000).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Pacific/Auckland' })
-    expect([expected(-1), expected(0), expected(1)]).toContain(shown)
+    const row = page.getByRole('button', { name: 'Location and conditions' })
+    await expect(row).toBeVisible()
+    expect(await row.innerText()).not.toMatch(/\d{1,2}:\d{2}\s?(AM|PM)/i)
+    await expect(row.locator('[aria-label^="Next "]')).toHaveCount(0)
+  })
+
+  test('the status row shows the time until the next reminder, only when one exists', async ({ page }) => {
+    await setup(page, { reminders: [{ title: 'Call the bank', scheduled_at: new Date(Date.now() + 135 * 60_000 + 30_000).toISOString() }] })
+    const next = page.getByRole('button', { name: 'Location and conditions' }).locator('[aria-label^="Next reminder"]')
+    await expect(next).toContainText('Call the bank')
+    await expect(next).toContainText('2h')
   })
 })
 

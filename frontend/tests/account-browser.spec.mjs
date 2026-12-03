@@ -60,6 +60,7 @@ async function setup(page) {
     if (url.pathname === '/context/update') return respond({ status: 'ok' })
     if (url.pathname === '/world-state') return respond({ temporal: {}, location: {}, environment: {} })
     if (url.pathname === '/nudges') return respond([])
+    if (url.pathname === '/reminders') return respond([])
     if (url.pathname === '/agent') {
       sent.push({ userId, ...request.postDataJSON() })
       return route.fulfill({ headers, contentType: 'text/event-stream', body: 'data: {"content":"Hello"}\n\ndata: {"content":" "}\n\ndata: {"content":"world"}\n\ndata: {"memory_status":"failed"}\n\ndata: [DONE]\n\n' })

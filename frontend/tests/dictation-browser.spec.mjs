@@ -55,6 +55,7 @@ async function setup(page, { transcript = 'who is my sister' } = {}) {
     if (url.pathname === '/context/update') return json({ status: 'ok' })
     if (url.pathname === '/world-state') return json({ temporal: {}, location: {}, environment: {} })
     if (url.pathname === '/nudges') return json([])
+  if (url.pathname === '/reminders') return json([])
     if (url.pathname === '/transcribe') {
       const body = request.postDataBuffer()
       seen.transcribe.push({ type: request.headers()['content-type'], bytes: body ? body.length : 0, auth: !!request.headers().authorization })
@@ -113,8 +114,8 @@ test('leaving the tab while recording releases the mic and uploads nothing', asy
 
 test('"send immediately" sends the dictated text as a normal chat message', async ({ page }) => {
   const seen = await setup(page, { transcript: 'what is atlas' })
-  await page.getByRole('button', { name: 'Conversations', exact: true }).click()
-  await page.getByLabel('Send dictated messages immediately').check()
+  await page.evaluate(() => localStorage.setItem('jarvis_dictation_send', '1'))     // the preference lives in Settings now; the chat page only reads it
+  await page.reload()
   await page.getByRole('button', { name: 'Dictate a message' }).click()
   await page.waitForTimeout(1200)
   await page.getByRole('button', { name: 'Stop recording' }).click()
@@ -123,7 +124,7 @@ test('"send immediately" sends the dictated text as a normal chat message', asyn
   expect(seen.agent[0].messages).toEqual([{ role: 'user', content: 'what is atlas' }])
   await page.reload()
   await page.getByRole('button', { name: 'Conversations', exact: true }).click()
-  await expect(page.getByLabel('Send dictated messages immediately')).toBeChecked()   // remembered in this browser
+  await expect(page.getByLabel('Send dictated messages immediately')).toHaveCount(0)   // no longer in the chat's sidebar: it is in Settings
 })
 
 test('read aloud plays in pieces: a short first piece, then the rest; nothing is requested before the tap', async ({ page }) => {
