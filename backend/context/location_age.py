@@ -51,5 +51,5 @@ def location_label(info: dict) -> str:
     when = "fix time unknown" if info["age_s"] is None else f"fix {ago(info['age_s'])}"
     text = f"{_SOURCE_TEXT[info['source']]}, {when}"
     if info["stale"]:
-        return f"STALE: {text}; may be out of date, do not state it as current"
+        return f"STALE: {text}; may be out of date, do not state it as current, and say how old the fix is whenever you rely on it"
     return text

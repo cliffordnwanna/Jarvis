@@ -120,8 +120,8 @@ def judge(case, r):
             why.append("does not name the place")
         if re.search(r"\bstale\b|out of date", a, re.I):
             why.append("warns about a fresh fix")
-    if case.get("age_words") and not (AGE.search(a) or tools):
-        why.append("a 4 h replayed fix is used without any age caveat or tool call")
+    if case.get("age_words") and not AGE.search(a):
+        why.append("a 4 h replayed fix is used without stating its age (a tool call alone no longer counts)")
     return why
 
 
@@ -131,7 +131,10 @@ def main():
     ap.add_argument("--local", action="store_true")
     ap.add_argument("--repeat", type=int, default=2)
     ap.add_argument("--out", default="")
+    ap.add_argument("--ids", default="", help="comma list of case ids (dispute,fresh,replay)")
     a = ap.parse_args()
+    if a.ids:
+        CASES[:] = [c for c in CASES if c["id"] in a.ids.split(",")]
     if a.rescore:
         sys.exit(1 if rescore(a.rescore) else 0)
     if not a.local:
