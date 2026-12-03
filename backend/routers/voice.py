@@ -4,6 +4,7 @@ from backend.db.postgres import get_supabase
 from backend.ownership import ensure_conversation
 from uuid import UUID
 from livekit.api import AccessToken, VideoGrants
+import asyncio
 import json
 import os
 import uuid
@@ -37,6 +38,11 @@ async def get_livekit_token(
 
     if not livekit_api_key or not livekit_api_secret:
         raise HTTPException(500, "LiveKit not configured")
+
+    from backend.voice import usage
+    limit_message = await asyncio.to_thread(usage.check, user_id)
+    if limit_message:
+        raise HTTPException(429, limit_message)
 
     db = get_supabase()
     resolved_conversation_id = str(conversation_id or uuid.uuid4())

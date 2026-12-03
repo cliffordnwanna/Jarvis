@@ -61,3 +61,6 @@
 {"text":"What goals did I set last month?","label":"chat"}
 {"text":"Who is Kelechi to me?","label":"chat"}
 {"text":"Save a note that the dentist is on the 14th","label":"chat"}
+{"label": "chat", "text": "What is the capital of Australia?"}
+{"label": "chat", "text": "How many days are in a leap year?"}
+{"label": "chat", "text": "What is the chemical symbol for gold?"}

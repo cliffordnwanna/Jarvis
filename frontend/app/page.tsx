@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { NudgePanel } from '@/components/NudgePanel'
-import { VoiceMode } from '@/components/VoiceMode'
+import { VoiceOverlay, prewarmVoice } from '@/components/VoiceOverlay'
 import { MapWidget } from '@/components/MapWidget'
 import { collectSensors } from '@/lib/sensors'
 import { supabase } from '@/lib/supabase'
@@ -606,13 +606,21 @@ export default function HomePage() {
             const data = JSON.parse(line.slice(6))
             if (data.error) { streamFailed = true; setRequestError(data.error) }
             if (typeof data.progress === 'string') setProgress(data.progress)
+            if (data.web === true) {
+              setMessages(prev => {
+                const updated = [...prev]
+                const last = updated[updated.length - 1]
+                if (last && last.role === 'assistant') updated[updated.length - 1] = { ...last, verifiable: true }
+                return updated
+              })
+            }
             if (data.memory_status === 'failed') setRequestError('The conversation was saved, but long-term memory storage failed.')
             if (data.content) {
               receivedAny = true
               assistantContent += data.content
               setMessages(prev => {
                 const updated = [...prev]
-                updated[updated.length - 1] = { role: 'assistant', content: assistantContent }
+                updated[updated.length - 1] = { ...updated[updated.length - 1], role: 'assistant', content: assistantContent }
                 return updated
               })
             }
@@ -654,7 +662,7 @@ export default function HomePage() {
         if (cleaned !== assistantContent) {
           setMessages(prev => {
             const updated = [...prev]
-            updated[updated.length - 1] = { role: 'assistant', content: cleaned }
+            updated[updated.length - 1] = { ...updated[updated.length - 1], role: 'assistant', content: cleaned }
             return updated
           })
         }
@@ -754,38 +762,20 @@ export default function HomePage() {
       {/* Chat or Voice */}
       <div className="flex-1 overflow-hidden flex flex-col min-h-0">
         {voiceActive && userToken ? (
-          <div className="flex flex-col items-center justify-center h-full gap-6 px-4">
-            <p className="text-jarvis-muted text-sm">Voice mode active</p>
-            <div className="w-full max-w-lg flex-1 min-h-0 overflow-y-auto space-y-2" aria-live="polite">
-              {messages.slice(-8).map((msg, i) => (
-                <p key={`${messages.length - 8 + i}-${msg.role}`} className={`text-sm ${msg.role === 'user' ? 'text-right text-jarvis-text' : 'text-left text-jarvis-muted'}`}>
-                  {msg.content}
-                </p>
-              ))}
-              {partialVoiceTranscript && (
-                <p className="text-right text-sm text-jarvis-muted/70 italic">{partialVoiceTranscript}</p>
-              )}
-            </div>
-            <VoiceMode
-              key={`${accountId}:${threadId}`}
-              conversationId={threadId}
-              onTranscript={(text, role, final) => {
-                if (!accountScope.current.isCurrent(renderedOwner) || threadRef.current !== threadId) return
-                if (!final) {
-                  setPartialVoiceTranscript(text)
-                  return
-                }
-                setPartialVoiceTranscript('')
-                setMessages(prev => [...prev, { role, content: text }])
-              }}
-            />
-            <button
-              onClick={() => { setVoiceActive(false); window.speechSynthesis?.cancel() }}
-              className="text-xs text-jarvis-muted hover:text-jarvis-text transition-colors"
-            >
-              Switch to text
-            </button>
-          </div>
+          <VoiceOverlay
+            key={`${accountId}:${threadId}`}
+            conversationId={threadId}
+            onClose={() => { setVoiceActive(false); setPartialVoiceTranscript(''); window.speechSynthesis?.cancel() }}
+            onTranscript={(text, role, final) => {
+              if (!accountScope.current.isCurrent(renderedOwner) || threadRef.current !== threadId) return
+              if (!final) {
+                setPartialVoiceTranscript(text)
+                return
+              }
+              setPartialVoiceTranscript('')
+              setMessages(prev => [...prev, { role, content: text }])     // the worker has already saved this turn to the thread
+            }}
+          />
         ) : (
           <>
             {/* Messages */}
@@ -842,7 +832,7 @@ export default function HomePage() {
                       <div className="-ml-3 flex items-center">
                         <CopyButton text={deepAnswer ? displayContent + '\n\nSources:\n' + deepAnswer.sources.map(s => s.n + '. ' + s.title + ' ' + s.url).join('\n') : displayContent} onError={setRequestError} />
                         {READ_ALOUD && <ReadAloudButton text={msg.content} getToken={getToken} onError={setRequestError} />}
-                        {DEEP && !deepAnswer && !streaming && i > 0 && messages[i - 1].role === 'user' && (
+                        {DEEP && msg.verifiable && !deepAnswer && !streaming && i > 0 && messages[i - 1].role === 'user' && (
                           <button
                             onClick={() => void sendMessage(messages[i - 1].content.replace(/^\s*\/deep\b[:\s]*/i, ''), true)}
                             aria-label="Verify this answer with sources"
@@ -884,6 +874,7 @@ export default function HomePage() {
               onSend={() => void sendMessage()}
               onStop={stopStreaming}
               onOpenLive={() => setVoiceActive(true)}
+              onPrewarmLive={() => prewarmVoice(threadId)}
               streaming={streaming}
               signedIn={!!userToken && !!threadId}
               showSignInHint={authChecked && !userToken}

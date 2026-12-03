@@ -320,6 +320,8 @@ async def agent_endpoint(request: Request, body: AgentInput, background_tasks: B
     # Deep auto-routing (flag JARVIS_DEEP_AUTO, needs JARVIS_RESEARCH too; both off by default): a research question goes to the Deep graph, which
     # streams the same SSE shape plus progress events. Memory, tool and chat turns never leave this function.
     from backend.research import router as deep_router, config as research_config
+    # Rules only (free, offline): did the gate see an outside-world factual question or research phrase? Used for the "Verify with sources" action.
+    outside_fact = bool(body.messages) and deep_router.classify(body.messages[-1].content)[0] in ("deep", "ambiguous")
     if deep_router.enabled() and research_config.enabled() and body.messages:
         from backend.research import deps as research_deps
         live = research_deps.live()
@@ -366,6 +368,7 @@ async def agent_endpoint(request: Request, body: AgentInput, background_tasks: B
         prev_assistant_task = None
         if user_turn_content and len(user_turn_content.strip()) <= SHORT_REPLY_CHARS:
             prev_assistant_task = asyncio.create_task(asyncio.to_thread(_previous_assistant_message, thread_id, user_id))
+        web_used = False
         try:
             async with asyncio.timeout(120):
                 async for chunk in graph.astream(
@@ -375,6 +378,8 @@ async def agent_endpoint(request: Request, body: AgentInput, background_tasks: B
                 ):
                     msg, metadata = chunk
                     if metadata.get("langgraph_node") == "tools":
+                        if getattr(msg, "name", None) == "web_search":
+                            web_used = True
                         continue  # never yield raw tool results
                     content = msg.content if hasattr(msg, "content") else str(msg)
                     # Preserve standalone whitespace in token-level streaming.
@@ -393,6 +398,9 @@ async def agent_endpoint(request: Request, body: AgentInput, background_tasks: B
             logger.error("Agent stream failed (%s)", type(exc).__name__)
             yield f"data: {json.dumps({'error': 'The response was interrupted. It has not been confirmed saved.'})}\n\n"
             return
+        # Tells the app whether to offer "Verify with sources": the web was used, or the gate saw an outside-world factual question.
+        if web_used or outside_fact:
+            yield f"data: {json.dumps({'web': True})}\n\n"
         try:
             await persist_message(thread_id, user_id, "user", user_turn_content)
             await persist_message(thread_id, user_id, "assistant", assistant_content)

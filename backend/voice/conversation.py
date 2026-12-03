@@ -23,9 +23,11 @@ async def get_or_create_voice_conversation(conversation_id: str, user_id: str) -
     return ensure_conversation(conversation_id, user_id, "Voice conversation")
 
 
-async def persist_voice_turn(conversation_id: str, user_id: str, role: str, content: str) -> None:
+async def persist_voice_turn(conversation_id: str, user_id: str, role: str, content: str, session: str | None = None, elapsed_s: float | None = None) -> None:
     # persist_turn uses the synchronous Supabase client: keep it off the audio event loop.
-    await asyncio.to_thread(persist_turn, conversation_id, user_id, role, content, "voice")
+    # session/elapsed_s feed the daily voice-minute cap (backend/voice/usage.py).
+    extra = {"voice": {"session": session, "s": round(elapsed_s or 0, 1)}} if session else None
+    await asyncio.to_thread(persist_turn, conversation_id, user_id, role, content, "voice", extra_meta=extra)
 
 
 def _est_tokens(text: str) -> int:

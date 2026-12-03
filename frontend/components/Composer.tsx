@@ -11,6 +11,7 @@ interface Props {
   onSend: () => void
   onStop: () => void
   onOpenLive: () => void
+  onPrewarmLive?: () => void               // pointer-down on Live: fetch the voice token and warm the connection (nothing joins the room)
   streaming: boolean
   signedIn: boolean
   showSignInHint: boolean
@@ -69,6 +70,7 @@ export function Composer(p: Props) {
         {action === 'live' && (
           <button
             onClick={p.onOpenLive}
+            onPointerDown={p.onPrewarmLive}
             aria-label="Open live voice conversation"
             title="Live voice conversation"
             className={`${ACTION} bg-jarvis-border text-jarvis-muted hover:bg-jarvis-accent/20 hover:text-jarvis-accent`}

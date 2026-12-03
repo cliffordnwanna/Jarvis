@@ -48,8 +48,10 @@ _PERSONAL = re.compile(r"\b(?:i|me|my|mine|we|our|you|your)\b", re.I)
 
 NANO_SYSTEM = (
     "Decide if a chat message needs a researched, cited web answer. Reply JSON {\"route\": \"deep\"|\"chat\"}. "
-    "deep: asks for facts about the outside world that a fresh web lookup would settle (public companies, laws, prices, rules, products, well-known people), "
-    "or a dated fact such as a founding year. "
+    "deep: asks for facts about the outside world that a fresh web lookup would settle and a citation would help: time-sensitive things (prices, rules, "
+    "versions, news), niche or numeric facts, and any factual question about a specific company, software product, programming language, person or law "
+    "(who created it, when it was founded or released), even a famous one, because a citation helps. "
+    "chat: generic textbook knowledge with no named product or company (a country's capital, basic science, arithmetic, how a common thing works). "
     "chat: anything about the user, their people, memory, plans, tools, small talk, opinions, writing help. ALSO chat when the question is about a specific "
     "named person, place, project, product, business or tenant that could belong to the user's own life (a private-sounding or unfamiliar name with no "
     "request to look it up): the user's own notes answer those, never the web. The message may be followed by the user's own notes: if the question is "

@@ -1,6 +1,7 @@
 export interface Message {
   role: 'user' | 'assistant'
   content: string
+  verifiable?: boolean     // the server saw the web used or an outside-world fact: offer "Verify with sources" (this session only)
 }
 
 export interface Person {

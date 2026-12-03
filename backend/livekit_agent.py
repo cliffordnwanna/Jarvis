@@ -178,6 +178,8 @@ async def entrypoint(ctx: JobContext):
             ),
         )
 
+        session_started = time.monotonic()                   # for the daily voice-minute cap: every saved turn carries its session id and elapsed seconds
+        session_id = f"{int(time.time())}-{ctx.room.name[-8:]}"
         transcript_publish_lock = asyncio.Lock()
 
         async def _publish_transcript(transcript_text: str, is_final: bool, role: str = "user") -> None:
@@ -218,7 +220,7 @@ async def entrypoint(ctx: JobContext):
                 return
             text = item.text_content
             if text:
-                persist_queue.put_nowait((item.role, text))
+                persist_queue.put_nowait((item.role, text, time.monotonic() - session_started))
                 if item.role == "assistant":
                     # The page already renders any final transcript by role; until now only the user's lines were sent.
                     asyncio.create_task(_publish_transcript(text, True, "assistant"))
@@ -229,9 +231,9 @@ async def entrypoint(ctx: JobContext):
 
         async def _persist_worker():
             while True:
-                role, text = await persist_queue.get()
+                role, text, elapsed = await persist_queue.get()
                 try:
-                    await persist_voice_turn(conversation_id, user_id, role, text)
+                    await persist_voice_turn(conversation_id, user_id, role, text, session=session_id, elapsed_s=elapsed)
                 except Exception as exc:
                     logger.error("[livekit] voice turn persistence failed (%s)", type(exc).__name__)
                 finally:

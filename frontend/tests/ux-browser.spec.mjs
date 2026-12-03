@@ -37,6 +37,7 @@ async function setup(page, { agent, timezone = 'Europe/Paris', signedIn = true, 
     if (p === '/context/update') { seen.contextUpdates++; return json({ status: 'ok' }) }
     if (p === '/world-state') return json({ temporal: { timezone, time_of_day: 'afternoon' }, location: { city: 'Exampleton' }, environment: { weather: { temp_c: 24, condition: 'Clouds' } } })
     if (p === '/nudges') return json([])
+    if (p === '/voice/token') { seen.voiceToken = (seen.voiceToken || 0) + 1; return json({ detail: 'Live voice is at today\'s limit (30 of 30 minutes). It resets at midnight UTC.' }, 429) }
     if (p === '/agent/deep') { seen.deep = (seen.deep || 0) + 1; seen.deepBody = req.postDataJSON(); return route.fulfill({ headers: h, contentType: 'text/event-stream', body: 'data: {"progress":"Reading 2 pages"}\n\ndata: {"content":"Checked answer [1].\\n\\nSources:\\n1. [Example](https://example.com/a)"}\n\ndata: [DONE]\n\n' }) }
     if (p === '/agent') { seen.agent++; return agent ? agent(route, h, seen.agent) : route.fulfill({ headers: h, contentType: 'text/event-stream', body: 'data: {"content":"Hello"}\n\ndata: [DONE]\n\n' }) }
     return json({})
@@ -171,20 +172,47 @@ test.describe('phone viewport', () => {
   })
 
   test('Verify with sources re-asks the question in Deep mode, and /deep forces it; plain messages stay on /agent', async ({ page }) => {
-    const seen = await setup(page, { messages: [{ role: 'user', content: 'When was Python released?' }, { role: 'assistant', content: 'In 1991.' }] })
+    // The server marks an answer with {"web": true} when the web was used or the question looked like an outside fact: only then is Verify offered.
+    const agent = (route, h, n) => route.fulfill({ headers: h, contentType: 'text/event-stream',
+      body: n === 1 ? 'data: {"content":"Hi."}\n\ndata: [DONE]\n\n' : 'data: {"content":"In 1991."}\n\ndata: {"web":true}\n\ndata: [DONE]\n\n' })
+    const seen = await setup(page, { agent })
+    const box = page.getByLabel('Message JARVIS')
+    await box.fill('hello there'); await box.press('Enter')
+    await expect.poll(() => seen.agent).toBe(1)
+    await expect(page.getByText('Hi.')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Verify this answer with sources' })).toHaveCount(0)      // a plain answer has no Verify action
+    await box.fill('When was Python released?'); await box.press('Enter')
+    await expect(page.getByText('In 1991.')).toBeVisible()
     await page.getByRole('button', { name: 'Verify this answer with sources' }).click()
     await expect(page.getByRole('link', { name: 'Example' })).toBeVisible()
     expect(seen.deep).toBe(1)
     expect(seen.deepBody.messages[0].content).toBe('When was Python released?')
-    expect(seen.agent).toBe(0)
-    await page.getByLabel('Message JARVIS').fill('/deep who maintains Mem0')
-    await page.getByLabel('Message JARVIS').press('Enter')
+    expect(seen.agent).toBe(2)
+    await box.fill('/deep who maintains Mem0'); await box.press('Enter')
     await expect.poll(() => seen.deep).toBe(2)
-    await page.getByLabel('Message JARVIS').fill('hello there')
-    await page.getByLabel('Message JARVIS').press('Enter')
-    await expect.poll(() => seen.agent).toBe(1)
-    expect(seen.deep).toBe(2)
+    expect(seen.agent).toBe(2)
     await expect(page.getByRole('button', { name: /Turn on deep research|Deep research/ })).toHaveCount(0)    // the composer toggle is gone
+  })
+
+  test('Live voice opens an orb screen at once with mute and close, shows the daily-limit message, and closing returns to the chat', async ({ page }) => {
+    const seen = await setup(page)
+    const live = page.getByRole('button', { name: 'Open live voice conversation' })
+    await live.dispatchEvent('pointerdown')                                            // the prewarm (token fetch) starts before the tap completes
+    const t0 = Date.now()
+    await live.click()
+    const dialog = page.getByRole('dialog', { name: 'Live voice conversation' })
+    await expect(dialog).toBeVisible()
+    expect(Date.now() - t0).toBeLessThan(1500)                                         // generous for CI; the orb itself renders in the same frame as the tap
+    await expect(dialog.locator('.orb')).toBeVisible()
+    for (const name of ['Mute microphone', 'End voice conversation']) {
+      const box = await dialog.getByRole('button', { name }).boundingBox()
+      expect(box.width).toBeGreaterThanOrEqual(44); expect(box.height).toBeGreaterThanOrEqual(44)
+    }
+    await expect(dialog.getByText(/today's limit/)).toBeVisible()                      // the 429 message from the token endpoint is shown, not a generic failure
+    expect(seen.voiceToken).toBeGreaterThanOrEqual(1)
+    await dialog.getByRole('button', { name: 'End voice conversation' }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(page.getByLabel('Message JARVIS')).toBeVisible()
   })
 
   test('a deep-research answer shows its sources as real web links, and a hostile link is never clickable', async ({ page }) => {
