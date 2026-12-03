@@ -90,11 +90,11 @@ def _host(url: str) -> str:
     return (urlsplit(url).hostname or "").removeprefix("www.")
 
 
-def _authority(url: str) -> int:
+def _authority(url: str, latest: bool = False) -> int:
     """A small, openly heuristic preference for primary and encyclopedic sources when the search engine returns a mix (scraped mirrors and
     aggregators otherwise sit beside the official page); the shared list lives in backend/source_rank.py.
     It orders candidates only; every claim still has to pass the same quote and verifier checks."""
-    return source_rank.authority(url)
+    return source_rank.authority(url, latest)
 
 
 def _norm_claim(text: str) -> str:
@@ -196,7 +196,8 @@ def build_research_graph(deps: Deps, checkpointer=None):
             results = outcome
             log.append({"tool": "search", "query": query, "ok": True, "results": len(results)})
             picked = []
-            for r in sorted(results, key=lambda r: -_authority(r.get("url", ""))):          # stable: ties keep the search engine's order
+            latest = source_rank.is_latest_query(state["goal"])
+            for r in sorted(results, key=lambda r: -_authority(r.get("url", ""), latest)):          # stable: ties keep the search engine's order
                 if not r.get("url"):
                     continue
                 url = r.get("url", "")

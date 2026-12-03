@@ -61,7 +61,9 @@ class RankingTests(unittest.TestCase):
 
     def test_research_graph_uses_the_shared_list(self):
         self.assertEqual(_authority("https://www.python.org/"), 2)
-        self.assertEqual(_authority("https://nodejs.org/en"), 2)
+        self.assertEqual(_authority("https://nodejs.org/en"), 1)                 # only a .org here; product sites count as primary only for latest/current questions
+        self.assertEqual(_authority("https://nodejs.org/en", True), 2)
+        self.assertEqual(_authority("https://support.google.com/x"), 0)          # the list for ordinary questions is unchanged
         self.assertEqual(_authority("https://someblog.com/x"), 0)
         self.assertEqual(_authority("https://example.org/x"), 1)
 

@@ -46,6 +46,26 @@ class AccuracyTests(unittest.TestCase):
         self.assertIn("Ipaja", precise)
 
 
+class WorldStateToolTests(unittest.IsolatedAsyncioTestCase):
+    async def _call(self, accuracy):
+        from backend.tools import world_tools
+        async def fake(_uid):
+            return state(accuracy), 5.0
+        with mock.patch.object(world_tools, "cache_get_with_age", fake):
+            return await world_tools.get_world_state.coroutine(USER)
+
+    async def test_imprecise_fix_hides_the_neighbourhood_from_the_tool_result(self):
+        out = await self._call(4200)
+        self.assertNotIn("district", out["location"])
+        self.assertEqual(out["location"]["city"], "Lagos")
+        self.assertTrue(out["location_fix"]["imprecise"])
+        self.assertIn("APPROXIMATE", out["location_fix"]["label"])
+
+    async def test_precise_fix_keeps_it(self):
+        out = await self._call(18)
+        self.assertEqual(out["location"]["district"], "Ipaja")
+
+
 class McpImportFailureTests(unittest.IsolatedAsyncioTestCase):
     async def test_missing_mcp_package_is_a_short_error_and_the_cause_is_logged(self):
         from backend.portfolio import mcp_client

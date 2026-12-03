@@ -156,6 +156,9 @@ async def get_world_state(user_id: Annotated[str, InjectedState("user_id")]) -> 
     if not state:
         return {"error": "No world state available. User needs to grant location permission and POST to /context/update."}
     info = fix_info(state)
+    if info.get("imprecise") and isinstance(state.get("location"), dict):
+        # A fix accurate only to kilometres must not hand the model a neighbourhood to repeat as fact.
+        state = {**state, "location": {k: v for k, v in state["location"].items() if k not in ("district", "area", "neighbourhood", "neighborhood", "road", "street")}}
     # `age` is how long ago the browser last SENT its position; the fix itself may be older (a replayed browser cache).
     return {**state, "location_fix": {**info, "label": location_label(info), "last_sync_s_ago": None if age is None else round(age)}}
 
