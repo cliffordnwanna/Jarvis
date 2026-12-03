@@ -2,7 +2,8 @@ from typing import Annotated
 import httpx
 from langchain_core.tools import tool
 from langgraph.prebuilt import InjectedState
-from backend.db.cache import cache_get
+from backend.context.location_age import fix_info, location_label
+from backend.db.cache import cache_get, cache_get_with_age
 from backend.db.postgres import get_supabase
 from backend.ownership import require_owned_record, written_row
 from datetime import datetime, timezone
@@ -147,12 +148,16 @@ async def get_world_state(user_id: Annotated[str, InjectedState("user_id")]) -> 
     - Any location-aware recommendation
 
     Returns location (city, district, country), weather (temp, condition,
-    rain probability), and time (hour, day, timezone).
+    rain probability), and time (hour, day, timezone), plus `location_fix`: how old the
+    GPS fix is and where it came from. If `location_fix.stale` is true, say how old the
+    fix is; never present it as the user's current position.
     """
-    state = await cache_get(user_id)
+    state, age = await cache_get_with_age(user_id)
     if not state:
         return {"error": "No world state available. User needs to grant location permission and POST to /context/update."}
-    return state
+    info = fix_info(state)
+    # `age` is how long ago the browser last SENT its position; the fix itself may be older (a replayed browser cache).
+    return {**state, "location_fix": {**info, "label": location_label(info), "last_sync_s_ago": None if age is None else round(age)}}
 
 
 @tool

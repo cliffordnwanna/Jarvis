@@ -60,6 +60,7 @@ app.include_router(research_api.router, tags=["research"])   # POST /agent/deep 
 from fastapi import Request
 from fastapi.responses import StreamingResponse
 from backend.agent import build_graph
+from backend import faithfulness
 from backend.db.checkpointer import get_checkpointer, close_checkpointer, owned_graph_config
 from backend.ownership import ensure_conversation, persist_turn, require_owned_record, written_row
 from backend.context.builder import build_context, _count_tokens
@@ -359,6 +360,11 @@ async def agent_endpoint(request: Request, body: AgentInput, background_tasks: B
     request_timings = timing.snapshot()
     timing.log_line("agent", request_timings)       # numbers only; read with `vercel logs`
 
+    # A user who says the last answer about location/weather/time is wrong (or says "check") gets get_world_state forced for this turn.
+    forced_tool = faithfulness.dispute_tool(user_turn_content)
+    if forced_tool:
+        logger.info("[faithfulness] dispute forced=%s", forced_tool)
+
     async def stream():
         graph = app.state.graph
         assistant_content = ""
@@ -368,19 +374,27 @@ async def agent_endpoint(request: Request, body: AgentInput, background_tasks: B
         prev_assistant_task = None
         if user_turn_content and len(user_turn_content.strip()) <= SHORT_REPLY_CHARS:
             prev_assistant_task = asyncio.create_task(asyncio.to_thread(_previous_assistant_message, thread_id, user_id))
-        web_used = False
-        try:
+        run = {"web": False, "tools": False, "gate": None}
+
+        async def one_pass(force: str):
+            """One run of the graph. Yields the text that may be sent. Text is held (first sentence only) while no tool has been called, so a
+            reply that claims "I checked ..." without a tool call never reaches the screen (backend/faithfulness.py)."""
+            gate = run["gate"] = faithfulness.ClaimGate()
+            run["tools"] = False
             async with asyncio.timeout(120):
                 async for chunk in graph.astream(
-                    {"messages": messages, "system_prompt": system_prompt, "user_id": user_id, "tool_names": tool_names},
+                    {"messages": messages, "system_prompt": system_prompt, "user_id": user_id, "tool_names": tool_names, "force_tool": force},
                     config=graph_config,
                     stream_mode="messages",
                 ):
                     msg, metadata = chunk
                     if metadata.get("langgraph_node") == "tools":
+                        run["tools"] = True
                         if getattr(msg, "name", None) == "web_search":
-                            web_used = True
+                            run["web"] = True
                         continue  # never yield raw tool results
+                    if getattr(msg, "tool_call_chunks", None) or getattr(msg, "tool_calls", None):
+                        run["tools"] = True
                     content = msg.content if hasattr(msg, "content") else str(msg)
                     # Preserve standalone whitespace in token-level streaming.
                     if not isinstance(content, str) or not content:
@@ -388,18 +402,50 @@ async def agent_endpoint(request: Request, body: AgentInput, background_tasks: B
                     stripped = content.strip()
                     if stripped.startswith('{"error"') or stripped.startswith('[{'):
                         continue
-                    assistant_content += content
-                    if not first_content_logged:
-                        first_content_logged = True       # time from request start to the first text the user can read
-                        logger.info("[timing] agent first_text_ms=%d before_model_ms=%d",
-                                    int((time.perf_counter() - request_started) * 1000), request_timings.get("before_model_total", 0))
-                    yield f"data: {json.dumps({'content': content})}\n\n"
+                    out = gate.feed(content, run["tools"])
+                    if out:
+                        yield out
+            tail = gate.finish(run["tools"])
+            if tail:
+                yield tail
+
+        def _sse_text(text):
+            nonlocal assistant_content, first_content_logged
+            assistant_content += text
+            if not first_content_logged:
+                first_content_logged = True       # time from request start to the first text the user can read
+                logger.info("[timing] agent first_text_ms=%d before_model_ms=%d",
+                            int((time.perf_counter() - request_started) * 1000), request_timings.get("before_model_total", 0))
+            return f"data: {json.dumps({'content': text})}\n\n"
+
+        try:
+            async for text in one_pass(forced_tool):
+                yield _sse_text(text)
+            gate = run["gate"]
+            if gate.flagged and not run["tools"]:
+                # The reply opened by claiming a check/action with no tool call. Nothing of it was sent. Retry ONCE with the relevant read-only
+                # tool forced; with no such tool, say plainly that nothing was checked.
+                retry_tool = faithfulness.dispute_tool(user_turn_content) or faithfulness.claim_tool(gate.text, user_turn_content)
+                logger.info("[faithfulness] claim_without_call held=1 retry_tool=%s", retry_tool or "none")
+                if retry_tool and await faithfulness.drop_last_turn(graph, graph_config):
+                    async for text in one_pass(retry_tool):
+                        yield _sse_text(text)
+                    if run["gate"].flagged and not run["tools"]:
+                        rewritten = faithfulness.honest_rewrite(run["gate"].text)
+                        await faithfulness.replace_last_ai(graph, graph_config, rewritten)
+                        yield _sse_text(rewritten)
+                else:
+                    rewritten = faithfulness.honest_rewrite(gate.text)
+                    await faithfulness.replace_last_ai(graph, graph_config, rewritten)
+                    yield _sse_text(rewritten)
+            elif not run["tools"] and faithfulness.has_claim(assistant_content):
+                logger.info("[faithfulness] claim_without_call late=1")      # later than the first sentence: logged, cannot be unsent
         except Exception as exc:
             logger.error("Agent stream failed (%s)", type(exc).__name__)
             yield f"data: {json.dumps({'error': 'The response was interrupted. It has not been confirmed saved.'})}\n\n"
             return
         # Tells the app whether to offer "Verify with sources": the web was used, or the gate saw an outside-world factual question.
-        if web_used or outside_fact:
+        if run["web"] or outside_fact:
             yield f"data: {json.dumps({'web': True})}\n\n"
         try:
             await persist_message(thread_id, user_id, "user", user_turn_content)

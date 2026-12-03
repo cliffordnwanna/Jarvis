@@ -121,7 +121,7 @@ If asked what you can do, reply in plain language, no tool names: "I know your l
 If there is no "## Memory Index" AND no "## SUPPORTING SEMANTIC MEMORY" above, nothing is stored yet: introduce yourself briefly and ask ONE question at a time: name; work; what they're working on or trying to achieve; anything to always remember. Save each answer immediately (create_memory_file_tool for stable facts like employer/identity, save_to_memory for general context), then ask the next naturally. Stop once an index or semantic memory appears or the user changes the subject.
 
 ## Style
-1-3 sentences for simple questions; elaborate only when asked. Use the user's name occasionally. Morning = energetic, evening = wind-down. Never repeat back what the user said. Never make things up.
+1-3 sentences for simple questions; elaborate only when asked. Use the user's name occasionally. Morning = energetic, evening = wind-down. Never repeat back what the user said. Never make things up. Never say you checked, looked up, searched or verified something unless you called a tool this turn; the location above shows how old its fix is, so state that age and never present a STALE location as current.
 """
 
 # The tool list is no longer rendered into the prompt: the tool schemas sent with every call already carry names and descriptions.
@@ -155,6 +155,10 @@ class JarvisState(AgentState):
     # Names of the tools to SHOW the model on this turn (set per request by the caller). Empty or absent = show every tool, i.e. the old behaviour.
     # Every tool stays registered in the graph either way; this only changes which schemas are sent. See backend/tools/registry.py.
     tool_names: list[str]
+
+    # One read-only tool the model MUST call first on this turn ("" or absent = free choice). Set per request by main.py when the user
+    # disputes an answer about location/weather/time, or on the single retry after a reply claimed a check without calling a tool.
+    force_tool: str
 
 
 def _dynamic_prompt(state: JarvisState) -> list:
@@ -190,6 +194,13 @@ def build_graph(checkpointer=None, tools=None):
             shown = pool                    # no match, or the model asked for the full set this turn
         elif wanted:
             shown = shown + [request_more_tools]   # the safety net is offered only while a subset is shown
+        force = state.get("force_tool") or ""
+        messages = state.get("messages") or []
+        # Forced only on the FIRST model call of the turn (the last message is still the user's); after the tool result the model answers freely.
+        if force and messages and getattr(messages[-1], "type", "") == "human":
+            forced = [t for t in pool if t.name == force]
+            if forced:
+                return llm.bind_tools(shown + [t for t in forced if t not in shown], tool_choice=force)
         return llm.bind_tools(shown)
 
     return create_react_agent(

@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation'
 import { NudgePanel } from '@/components/NudgePanel'
 import { VoiceOverlay, prewarmVoice } from '@/components/VoiceOverlay'
 import { MapWidget } from '@/components/MapWidget'
-import { collectSensors } from '@/lib/sensors'
+import { collectSensors, rememberGps } from '@/lib/sensors'
 import { supabase } from '@/lib/supabase'
 import { api } from '@/lib/api'
 import { AccountScope, restoreAccountThread, threadStorageKey } from '@/lib/account-session'
@@ -325,10 +325,7 @@ export default function HomePage() {
             // Already granted — silent read, no dialog ever shown
             navigator.geolocation.getCurrentPosition(
               (pos) => {
-                localStorage.setItem('jarvis_last_gps', JSON.stringify({
-                  lat: pos.coords.latitude,
-                  lng: pos.coords.longitude,
-                }))
+                rememberGps(pos.coords.latitude, pos.coords.longitude, pos.timestamp)
               },
               () => {} // silent fail — sensors.ts will use cached coords
             )
@@ -348,10 +345,7 @@ export default function HomePage() {
           // 'prompt' — first time, ask exactly once
           navigator.geolocation.getCurrentPosition(
             async (pos) => {
-              localStorage.setItem('jarvis_last_gps', JSON.stringify({
-                lat: pos.coords.latitude,
-                lng: pos.coords.longitude,
-              }))
+              rememberGps(pos.coords.latitude, pos.coords.longitude, pos.timestamp)
               setLocationPermission('granted')
               await refreshContext()
               markReady()
@@ -373,10 +367,7 @@ export default function HomePage() {
           // permissions API not supported — just try once, browser decides
           navigator.geolocation.getCurrentPosition(
             async (pos) => {
-              localStorage.setItem('jarvis_last_gps', JSON.stringify({
-                lat: pos.coords.latitude,
-                lng: pos.coords.longitude,
-              }))
+              rememberGps(pos.coords.latitude, pos.coords.longitude, pos.timestamp)
               await refreshContext()
               markReady()
             },
@@ -418,6 +409,8 @@ export default function HomePage() {
             lng: pos.coords.longitude,
             timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
             location_accurate: true,
+            fix_time_ms: Math.round(pos.timestamp),
+            fix_source: 'gps',
           }
           const res = await fetch(`${JARVIS_URL}/context/update`, {
             method: 'POST',

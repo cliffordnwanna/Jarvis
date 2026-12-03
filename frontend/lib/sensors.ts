@@ -5,6 +5,9 @@ interface GpsResult {
   lng: number
   accurate: boolean
   error: string | null
+  // When the fix was taken (epoch ms, if known) and where it came from: the server uses them to say how old the location is.
+  fixTime: number | null
+  source: 'gps' | 'cached' | 'default'
 }
 
 interface SensorPayload {
@@ -12,6 +15,8 @@ interface SensorPayload {
   lng?: number
   timezone: string
   location_accurate?: boolean
+  fix_time_ms?: number
+  fix_source?: 'gps' | 'cached' | 'default'
   device: {
     network_type: string
     platform: string
@@ -20,28 +25,33 @@ interface SensorPayload {
   }
 }
 
+// Remember a fix WITH the time it was taken, so a later replay can say how old it is.
+export function rememberGps(lat: number, lng: number, t: number = Date.now()) {
+  localStorage.setItem(LAST_GPS_KEY, JSON.stringify({ lat, lng, t }))
+}
+
 async function getGps(): Promise<GpsResult> {
   return new Promise((resolve) => {
     if (!navigator.geolocation) {
-      resolve({ lat: 6.5244, lng: 3.3792, accurate: false, error: 'Geolocation not supported' })
+      resolve({ lat: 6.5244, lng: 3.3792, accurate: false, error: 'Geolocation not supported', fixTime: Date.now(), source: 'default' })
       return
     }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude }
-        localStorage.setItem(LAST_GPS_KEY, JSON.stringify(coords))
-        resolve({ ...coords, accurate: true, error: null })
+        rememberGps(pos.coords.latitude, pos.coords.longitude, pos.timestamp)
+        resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude, accurate: true, error: null, fixTime: pos.timestamp, source: 'gps' })
       },
       (err) => {
         const cached = localStorage.getItem(LAST_GPS_KEY)
         if (cached) {
           try {
-            const coords = JSON.parse(cached)
-            resolve({ ...coords, accurate: true, error: `Using last known location: ${err.message}` })
+            const { lat, lng, t } = JSON.parse(cached)
+            // A replayed fix: older caches saved before this change have no time (null = "age unknown" on the server).
+            resolve({ lat, lng, accurate: true, error: `Using last known location: ${err.message}`, fixTime: typeof t === 'number' ? t : null, source: 'cached' })
             return
           } catch (_) {}
         }
-        resolve({ lat: 6.5244, lng: 3.3792, accurate: false, error: err.message })
+        resolve({ lat: 6.5244, lng: 3.3792, accurate: false, error: err.message, fixTime: Date.now(), source: 'default' })
       },
       { timeout: 8000, maximumAge: 300000, enableHighAccuracy: false }
     )
@@ -59,6 +69,8 @@ export async function collectSensors(): Promise<SensorPayload> {
     lng: gps.lng,
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     location_accurate: gps.accurate,
+    ...(gps.fixTime ? { fix_time_ms: Math.round(gps.fixTime) } : {}),
+    fix_source: gps.source,
     device: {
       network_type: connection.type || 'unknown',
       platform:

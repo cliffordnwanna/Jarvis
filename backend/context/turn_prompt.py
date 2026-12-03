@@ -12,6 +12,8 @@ import logging
 import datetime as _dt
 from zoneinfo import ZoneInfo
 
+from backend.context.location_age import fix_info, location_label
+
 logger = logging.getLogger(__name__)
 
 _PROFILE_COLUMNS = ("display_name, timezone, morning_nudge_time, home_lat, home_lng, home_address, "
@@ -82,7 +84,7 @@ def format_turn_texts(user_id: str, world_state: dict | None, profile: dict, sum
             f"DATE: {today_str} | TIME: {time_str} ({user_tz_str}) | {time_of_day}\n"
             f"Today ISO: {now_local.strftime('%Y-%m-%d')} | Tomorrow: {tomorrow_str} | Day after: {day_after_str}\n"
             f"For dates beyond tomorrow, calculate from today's ISO date and day-of-week.\n"
-            f"LOCATION: {location_str}{(' | GPS: ' + str(lat) + ', ' + str(lng)) if lat and lng else ''}\n"
+            f"LOCATION ({location_label(fix_info(world_state))}): {location_str}{(' | GPS: ' + str(lat) + ', ' + str(lng)) if lat and lng else ''}\n"
             f"WEATHER: {temp_c}°C (feels {feels_like}°C), {description}. {rain_status} Tomorrow: {tomorrow_cond} {int(tomorrow_rain * 100)}% rain.\n"
         )
     else:

@@ -3,8 +3,9 @@ import pytz
 import httpx
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
-from typing import Optional
+from typing import Literal, Optional
 from datetime import datetime
+import time
 
 from backend.auth import get_current_user
 from backend.db.cache import cache_set, cache_get
@@ -22,6 +23,9 @@ class SensorPayload(BaseModel):
     timezone: Optional[str] = "Africa/Lagos"
     device: Optional[dict] = {}
     behavioral: Optional[dict] = {}
+    # When the browser took the GPS fix (epoch ms) and where it came from; lets the prompt say how old the location is.
+    fix_time_ms: Optional[int] = None
+    fix_source: Optional[Literal["gps", "cached", "default"]] = None
 
 
 @router.post("/update")
@@ -33,8 +37,11 @@ async def update_context(
     lat = payload.lat
     lng = payload.lng
 
+    fix_time_ms, fix_source = payload.fix_time_ms, payload.fix_source
     # IP geolocation fallback when GPS not provided
     if not lat or not lng:
+        # Not the user's position (the lookup below sees the SERVER's address), so it is stamped "default" and the prompt says so.
+        fix_time_ms, fix_source = int(time.time() * 1000), "default"
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
                 resp = await client.get("http://ip-api.com/json")
@@ -78,6 +85,7 @@ async def update_context(
         db_goals=db_goals,
     )
 
+    world_state.setdefault("_meta", {}).update({"fix_time_ms": fix_time_ms, "fix_source": fix_source})
     world_state["user_id"] = user_id
     world_state["upcoming_relationship_events"] = upcoming_events
 

@@ -217,7 +217,8 @@ class Phase1Tests(unittest.IsolatedAsyncioTestCase):
 
         with patch.object(main.app.state.graph, "astream", side_effect=tokens):
             response = await self.client.post("/agent", json={"thread_id": CONVERSATION, "messages": [{"role": "user", "content": "hello"}]})
-        self.assertIn('"content": " "', response.text)
+        # The first sentence is held briefly (backend/faithfulness.py) and released as one piece; the whitespace is intact either way.
+        self.assertIn('"content": "Hello world"', response.text)
         self.assertEqual(self.db.rows["messages"][-1]["content"], "Hello world")
 
         async def failed(*args, **kwargs):

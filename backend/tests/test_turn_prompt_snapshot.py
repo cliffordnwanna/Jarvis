@@ -28,7 +28,8 @@ class SharedFormatter(unittest.TestCase):
             profile_text, world_text = format_turn_texts(fx.USER, fx.WORLD_STATE, fx.PROFILE, None)
         self.assertIn("USER'S NAME: Test User", profile_text)
         self.assertIn("Work: 12 Example Road", profile_text)
-        self.assertIn("LOCATION: Harbour, Exampleton, Exampleshire, Examplia", world_text)
+        self.assertIn("LOCATION (", world_text)
+        self.assertIn("): Harbour, Exampleton, Exampleshire, Examplia", world_text)
         self.assertIn("TIME: 15:05 (Europe/Paris)", world_text)
         self.assertIn("WEATHER: 29", world_text)
 
