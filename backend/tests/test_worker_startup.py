@@ -94,6 +94,16 @@ class WorkerStartupTests(unittest.TestCase):
         self.assertGreater(report["tools"], 10)
         self.assertEqual(report["missing_requirements"], [], "imported by the worker but not in backend/requirements.txt (the worker image would not have them)")
 
+    def test_worker_starts_with_the_connector_secrets_and_has_every_package_they_need(self):
+        # What the worker runs with once GOOGLE_CLIENT_ID/SECRET, PORTFOLIO_TOKEN_KEY and JARVIS_PORTFOLIO=1 are set: the portfolio and Google tool
+        # modules are imported only then, so only this run proves their packages are in backend/requirements.txt.
+        bare = json.loads(self.run_probe().stdout.strip().splitlines()[-1])
+        result = self.run_probe({"JARVIS_PORTFOLIO": "1", "GOOGLE_CLIENT_ID": "cid", "GOOGLE_CLIENT_SECRET": "csecret", "PORTFOLIO_TOKEN_KEY": "k" * 40})
+        self.assertEqual(result.returncode, 0, result.stderr[-3000:])
+        report = json.loads(result.stdout.strip().splitlines()[-1])
+        self.assertEqual(report["tools"] - bare["tools"], 6, "portfolio_read + the five Google read tools should be added in voice")
+        self.assertEqual(report["missing_requirements"], [], "imported by the connector tools but not in backend/requirements.txt")
+
     def test_optional_features_are_off_without_their_configuration(self):
         result = self.run_probe({"JARVIS_PORTFOLIO": "", "GOOGLE_CLIENT_ID": "", "GOOGLE_CLIENT_SECRET": "", "PORTFOLIO_TOKEN_KEY": ""})
         self.assertEqual(result.returncode, 0, result.stderr[-3000:])

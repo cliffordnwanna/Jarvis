@@ -19,7 +19,7 @@ or notes. If the portfolio and memory disagree it says so and shows both; a conf
   Chunks are a separate table, not rows in Mem0/notes, so a replace can never touch what the owner has taught JARVIS. Retrieval ranks ~30 chunks in the API (cosine + keywords), no pgvector RPC.
 - **PII:** `email`, `phone`, `whatsapp` keys, `mailto:`/`tel:`/`wa.me` links, stray addresses and 9+ digit numbers are removed before storing, embedding, logging or prompting. The server also withholds them unless the owner allowed contact details at consent: leave that off.
 - **Untrusted text:** portfolio text enters a prompt only as quoted evidence between `<<<PORTFOLIO` / `PORTFOLIO>>>` with its own delimiters neutralised, never in the system prompt, and the model has no tool that can act on it.
-- **Where it is used:** pre-retrieval adds a portfolio block for career questions; tool `portfolio_read` (registry triggers: portfolio, CV, resume, my projects/skills, cover letter); not in voice.
+- **Where it is used:** pre-retrieval adds a portfolio block for career questions; tool `portfolio_read` (registry triggers: portfolio, CV, resume, my projects/skills, cover letter); also in voice (read-only). The voice worker needs `JARVIS_PORTFOLIO=1`, `PORTFOLIO_TOKEN_KEY` (same value as the API) and the Google client pair as secrets, or the tools do not register and voice says so (`backend/voice/honesty.py`).
 - **Sync:** after consent, "Sync now" in Settings, and a daily `portfolio_sync` job (`/internal/jobs/portfolio_sync`, `deploy/vercel/pg_cron_portfolio.sql`, draft). Errors go to `last_error`, never raise.
 - **Settings:** `/settings` shows a LivePortfolio section only when the API answers `/portfolio/status` (404 when the flag is off).
 

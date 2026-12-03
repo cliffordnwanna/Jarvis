@@ -42,17 +42,24 @@ async def shared_context_texts(user_id: str) -> tuple[str, str] | None:
         return None
 
 
-async def build_voice_system_prompt(user_id: str, current_message: str = "", shared: tuple[str, str] | None = None) -> str:
+async def build_voice_system_prompt(user_id: str, current_message: str = "", shared: tuple[str, str] | None = None,
+                                    tool_names=None) -> str:
     """
     Assemble the system prompt for voice. Same base instructions and memory
     rules as text, plus a voice-specific response-style addendum appended
     (never replacing) the base prompt. `shared` = shared_context_texts() output.
+    `tool_names` = the tools this session registered (voice_tool_names()): the "what you can do" section is generated from them, and the
+    base prompt's fixed capability paragraph is dropped. None keeps the base prompt as it was.
     """
     if shared:
         prompt = shared[0] + "\n" + shared[1] + "\n"
     else:
         prompt = f"USER ID (use this exact UUID for ALL tool calls that need user_id): {user_id}\n\n"
-    prompt += BASE_SYSTEM_PROMPT
+    if tool_names is None:
+        prompt += BASE_SYSTEM_PROMPT
+    else:
+        from backend.voice.honesty import with_session_capabilities
+        prompt += with_session_capabilities(BASE_SYSTEM_PROMPT, tool_names)
 
     # Same memory content as text's Layer 5: Mem0 semantic recall + the
     # structured memory file index. The agent decides whether to call

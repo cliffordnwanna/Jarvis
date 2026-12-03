@@ -17,6 +17,13 @@ foreach ($k in 'OPENAI_API_KEY','DEEPGRAM_API_KEY','SUPABASE_URL','SUPABASE_ANON
 foreach ($k in 'JARVIS_CHAT_MODEL','JARVIS_BACKGROUND_MODEL','JARVIS_MEMORY_MODEL') {
   if ($envMap[$k]) { $lines += "$k=$($envMap[$k])"; Write-Host "included $k" }
 }
+# Connectors (Google Drive/Gmail/Calendar and LivePortfolio reads in voice). All four or none: the tools only register when they are present.
+# PORTFOLIO_TOKEN_KEY must be the SAME value as in the API project, or the stored tokens cannot be decrypted. The API keeps these as
+# sensitive variables that cannot be read back, so they must be in .env here (copy them from where you saved them).
+foreach ($k in 'GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','PORTFOLIO_TOKEN_KEY') {
+  if ($envMap[$k]) { $lines += "$k=$($envMap[$k])"; Write-Host "included $k" } else { Write-Warning "not in .env, skipped: $k (voice will not have its connector tools)" }
+}
+$lines += 'JARVIS_PORTFOLIO=1'; Write-Host 'included JARVIS_PORTFOLIO'
 $lines += 'APP_ENV=production'; Write-Host 'included APP_ENV'
 [IO.File]::WriteAllText($out, ($lines -join "`n") + "`n")
 Write-Host "Wrote $out"

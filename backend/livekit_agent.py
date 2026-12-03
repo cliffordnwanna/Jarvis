@@ -57,7 +57,7 @@ from livekit.plugins import deepgram, openai, silero
 
 from backend.db.postgres import get_supabase
 from backend.db.cache import cache_get
-from backend.voice.tool_adapter import get_voice_tools
+from backend.voice.tool_adapter import get_voice_tools, voice_tool_names
 from backend.voice.context import build_voice_system_prompt, shared_context_texts
 from backend.voice.idle import IdleWatchdog, idle_seconds
 from backend.voice.tts import build_tts
@@ -72,16 +72,32 @@ logging.basicConfig(level=logging.INFO)
 class JarvisVoiceAgent(Agent):
     """Same agent as before; the only difference is that it logs speech-to-text confidence."""
 
-    def __init__(self, *args, user_id: str = "", **kwargs):
+    def __init__(self, *args, user_id: str = "", tool_names=(), **kwargs):
         super().__init__(*args, **kwargs)
         self._user_id = user_id
+        self.tool_names = frozenset(tool_names)      # what this session can actually call: capability answers and notices come from it
+        self.turn_tools: set[str] = set()             # tools run since the user last spoke
+        self.last_reply = ""                          # the previous assistant reply (a bare "that's wrong" is about it)
+        self.corrected = False                        # one spoken correction per user turn, never a loop
 
     async def on_user_turn_completed(self, turn_ctx, new_message):
         """Runs after the user's turn ends and before the model answers: add labelled memory facts for THIS turn
         only (turn_ctx is a per-turn copy). Bounded by VOICE_RETRIEVAL_BUDGET_MS; failures never block the reply."""
         from backend.voice.retrieval import retrieve_for_turn
+        from backend.voice import honesty
+        text = new_message.text_content or ""
+        self.turn_tools = set()
+        self.corrected = False
         try:
-            block, _status, _ms = await retrieve_for_turn(new_message.text_content or "", self._user_id)
+            # Honesty notices for this turn only (never stored): a source with no tool, and a disputed location/weather/time answer.
+            for note in (honesty.unavailable_notice(text, self.tool_names), honesty.dispute_instruction(text, self.last_reply)):
+                if note:
+                    logger.info("[faithfulness] voice turn note: %s", note.split(".")[0][:60])
+                    turn_ctx.add_message(role="system", content=note)
+        except Exception:
+            logger.exception("[faithfulness] voice notice failed")
+        try:
+            block, _status, _ms = await retrieve_for_turn(text, self._user_id)
             if block:
                 turn_ctx.add_message(role="system", content=block)
         except Exception:
@@ -121,13 +137,17 @@ async def entrypoint(ctx: JobContext):
         )
 
         phase("identity validated")
+        tool_names = voice_tool_names()
         shared = await shared_context_texts(user_id)
-        system_prompt = await build_voice_system_prompt(user_id, shared=shared)
+        system_prompt = await build_voice_system_prompt(user_id, shared=shared, tool_names=tool_names)
         phase("system prompt built")
         logger.info("[livekit] shared text/voice context: %s", "on" if shared else "off")
         logger.info(f"[livekit] System prompt built: {len(system_prompt)} chars")
 
         tools = get_voice_tools(user_id)
+        # Names only: which owner-data tools this session has (the answer to "why can't it read my Drive" is here).
+        logger.info("[livekit] tools registered: %d; owner-data tools: %s", len(tool_names),
+                    sorted(n for n in tool_names if n.startswith(("portfolio_", "gmail_", "calendar_", "drive_"))))
         # Continue this conversation if it already has turns (typed or spoken earlier).
         from livekit.agents import llm as lk_llm
         history = await load_voice_history(conversation_id, user_id)
@@ -135,7 +155,7 @@ async def entrypoint(ctx: JobContext):
         for turn in history:
             chat_ctx.add_message(role=turn["role"], content=turn["content"])
         logger.info("[livekit] seeded %d earlier turn(s) into the voice session", len(history))
-        agent = JarvisVoiceAgent(instructions=system_prompt, tools=tools, chat_ctx=chat_ctx, user_id=user_id)
+        agent = JarvisVoiceAgent(instructions=system_prompt, tools=tools, chat_ctx=chat_ctx, user_id=user_id, tool_names=tool_names)
 
         session = AgentSession(
             stt=deepgram.STT(
@@ -226,6 +246,18 @@ async def entrypoint(ctx: JobContext):
                 if item.role == "assistant":
                     # The page already renders any final transcript by role; until now only the user's lines were sent.
                     asyncio.create_task(_publish_transcript(text, True, "assistant"))
+                    agent.last_reply = text
+                    # Same rule as chat: a reply that claims a check or an action while no tool ran gets corrected, once per user turn.
+                    # (Chat holds the first sentence back; the voice SDK streams audio, so here the correction follows the claim.)
+                    try:
+                        from backend.voice import honesty
+                        fix = honesty.claim_correction(text, bool(agent.turn_tools))
+                        if fix and not agent.corrected:
+                            agent.corrected = True
+                            logger.info("[faithfulness] voice reply claimed a check with no tool call: correcting once")
+                            session.generate_reply(instructions=fix)
+                    except Exception:
+                        logger.exception("[faithfulness] voice correction failed")
 
         # One serialized writer per session: DB calls run in a thread (never on the audio loop) and turns
         # are saved in the order they happened. Drained on shutdown so the last turn is not lost.
@@ -301,6 +333,7 @@ async def entrypoint(ctx: JobContext):
         @session.on("function_tools_executed")
         def _on_tools(event):
             logger.info("[voice-metrics] tools_executed names=%s", [c.name for c in event.function_calls])
+            agent.turn_tools.update(c.name for c in event.function_calls)
 
         await session.start(room=ctx.room, agent=agent)
         phase("session started")

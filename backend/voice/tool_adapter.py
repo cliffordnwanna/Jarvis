@@ -125,6 +125,13 @@ def get_voice_tools(authenticated_user_id: str) -> list:
     return [_build_voice_tool(t, authenticated_user_id) for t in ALL_TOOLS if t.name not in VOICE_EXCLUDED]
 
 
-# Text-only tools. portfolio_read is read-only, but voice gets portfolio access later as an explicit decision.
-# Voice gets Google READ tools only: calendar writes wait for a voice confirmation guard, and a compose link has no use without a screen.
-VOICE_EXCLUDED = {"portfolio_read", "calendar_create_event", "calendar_update_event", "gmail_compose_link"}
+def voice_tool_names() -> list[str]:
+    """The names of the tools a voice session registers, in registry order. The session prompt's "what you can do" text is generated from
+    exactly this list, so what the agent says it can do can never differ from what it can call."""
+    return [t.name for t in ALL_TOOLS if t.name not in VOICE_EXCLUDED]
+
+
+# Voice gets every chat tool except these three, and only those three: calendar writes need a confirmation step that a voice-only
+# conversation cannot show, and an email compose link is useless without a screen. portfolio_read and the Google READ tools
+# (gmail_search, gmail_read, calendar_list, drive_search, drive_read) are in voice. A test fails if this set grows.
+VOICE_EXCLUDED = {"calendar_create_event", "calendar_update_event", "gmail_compose_link"}

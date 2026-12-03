@@ -206,7 +206,7 @@ class RetrievalTests(unittest.IsolatedAsyncioTestCase):
         from backend.tools import portfolio_tools
         self.assertEqual({n for n in dir(portfolio_tools) if n.startswith("portfolio_")}, {"portfolio_read"})
         from backend.voice.tool_adapter import VOICE_EXCLUDED
-        self.assertIn("portfolio_read", VOICE_EXCLUDED)
+        self.assertNotIn("portfolio_read", VOICE_EXCLUDED)             # read-only, so voice has it too (parity with chat)
 
     def test_career_questions_are_recognised_and_small_talk_is_not(self):
         for q in ("What's on my CV about LangGraph?", "summarise my projects", "where did I work before Acme", "draft a cover letter", "my portfolio"):
