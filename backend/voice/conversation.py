@@ -1,9 +1,16 @@
 """Voice uses the same owned conversation and turn-write boundaries as text."""
 import asyncio
 import json
+import re
 
 from fastapi import HTTPException
 from backend.ownership import ensure_conversation, persist_turn, recent_turns, record_uuid, require_owned_record
+
+
+def room_belongs_to(room_name: str, user_id: str) -> bool:
+    """A user's room is `jarvis-<user id>` (older tokens) or `jarvis-<user id>-<8 hex>` (one room per attempt, so a retry gets a fresh
+    dispatch instead of landing in a room whose dispatch already found no worker). Nothing else is accepted."""
+    return bool(re.fullmatch(rf"jarvis-{re.escape(user_id)}(?:-[0-9a-f]{{8}})?", room_name or ""))
 
 
 def validate_voice_identity(room_name: str, participant_identity: str, metadata_text: str) -> tuple[str, str]:
@@ -12,7 +19,7 @@ def validate_voice_identity(room_name: str, participant_identity: str, metadata_
         metadata = json.loads(metadata_text)
     except (TypeError, ValueError):
         raise HTTPException(403, "Invalid voice session") from None
-    if not isinstance(metadata, dict) or metadata.get("user_id") != user_id or room_name != f"jarvis-{user_id}":
+    if not isinstance(metadata, dict) or metadata.get("user_id") != user_id or not room_belongs_to(room_name, user_id):
         raise HTTPException(403, "Invalid voice session")
     conversation_id = record_uuid(metadata.get("conversation_id"))
     require_owned_record("conversations", conversation_id, user_id)

@@ -1,4 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException
+from typing import Literal, Optional
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from pydantic import BaseModel, Field
+
 from backend.auth import get_current_user
 from backend.db.postgres import get_supabase
 from backend.ownership import ensure_conversation
@@ -12,6 +16,46 @@ import uuid
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+
+class VoiceEvent(BaseModel):
+    """What the app reports about one voice attempt. Fire and forget: the app ignores the answer."""
+    outcome: Literal["listening", "waking_shown", "retry_shown", "failed", "ended"]
+    seconds_to_listening: Optional[float] = Field(default=None, ge=0, le=3600)
+    reason: Optional[str] = Field(default=None, max_length=120)
+    build: Optional[str] = Field(default=None, max_length=40)
+    room: Optional[str] = Field(default=None, max_length=120)
+
+
+@router.post("/event", status_code=202)
+async def voice_event(event: VoiceEvent, user_id: str = Depends(get_current_user)):
+    from backend.voice import events
+    detail = {k: v for k, v in event.model_dump().items() if k not in ("outcome", "room") and v is not None}
+    await asyncio.to_thread(events.record, "app", event.outcome, user_id, event.room, detail)
+    logger.info("[voice] app event outcome=%s seconds=%s reason=%s build=%s", event.outcome, event.seconds_to_listening, event.reason, event.build)
+    return {"status": "accepted"}
+
+
+@router.post("/webhook")
+async def livekit_webhook(request: Request, authorization: Optional[str] = Header(default=None)):
+    """LiveKit Cloud webhook (Settings > Webhooks). Public URL: the only credential is the signature, so an unsigned or wrongly signed
+    request is refused before anything is read from it."""
+    from backend.voice import events
+    body = await request.body()
+    try:
+        parsed = await asyncio.to_thread(events.parse_webhook, body, authorization or "")
+    except ValueError:
+        raise HTTPException(401, "Invalid webhook signature") from None
+    room = parsed.pop("room", None)
+    event = parsed.pop("event", "unknown")
+    ident = parsed.get("identity") or ""
+    try:
+        user_id = str(uuid.UUID(ident)) if ident else None      # a user's identity is their id; an agent's is not
+    except ValueError:
+        user_id = None
+    await asyncio.to_thread(events.record, "webhook", event, user_id, room, parsed)
+    logger.info("[voice] webhook %s room=%s kind=%s", event, room, parsed.get("kind"))
+    return {"status": "ok"}
 
 
 @router.get("/token")

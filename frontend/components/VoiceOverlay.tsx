@@ -10,8 +10,19 @@ import { supabase } from '@/lib/supabase'
 import { parseWorkerMessage } from '@/lib/worker-messages'
 import { AGENT_STATE_ATTRIBUTE, createVoiceTimer } from '@/lib/agent-state'
 import { AGENT_READY_TIMEOUT_MS, AGENT_WAKING_MS, START_FAILED_MESSAGE, createPrewarmCache, notReadyReason, orbLabel, startReadyWatch, orbState, type VoicePhase } from '@/lib/voice-orb'
+import { reportVoice, type VoiceReport } from '@/lib/voice-report'
 
 const JARVIS_URL = process.env.NEXT_PUBLIC_JARVIS_URL || 'http://localhost:8000'
+
+/** Tell the server how this attempt went (fire and forget; see lib/voice-report.ts). */
+async function report(r: VoiceReport) {
+  try {
+    const { data: { session } } = await supabase.auth.getSession()
+    reportVoice(JARVIS_URL, session?.access_token, r)
+  } catch {
+    // never affects the call
+  }
+}
 
 interface TokenData { token: string; room: string; url: string; conversation_id: string }
 type TokenResult = { data: TokenData } | { error: string }
@@ -89,9 +100,16 @@ export function VoiceOverlay({ conversationId, onClose, onTranscript }: Props) {
     setPhase('connecting'); setWaking(false); setError(null); setNotice(null); setMuted(false); setAgentJoined(false); setAgentState(undefined); setMicOn(false)
     requestAnimationFrame(() => { timer.forceMark('orbVisible'); ;(window as any).__voiceTimings = timer.report() })
 
+    const startedAt = performance.now()
+    let roomName: string | undefined
+    let reportedListening = false
     const noteAgentState = (state: string | undefined) => {
       seen.joined = true; seen.state = state
       setAgentJoined(true); setAgentState(state)
+      if (state === 'listening' && !reportedListening) {
+        reportedListening = true
+        void report({ outcome: 'listening', seconds_to_listening: (performance.now() - startedAt) / 1000, room: roomName })
+      }
     }
 
     ;(async () => {
@@ -136,6 +154,7 @@ export function VoiceOverlay({ conversationId, onClose, onTranscript }: Props) {
         const connectP = tokenP.then(async (r) => {
           timer.mark('token')
           if (!('data' in r)) throw new Error(r.error)
+          roomName = r.data.room
           try { await room.connect(r.data.url, r.data.token) } catch { throw new Error(START_FAILED_MESSAGE) }
           timer.mark('roomConnected')
         })
@@ -155,9 +174,10 @@ export function VoiceOverlay({ conversationId, onClose, onTranscript }: Props) {
 
         // Start-up check: no "listening" from the agent within the limit means it is not coming (not deployed, crashed, or asleep and not waking).
         if (notReadyReason({ agentJoined: seen.joined, agentState: seen.state }) !== null) {
-          stopWakingWatch = startReadyWatch(seen, () => { if (!cancelled) setWaking(true) }, AGENT_WAKING_MS)
+          stopWakingWatch = startReadyWatch(seen, () => { if (!cancelled) { setWaking(true); void report({ outcome: 'waking_shown', room: roomName }) } }, AGENT_WAKING_MS)
           stopReadyWatch = startReadyWatch(seen, async (reason) => {
             if (cancelled) return
+            void report({ outcome: 'retry_shown', reason, room: roomName })
             console.warn('[voice] start failed:', JSON.stringify({ reason, agentJoined: seen.joined, agentState: seen.state ?? null, afterMs: AGENT_READY_TIMEOUT_MS, timings: timer.report() }))
             ;(window as any).__voiceStartFailure = reason
             await teardown()
@@ -169,6 +189,7 @@ export function VoiceOverlay({ conversationId, onClose, onTranscript }: Props) {
         if (cancelled) return
         await teardown()
         const denied = /permission|denied|NotAllowed/i.test(String(err?.name || err?.message))
+        void report({ outcome: 'failed', reason: denied ? 'microphone_blocked' : 'connect_failed', room: roomName })
         console.warn('[voice] start failed:', JSON.stringify({ reason: denied ? 'microphone_blocked' : 'connect_failed', message: String(err?.message || err).slice(0, 200) }))
         setError(denied ? 'Microphone access is blocked. Allow it in your browser or phone settings, then tap the orb.' : (err?.message || START_FAILED_MESSAGE))
         setPhase('error')

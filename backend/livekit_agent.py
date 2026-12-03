@@ -337,4 +337,7 @@ async def entrypoint(ctx: JobContext):
 
 
 if __name__ == "__main__":
-    cli.run_app(WorkerOptions(entrypoint_fnc=entrypoint))
+    # Measured (4 processes importing this module at once on 2 cores): 10 to 12.4 s each against the SDK's default 10 s
+    # initialize_process_timeout, which kills a process that is merely slow. One idle process (this is a single-user assistant) removes the
+    # contention; the timeout is raised so a slow cold container is not mistaken for a hung one.
+    cli.run_app(WorkerOptions(entrypoint_fnc=entrypoint, initialize_process_timeout=45.0, num_idle_processes=1))
