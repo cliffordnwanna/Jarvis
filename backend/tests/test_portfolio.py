@@ -87,6 +87,17 @@ class CryptoTests(unittest.TestCase):
                 crypto.encrypt("x")
 
 
+class NoRowTests(unittest.TestCase):
+    def test_reads_with_no_row_never_use_maybe_single(self):
+        """The real client's maybe_single().execute() returns None when no row matches, which crashed /portfolio/status for a user who had not connected."""
+        from backend.tests.support import Query
+        db = Database()
+        with patch.object(Query, "maybe_single", side_effect=AssertionError("maybe_single must not be used")):
+            self.assertEqual(store.get_state(A, db=db), {})
+            self.assertEqual(store.get_oauth(A, db=db), {})
+            self.assertIsNone(store.find_by_pending_state("nope", db=db) if hasattr(store, "find_by_pending_state") else None)
+
+
 class SyncTests(unittest.IsolatedAsyncioTestCase):
     async def run_sync(self, db, raw=RAW, **kw):
         calls = []

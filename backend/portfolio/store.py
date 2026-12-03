@@ -1,4 +1,4 @@
-"""Database access for the portfolio tables (migration 007). Synchronous (Supabase REST); async callers use asyncio.to_thread.
+﻿"""Database access for the portfolio tables (migration 007). Synchronous (Supabase REST); async callers use asyncio.to_thread.
 
 Chunk replacement is not a SQL transaction (the REST client has none). It is built so the table is never empty during a sync and a failed
 sync leaves a usable previous version: upsert the new chunks, delete the ones that no longer exist, then verify the count.
@@ -21,13 +21,13 @@ def _now() -> str:
 
 # --- sync state -------------------------------------------------------------------------------------------------------
 def get_state(user_id: str, db=None) -> dict:
-    row = _db(db).table("portfolio_sync_state").select("*").eq("user_id", user_id).maybe_single().execute().data
-    return row or {}
+    row = _db(db).table("portfolio_sync_state").select("*").eq("user_id", user_id).limit(1).execute().data
+    return (row or [{}])[0]          # .limit(1), not .maybe_single(): maybe_single returns None (not a response) when there is no row, which crashed /portfolio/status
 
 
 def set_state(user_id: str, db=None, **fields) -> None:
     table = _db(db).table("portfolio_sync_state")
-    if table.select("user_id").eq("user_id", user_id).maybe_single().execute().data:
+    if table.select("user_id").eq("user_id", user_id).limit(1).execute().data:
         _db(db).table("portfolio_sync_state").update({**fields, "updated_at": _now()}).eq("user_id", user_id).execute()
     else:
         _db(db).table("portfolio_sync_state").insert({"user_id": user_id, **fields}).execute()
@@ -76,19 +76,19 @@ def load_chunks(user_id: str, db=None) -> list[dict]:
 
 # --- oauth ------------------------------------------------------------------------------------------------------------
 def get_oauth(user_id: str, db=None) -> dict:
-    return _db(db).table("portfolio_oauth").select("*").eq("user_id", user_id).maybe_single().execute().data or {}
+    return (_db(db).table("portfolio_oauth").select("*").eq("user_id", user_id).limit(1).execute().data or [{}])[0]
 
 
 def save_oauth(user_id: str, db=None, **fields) -> None:
     client = _db(db)
-    if client.table("portfolio_oauth").select("user_id").eq("user_id", user_id).maybe_single().execute().data:
+    if client.table("portfolio_oauth").select("user_id").eq("user_id", user_id).limit(1).execute().data:
         client.table("portfolio_oauth").update({**fields, "updated_at": _now()}).eq("user_id", user_id).execute()
     else:
         client.table("portfolio_oauth").insert({"user_id": user_id, **fields}).execute()
 
 
 def find_pending(state: str, db=None) -> dict | None:
-    return _db(db).table("portfolio_oauth").select("*").eq("pending_state", state).maybe_single().execute().data
+    return (_db(db).table("portfolio_oauth").select("*").eq("pending_state", state).limit(1).execute().data or [None])[0]
 
 
 def clear_connection(user_id: str, db=None) -> None:
