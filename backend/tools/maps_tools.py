@@ -388,7 +388,7 @@ async def check_traffic_to_saved_location(
             .maybe_single()\
             .execute()
 
-        if not res.data:
+        if not res or not res.data:
             return {"error": "No saved locations found"}
 
         d = res.data

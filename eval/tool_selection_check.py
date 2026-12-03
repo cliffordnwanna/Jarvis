@@ -18,7 +18,17 @@ S=[("set a timer for ten minutes for the pasta","create_timer"),("remind me to c
 ("any chop spot close to my office","find_nearby_places"),("how bad is third mainland this evening","get_route_and_traffic"),
 ("Obi is actually spelt Obiora, fix that","update_person_tool"),("keep that in mind for later please","save_to_memory"),
 ("what's a hundred pounds in naira today","get_exchange_rate"),("Chidi just started at Access Bank","add_note_for_person"),
-("I've quit my job at the bank","update_memory_file_tool"),("is it going to rain this evening","get_world_state")]
+("I've quit my job at the bank","update_memory_file_tool"),("is it going to rain this evening","get_world_state"),
+# Google tools (run with GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET set so the tools exist).
+("find my latest email from Tunde","gmail_search"),("did I get anything from the bank in my inbox","gmail_search"),("any unread mail this week","gmail_search"),
+("check my gmail for the flight confirmation","gmail_search"),("open that email and tell me what it says","gmail_read"),
+("draft an email to Ada about the invoice","gmail_compose_link"),("write a message to my landlord about the leak","gmail_compose_link"),
+("what's on my calendar tomorrow","calendar_list"),("am I free on Friday afternoon","calendar_list"),("what meetings do I have this week","calendar_list"),
+("what do I have scheduled for Monday","calendar_list"),("put a dentist appointment in my calendar for Thursday at 3pm","calendar_create_event"),
+("schedule a call with Chidi next Tuesday at 10","calendar_create_event"),("move my 2pm meeting to 4pm","calendar_update_event"),
+("reschedule the standup to Wednesday","calendar_update_event"),("find the doc named project plan","drive_search"),
+("where is my budget spreadsheet in google drive","drive_search"),("look in my drive for the lease agreement","drive_search"),
+("open that document and summarise it","drive_read"),("what does the sheet say about Q3","drive_read")]
 async def main():
     miss=0
     for q,t in S:

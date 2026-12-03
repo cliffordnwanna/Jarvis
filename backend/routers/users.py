@@ -46,4 +46,4 @@ async def get_profile(user_id: str = Depends(get_current_user)):
         .eq("id", user_id)\
         .maybe_single()\
         .execute()
-    return res.data or {}
+    return (res.data if res else None) or {}      # maybe_single() returns None, not a response, when no row matches

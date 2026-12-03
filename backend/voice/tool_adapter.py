@@ -126,4 +126,5 @@ def get_voice_tools(authenticated_user_id: str) -> list:
 
 
 # Text-only tools. portfolio_read is read-only, but voice gets portfolio access later as an explicit decision.
-VOICE_EXCLUDED = {"portfolio_read"}
+# Voice gets Google READ tools only: calendar writes wait for a voice confirmation guard, and a compose link has no use without a screen.
+VOICE_EXCLUDED = {"portfolio_read", "calendar_create_event", "calendar_update_event", "gmail_compose_link"}

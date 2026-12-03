@@ -1,0 +1,65 @@
+"""/connections: Settings status, connect, disconnect, and the one public OAuth redirect (/connections/google/callback, bound by a single-use state)."""
+import asyncio
+import logging
+from urllib.parse import urlencode
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import RedirectResponse
+
+from backend.auth import get_current_user
+from backend.connections import crypto, google, store
+from backend.portfolio import frontend_url
+
+logger = logging.getLogger(__name__)
+router = APIRouter()
+
+
+@router.get("")
+async def status(user_id: str = Depends(get_current_user)):
+    rows = {r["provider"]: r for r in await asyncio.to_thread(store.list_for_user, user_id)}
+
+    def state(row: dict) -> str:
+        if row.get("status") == "needs_reconnect":
+            return "needs_reconnect"
+        return "connected" if row.get("refresh_token_enc") else "not_connected"
+
+    return {"google": {"configured": google.configured()},
+            "services": [{"provider": p, "label": s["label"], "can": s["can"], "status": state(rows.get(p) or {}),
+                          "account_email": (rows.get(p) or {}).get("account_email"), "connected_at": (rows.get(p) or {}).get("connected_at"),
+                          "last_error": (rows.get(p) or {}).get("last_error")} for p, s in google.SERVICES.items()]}
+
+
+@router.post("/{provider}/connect")
+async def connect(provider: str, user_id: str = Depends(get_current_user)):
+    if provider not in google.SERVICES:
+        raise HTTPException(404, "Unknown service")
+    try:
+        return {"url": await google.start(user_id, provider)}
+    except crypto.KeyMissing as exc:
+        raise HTTPException(503, str(exc)) from None
+    except google.ConnectionProblem as exc:
+        raise HTTPException(502, str(exc)) from None
+
+
+@router.get("/google/callback")
+async def callback(code: str = "", state: str = "", error: str = ""):
+    target = f"{frontend_url()}/settings"
+    if error or not code:
+        return RedirectResponse(f"{target}?{urlencode({'connection': 'declined'})}", status_code=303)
+    try:
+        _, provider = await google.finish(state, code)
+    except google.ConnectionProblem as exc:
+        logger.error("[connections] callback failed: %s", exc)
+        return RedirectResponse(f"{target}?{urlencode({'connection': 'error', 'reason': str(exc)[:120]})}", status_code=303)
+    except Exception as exc:
+        logger.error("[connections] callback failed (%s)", type(exc).__name__)
+        return RedirectResponse(f"{target}?{urlencode({'connection': 'error'})}", status_code=303)
+    return RedirectResponse(f"{target}?{urlencode({'connection': 'connected', 'service': provider})}", status_code=303)
+
+
+@router.delete("/{provider}")
+async def disconnect(provider: str, user_id: str = Depends(get_current_user)):
+    if provider not in google.SERVICES:
+        raise HTTPException(404, "Unknown service")
+    await google.disconnect(user_id, provider)
+    return {"connected": False}

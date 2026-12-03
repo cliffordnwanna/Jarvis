@@ -27,3 +27,4 @@ livekit-api==1.2.1
 mcp==1.12.4
 sse-starlette<3
 cryptography>=42
+pypdf>=4,<6

@@ -94,7 +94,7 @@ async def set_named_location(
         try:
             existing = db.table("users").select("named_locations")\
                 .eq("id", user_id).maybe_single().execute()
-            named = (existing.data or {}).get("named_locations") or {}
+            named = ((existing.data if existing else None) or {}).get("named_locations") or {}
             named[lt] = {"lat": resolved_lat, "lng": resolved_lng, "address": resolved_address}
             written_row(db.table("users").update({"named_locations": named}).eq("id", user_id).execute())
         except Exception as e:

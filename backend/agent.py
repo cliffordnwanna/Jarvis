@@ -65,6 +65,14 @@ if _portfolio_enabled():
     ALL_TOOLS.append(portfolio_read)
 
 
+# Google (Gmail, Calendar, Drive): registered only when the server has Google credentials, so an unconfigured deployment keeps its tool list
+# (and token cost) unchanged. Not a feature flag: configuring the credentials is the switch, and a tool says "connect it in Settings" until the owner does.
+from backend.connections import google as _google  # noqa: E402
+if _google.configured():
+    from backend.tools.google_tools import GOOGLE_TOOLS
+    ALL_TOOLS.extend(GOOGLE_TOOLS)
+
+
 def render_tool_list() -> str:
     """
     Renders the live tool list (name + one-line description, taken from
