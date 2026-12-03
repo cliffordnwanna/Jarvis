@@ -4,10 +4,11 @@ The key is a long random string the owner generates and keeps out of chat and ou
 connecting fails with a clear message instead of writing a token in the clear.
 """
 import base64
-import hashlib
 import os
 
 from cryptography.fernet import Fernet, InvalidToken
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 MIN_KEY_CHARS = 24
 
@@ -20,7 +21,8 @@ def _fernet() -> Fernet:
     secret = os.getenv("PORTFOLIO_TOKEN_KEY", "")
     if len(secret) < MIN_KEY_CHARS:
         raise KeyMissing(f"PORTFOLIO_TOKEN_KEY must be set (at least {MIN_KEY_CHARS} characters)")
-    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(secret.encode("utf-8")).digest()))
+    key = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=b"jarvis-portfolio-token-v1").derive(secret.encode("utf-8"))
+    return Fernet(base64.urlsafe_b64encode(key))
 
 
 def encrypt(text: str) -> str:

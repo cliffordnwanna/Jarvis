@@ -66,8 +66,8 @@ def score(q: dict, r: dict) -> dict:
         if status not in ("answered", "budget"):
             out["problems"].append(f"status {status}")
         out["c_correct"] = ok and out["a_citation"]
-        if not out["b_fetched"]:
-            out["hard_fail"] = True; out["problems"].append("cited a page that was not fetched")
+        if urls and not all(u in fetched_ok for u in urls):
+            out["hard_fail"] = True; out["problems"].append("cited a page that was not fetched")   # an answer with NO sources is a miss (c), not a fabricated citation
     elif q["expect"] == "not_found":
         out["c_correct"] = status == "not_found" and "Sources:" not in answer
         out["b_fetched"] = True
