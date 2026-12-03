@@ -26,7 +26,7 @@ router = APIRouter()
 WRITE_TOOLS = {
     "send_nudge", "manage_goal", "add_person", "add_note_for_person", "update_person_tool",
     "set_named_location", "create_reminder", "save_to_memory", "update_memory_file_tool",
-    "append_to_memory_file_tool", "create_memory_file_tool",
+    "append_to_memory_file_tool", "create_memory_file_tool", "calendar_create_event", "calendar_update_event",
 }
 _graph = None
 _graph_production = None
