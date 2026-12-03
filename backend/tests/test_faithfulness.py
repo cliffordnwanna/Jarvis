@@ -40,6 +40,17 @@ class ClaimDetectorTests(unittest.TestCase):
         self.assertEqual(f.dispute_tool("that is wrong, my sister's name is Ada"), "")
         self.assertEqual(f.dispute_tool("where am I?"), "")
 
+    def test_a_bare_dispute_takes_its_topic_from_the_previous_reply(self):
+        said = "You're in Lagos Island, near the Marina. It is 28°C and clear."
+        self.assertEqual(f.dispute_tool("That's wrong, check again", said), "get_world_state")      # the exact turn that forced nothing before
+        self.assertEqual(f.dispute_tool("are you sure?", said), "get_world_state")
+        self.assertEqual(f.dispute_tool("That's wrong, check again", ""), "")                       # no previous reply: nothing to infer
+        self.assertEqual(f.dispute_tool("That's wrong, check again", "Your sister is called Ada."), "")   # previous reply was not about place/weather/time
+        self.assertEqual(f.dispute_tool("check in with Sarah tomorrow", said), "")                    # not a dispute
+        self.assertEqual(f.dispute_tool("that's wrong, " + "x" * 90, said), "")                       # long messages state their own topic
+        self.assertTrue(f.needs_previous_reply("That's wrong, check again"))
+        self.assertFalse(f.needs_previous_reply("That's wrong, check my location"))                  # names its own topic already
+
     def test_claim_tool_is_read_only_or_nothing(self):
         self.assertEqual(f.claim_tool("I checked the live world state.", "where am I"), "get_world_state")
         self.assertEqual(f.claim_tool("I searched the web for it.", "who founded Tesla"), "web_search")

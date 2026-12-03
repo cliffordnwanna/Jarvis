@@ -72,10 +72,30 @@ def is_dispute(text: str) -> bool:
     return bool(_DISPUTE.search(text or ""))
 
 
-def dispute_tool(text: str) -> str:
+# A bare dispute that names no topic ("That's wrong, check again"): it is about whatever the last answer was about.
+_BARE_DISPUTE = re.compile(r"\b(?:wrong|incorrect|not\s+right|not\s+correct|are\s+you\s+sure|(?:double[- ]?|re-?)check|check\s+again|try\s+again)\b", re.IGNORECASE)
+BARE_DISPUTE_MAX_CHARS = 80
+# What an ANSWER about place, weather or time sounds like ("You're in ...", "28°C", "it's raining", "it is 14:30").
+_PLACE_REPLY = re.compile(
+    r"\b(?:you(?:'re|\s+are)\s+(?:currently\s+|now\s+)?(?:in|at|near)|your\s+(?:location|position)|location|gps|neighbou?rhood|weather|forecast|"
+    r"temperature|degrees|rain(?:ing|y)?|sunny|cloudy|humid|time\s+(?:is|now))\b|°\s*[CF]|\b\d{1,2}:\d{2}\b", re.IGNORECASE)
+
+
+def needs_previous_reply(text: str) -> bool:
+    """True when the message is a short, topic-less dispute, so the previous assistant reply decides what to re-check."""
+    t = (text or "").strip()
+    return bool(enabled() and t and len(t) <= BARE_DISPUTE_MAX_CHARS and _BARE_DISPUTE.search(t) and not _LOCATION.search(t))
+
+
+def dispute_tool(text: str, previous_reply: str = "") -> str:
     """Name of the single READ-ONLY tool to force for this turn, or "" for none. A dispute about where the user is, the weather or the
-    time forces get_world_state. Any other topic forces nothing (forcing an arbitrary tool could trigger a write)."""
-    if enabled() and is_dispute(text) and _LOCATION.search(text or ""):
+    time forces get_world_state. A short dispute with no topic of its own takes its topic from the previous assistant reply.
+    Any other topic forces nothing (forcing an arbitrary tool could trigger a write)."""
+    if not enabled():
+        return ""
+    if is_dispute(text) and _LOCATION.search(text or ""):
+        return "get_world_state"
+    if previous_reply and needs_previous_reply(text) and _PLACE_REPLY.search(previous_reply):
         return "get_world_state"
     return ""
 

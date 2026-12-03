@@ -326,7 +326,7 @@ export default function HomePage() {
             // Already granted — silent read, no dialog ever shown
             navigator.geolocation.getCurrentPosition(
               (pos) => {
-                rememberGps(pos.coords.latitude, pos.coords.longitude, pos.timestamp)
+                rememberGps(pos.coords.latitude, pos.coords.longitude, pos.timestamp, pos.coords.accuracy)
               },
               () => {} // silent fail — sensors.ts will use cached coords
             )
@@ -346,7 +346,7 @@ export default function HomePage() {
           // 'prompt' — first time, ask exactly once
           navigator.geolocation.getCurrentPosition(
             async (pos) => {
-              rememberGps(pos.coords.latitude, pos.coords.longitude, pos.timestamp)
+              rememberGps(pos.coords.latitude, pos.coords.longitude, pos.timestamp, pos.coords.accuracy)
               setLocationPermission('granted')
               await refreshContext()
               markReady()
@@ -368,7 +368,7 @@ export default function HomePage() {
           // permissions API not supported — just try once, browser decides
           navigator.geolocation.getCurrentPosition(
             async (pos) => {
-              rememberGps(pos.coords.latitude, pos.coords.longitude, pos.timestamp)
+              rememberGps(pos.coords.latitude, pos.coords.longitude, pos.timestamp, pos.coords.accuracy)
               await refreshContext()
               markReady()
             },
@@ -412,6 +412,7 @@ export default function HomePage() {
             location_accurate: true,
             fix_time_ms: Math.round(pos.timestamp),
             fix_source: 'gps',
+            ...(Number.isFinite(pos.coords.accuracy) && pos.coords.accuracy >= 0 ? { fix_accuracy_m: Math.round(pos.coords.accuracy) } : {}),
           }
           const res = await fetch(`${JARVIS_URL}/context/update`, {
             method: 'POST',

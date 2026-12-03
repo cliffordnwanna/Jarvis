@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { weatherKind, badgeLabel, shortLocation, fullLocation, composerAction, viewportBox } from '../lib/home-ui.ts'
+import { weatherKind, badgeLabel, shortLocation, fullLocation, fixIsApproximate, composerAction, viewportBox } from '../lib/home-ui.ts'
 
 test('weather icon names follow the same rules as before', () => {
   assert.equal(weatherKind('thunderstorm', true, 0), 'storm')
@@ -23,6 +23,13 @@ test('short and full location names', () => {
   assert.equal(shortLocation(undefined), 'Locating…')
   assert.equal(fullLocation({ district: 'Ipaja', city: 'Lagos' }), 'Ipaja, Lagos')
   assert.equal(fullLocation({ district: 'Lagos', city: 'Lagos' }), 'Lagos')
+  // an approximate fix never shows the neighbourhood
+  assert.equal(shortLocation({ district: 'Ipaja', city: 'Lagos' }, true), '≈ Lagos')
+  assert.equal(fullLocation({ district: 'Ipaja', city: 'Lagos' }, true), 'Lagos (approximate)')
+  assert.equal(fixIsApproximate({ fix_source: 'gps', fix_accuracy_m: 4200 }), true)
+  assert.equal(fixIsApproximate({ fix_source: 'gps', fix_accuracy_m: 18 }), false)
+  assert.equal(fixIsApproximate({ fix_source: 'default' }), true)
+  assert.equal(fixIsApproximate({ fix_source: 'gps' }), false)
 })
 
 test('the composer shows Stop while streaming, Send with text, Live when empty', () => {

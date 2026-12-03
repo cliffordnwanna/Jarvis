@@ -364,6 +364,14 @@ async def agent_endpoint(request: Request, body: AgentInput, background_tasks: B
 
     # A user who says the last answer about location/weather/time is wrong (or says "check") gets get_world_state forced for this turn.
     forced_tool = faithfulness.dispute_tool(user_turn_content)
+    previous_reply = ""
+    if not forced_tool and not is_first_message and faithfulness.needs_previous_reply(user_turn_content):
+        # "That's wrong, check again" names no topic: what to re-check is whatever the last answer was about.
+        try:
+            previous_reply = await asyncio.to_thread(_previous_assistant_message, thread_id, user_id) or ""
+        except Exception as exc:
+            logger.warning("[faithfulness] previous reply unavailable (%s)", type(exc).__name__)
+        forced_tool = faithfulness.dispute_tool(user_turn_content, previous_reply)
     if forced_tool:
         logger.info("[faithfulness] dispute forced=%s", forced_tool)
 
@@ -427,7 +435,7 @@ async def agent_endpoint(request: Request, body: AgentInput, background_tasks: B
             if gate.flagged and not run["tools"]:
                 # The reply opened by claiming a check/action with no tool call. Nothing of it was sent. Retry ONCE with the relevant read-only
                 # tool forced; with no such tool, say plainly that nothing was checked.
-                retry_tool = faithfulness.dispute_tool(user_turn_content) or faithfulness.claim_tool(gate.text, user_turn_content)
+                retry_tool = faithfulness.dispute_tool(user_turn_content, previous_reply) or faithfulness.claim_tool(gate.text, user_turn_content)
                 logger.info("[faithfulness] claim_without_call held=1 retry_tool=%s", retry_tool or "none")
                 if retry_tool and await faithfulness.drop_last_turn(graph, graph_config):
                     async for text in one_pass(retry_tool):

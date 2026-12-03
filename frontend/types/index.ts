@@ -75,7 +75,7 @@ export interface Nudge {
 
 export interface WorldState {
   user_id?: string
-  _meta?: { schema_version: string; built_at: string; lat: number; lng: number; fix_time_ms?: number; fix_source?: 'gps' | 'cached' | 'default' }
+  _meta?: { schema_version: string; built_at: string; lat: number; lng: number; fix_time_ms?: number; fix_source?: 'gps' | 'cached' | 'default'; fix_accuracy_m?: number | null }
   temporal?: {
     timestamp: string
     timezone: string

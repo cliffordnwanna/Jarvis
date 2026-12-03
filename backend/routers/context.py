@@ -2,7 +2,7 @@ import os
 import pytz
 import httpx
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Literal, Optional
 from datetime import datetime
 import time
@@ -26,6 +26,8 @@ class SensorPayload(BaseModel):
     # When the browser took the GPS fix (epoch ms) and where it came from; lets the prompt say how old the location is.
     fix_time_ms: Optional[int] = None
     fix_source: Optional[Literal["gps", "cached", "default"]] = None
+    # The browser's own accuracy radius for the fix (Geolocation `coords.accuracy`, metres). Desktop Wi-Fi/IP positioning is often kilometres off.
+    fix_accuracy_m: Optional[float] = Field(default=None, ge=0, le=10_000_000)
 
 
 @router.post("/update")
@@ -37,11 +39,11 @@ async def update_context(
     lat = payload.lat
     lng = payload.lng
 
-    fix_time_ms, fix_source = payload.fix_time_ms, payload.fix_source
+    fix_time_ms, fix_source, fix_accuracy_m = payload.fix_time_ms, payload.fix_source, payload.fix_accuracy_m
     # IP geolocation fallback when GPS not provided
     if not lat or not lng:
         # Not the user's position (the lookup below sees the SERVER's address), so it is stamped "default" and the prompt says so.
-        fix_time_ms, fix_source = int(time.time() * 1000), "default"
+        fix_time_ms, fix_source, fix_accuracy_m = int(time.time() * 1000), "default", None
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
                 resp = await client.get("http://ip-api.com/json")
@@ -85,7 +87,7 @@ async def update_context(
         db_goals=db_goals,
     )
 
-    world_state.setdefault("_meta", {}).update({"fix_time_ms": fix_time_ms, "fix_source": fix_source})
+    world_state.setdefault("_meta", {}).update({"fix_time_ms": fix_time_ms, "fix_source": fix_source, "fix_accuracy_m": fix_accuracy_m})
     world_state["user_id"] = user_id
     world_state["upcoming_relationship_events"] = upcoming_events
 

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Bell, Cloud, CloudFog, CloudLightning, CloudMoon, CloudRain, CloudSnow, CloudSun, Droplets, MapPin, Moon, Sun, Timer, Wind, X } from 'lucide-react'
 import type { WorldState } from '@/types'
-import { fullLocation, rainLabel, shortLocation, weatherIsCurrent, weatherKind, type NextDue, type WeatherKind } from '@/lib/home-ui'
+import { fixIsApproximate, fullLocation, rainLabel, shortLocation, weatherIsCurrent, weatherKind, type NextDue, type WeatherKind } from '@/lib/home-ui'
 
 interface Props {
   worldState: WorldState
@@ -25,6 +25,7 @@ export function StatusBar({ worldState, now, due, syncStatus, onSync }: Props) {
   const opener = useRef<HTMLButtonElement>(null)
   const weather = worldState.environment?.weather
   const loc = worldState.location
+  const approx = fixIsApproximate(worldState._meta)    // a fix worse than 500 m (or a default place): city only, marked approximate
   const Icon = ICONS[weatherKind(weather?.condition, weather?.is_day, weather?.precipitation_mm)]
   const temp = typeof weather?.temp_c === 'number' ? `${Math.round(weather.temp_c)}°C` : ''
   const rain1h = weather?.forecast_1h_rain_prob || 0
@@ -51,7 +52,7 @@ export function StatusBar({ worldState, now, due, syncStatus, onSync }: Props) {
       >
         <span className="flex min-w-0 items-center gap-1.5">
           <MapPin size={14} className="shrink-0 text-blue-400" aria-hidden="true" />
-          <span className="truncate">{shortLocation(loc)}</span>
+          <span className="truncate" title={approx ? 'Approximate location' : undefined}>{shortLocation(loc, approx)}</span>
         </span>
         {temp && (
           <span className={`flex shrink-0 items-center gap-1.5 ${current ? '' : 'opacity-60'}`} title={current ? undefined : 'Last known weather: your location or the data is not current'}>
@@ -80,7 +81,7 @@ export function StatusBar({ worldState, now, due, syncStatus, onSync }: Props) {
             className="relative w-full max-w-md rounded-t-2xl border border-jarvis-border bg-jarvis-surface p-4 pb-[max(16px,env(safe-area-inset-bottom))] md:rounded-2xl"
           >
             <div className="mb-3 flex items-center justify-between">
-              <p className="flex items-center gap-2 text-sm font-medium"><MapPin size={16} className="text-blue-400" aria-hidden="true" />{fullLocation(loc)}</p>
+              <p className="flex items-center gap-2 text-sm font-medium"><MapPin size={16} className="text-blue-400" aria-hidden="true" />{fullLocation(loc, approx)}</p>
               <button onClick={() => { setOpen(false); opener.current?.focus() }} className="flex h-11 min-w-[44px] items-center justify-center rounded-lg text-jarvis-muted hover:text-jarvis-text" aria-label="Close">
                 <X size={18} />
               </button>

@@ -24,6 +24,19 @@ jobs:
       - name: Unit tests (no network, no database, no secrets)
         run: python -m unittest discover -s backend/tests -t .
 
+  api-imports:
+    # What Vercel installs: ONLY the repo-root requirements.txt (backend/requirements.txt, used above, also has the voice worker's packages).
+    # Every production module and every import statement in it (including the ones inside functions) must work with just that.
+    name: API imports with only the deployed requirements
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m venv /tmp/api-venv && /tmp/api-venv/bin/pip install -r requirements.txt
+      - run: /tmp/api-venv/bin/python -I scripts/check_prod_imports.py
+
   frontend:
     name: Frontend typecheck, unit tests, browser tests
     runs-on: ubuntu-latest

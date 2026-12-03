@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 from langgraph.graph import END, START, StateGraph
 
+from backend import source_rank
 from backend.research import checks, config
 from backend.research.deps import Deps
 
@@ -89,18 +90,11 @@ def _host(url: str) -> str:
     return (urlsplit(url).hostname or "").removeprefix("www.")
 
 
-_PRIMARY_HOSTS = ("wikipedia.org", "britannica.com", "sec.gov", "github.com", "docs.python.org", "python.org", "go.dev", "kernel.org", "nasa.gov", "who.int")
-
-
 def _authority(url: str) -> int:
     """A small, openly heuristic preference for primary and encyclopedic sources when the search engine returns a mix (scraped mirrors and
-    aggregators otherwise sit beside the official page). 2 = government / education / intergovernmental / known primary host, 1 = .org, else 0.
+    aggregators otherwise sit beside the official page); the shared list lives in backend/source_rank.py.
     It orders candidates only; every claim still has to pass the same quote and verifier checks."""
-    host = _host(url)
-    labels = host.split(".")
-    if any(host == h or host.endswith("." + h) for h in _PRIMARY_HOSTS) or (labels[-1] in ("gov", "edu", "int", "mil")) or (len(labels) > 2 and labels[-2] in ("gov", "edu", "ac")):
-        return 2
-    return 1 if labels[-1] == "org" else 0
+    return source_rank.authority(url)
 
 
 def _norm_claim(text: str) -> str:
@@ -398,7 +392,8 @@ def build_research_graph(deps: Deps, checkpointer=None):
                                  for n, s in enumerate(sources, 1))
             system = ("Answer the question using ONLY the numbered evidence. Rules: 2 to 5 sentences. Put [n] right after each statement it supports. "
                       "Never state a number, date or name that is not in the evidence. If evidence conflicts, say so and cite both. If it only partly answers, "
-                      "say what is missing. Reply JSON {\"answer\": \"...\"}.")
+                      "say what is missing. For a latest/current version or release, prefer the official source's evidence; if sources disagree, say which is "
+                      "newest by the date in its quote and show that date. Reply JSON {\"answer\": \"...\"}.")
             data, bd = await llm(state, config.ANSWER_MODEL, system, f"Question: {state['goal']}\nEvidence:\n{evidence}", 600)
             draft = str(data.get("answer") or "").strip()
             problems = checks.answer_problems(draft, checkable) if draft else ["empty"]

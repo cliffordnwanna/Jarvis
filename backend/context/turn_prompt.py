@@ -50,6 +50,8 @@ def format_turn_texts(user_id: str, world_state: dict | None, profile: dict, sum
         state = location.get("state", "")
         country = location.get("country", "")
         _loc_parts = []
+        if fix_info(world_state).get("imprecise"):
+            district = ""                       # an inaccurate fix must not name a neighbourhood
         if district and district.lower() != city.lower():
             _loc_parts.append(district)
         if city:

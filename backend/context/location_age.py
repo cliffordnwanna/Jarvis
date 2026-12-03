@@ -10,6 +10,7 @@ import os
 import time
 
 SOURCES = ("gps", "cached", "default")
+APPROX_M = 500            # a fix less accurate than this is "approximate" (the frontend uses the same number)
 _SOURCE_TEXT = {
     "gps": "browser GPS",
     "cached": "browser GPS, replayed from an earlier visit",
@@ -31,9 +32,16 @@ def fix_info(world_state: dict | None, now: float | None = None) -> dict:
     ms = meta.get("fix_time_ms")
     fixed_at = ms / 1000 if isinstance(ms, (int, float)) and not isinstance(ms, bool) and ms > 0 else None
     age = None if fixed_at is None else max(0.0, now - min(fixed_at, now))   # a clock in the future counts as age 0
-    approximate = source == "default"
-    return {"source": source, "age_s": age, "approximate": approximate,
-            "stale": approximate or age is None or age > stale_seconds()}
+    raw = meta.get("fix_accuracy_m")
+    accuracy = float(raw) if isinstance(raw, (int, float)) and not isinstance(raw, bool) and raw >= 0 else None
+    imprecise = accuracy is not None and accuracy > APPROX_M
+    approximate = source == "default" or imprecise
+    return {"source": source, "age_s": age, "approximate": approximate, "accuracy_m": accuracy, "imprecise": imprecise,
+            "stale": source == "default" or age is None or age > stale_seconds()}
+
+
+def accuracy_text(metres: float) -> str:
+    return f"±{metres / 1000:.1f} km" if metres >= 1000 else f"±{round(metres)} m"
 
 
 def ago(seconds: float) -> str:
@@ -50,6 +58,10 @@ def location_label(info: dict) -> str:
     """The text inside 'LOCATION (...)'. A stale or unknown-age fix says so and tells the model not to present it as current."""
     when = "fix time unknown" if info["age_s"] is None else f"fix {ago(info['age_s'])}"
     text = f"{_SOURCE_TEXT[info['source']]}, {when}"
+    if info.get("accuracy_m") is not None:
+        text += f", accuracy {accuracy_text(info['accuracy_m'])}"
+    if info.get("imprecise"):
+        text += " (APPROXIMATE: the position can be well off; say it is approximate, name at most the city, and never a neighbourhood or landmark)"
     if info["stale"]:
         return f"STALE: {text}; may be out of date, do not state it as current, and say how old the fix is whenever you rely on it"
     return text

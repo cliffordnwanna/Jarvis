@@ -35,7 +35,20 @@ async def web_search(query: str) -> str:
     if api_key:
         try:
             from tavily import TavilyClient
+            from backend import source_rank
             client = TavilyClient(api_key=api_key)
+            if source_rank.is_latest_query(query):
+                # "Latest version / release / current ...": official sources first, every result dated, newest dated wins (backend/source_rank.py).
+                results = list(client.search(query=query, search_depth="basic", max_results=8, include_answer=False).get("results", []))
+                official = source_rank.official_domain(query)
+                if official:
+                    try:
+                        seen = {r.get("url") for r in results}
+                        results += [r for r in client.search(query=query, search_depth="basic", max_results=4, include_domains=[official]).get("results", [])
+                                    if r.get("url") not in seen]
+                    except Exception as exc:
+                        print(f"[web_search] official-domain search failed ({type(exc).__name__})")
+                return source_rank.format_results(results, latest=True, limit=5)
             response = client.search(
                 query=query,
                 search_depth="basic",

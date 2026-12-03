@@ -23,11 +23,20 @@ export function badgeLabel(count: number): string {
 }
 
 /** One short place name for the status row: the district when there is one, else the city. The full name goes in the detail sheet. */
-export function shortLocation(loc: { district?: string; city?: string } | undefined | null): string {
+/** A fix less accurate than this (metres) is approximate: the status row shows only the city, marked with "≈", never a neighbourhood. */
+export const APPROX_FIX_M = 500
+
+export function fixIsApproximate(meta: { fix_source?: string; fix_accuracy_m?: number | null } | undefined | null): boolean {
+  return meta?.fix_source === 'default' || (typeof meta?.fix_accuracy_m === 'number' && meta.fix_accuracy_m > APPROX_FIX_M)
+}
+
+export function shortLocation(loc: { district?: string; city?: string } | undefined | null, approximate = false): string {
+  if (approximate) { const city = (loc?.city || '').trim(); return city ? `≈ ${city}` : 'Locating…' }
   return (loc?.district || loc?.city || '').trim() || 'Locating…'
 }
 
-export function fullLocation(loc: { district?: string; city?: string } | undefined | null): string {
+export function fullLocation(loc: { district?: string; city?: string } | undefined | null, approximate = false): string {
+  if (approximate) { const city = (loc?.city || '').trim(); return city ? `${city} (approximate)` : 'Locating…' }
   const district = loc?.district?.trim(); const city = loc?.city?.trim()
   if (district && city && district !== city) return `${district}, ${city}`
   return city || district || 'Locating…'
@@ -56,7 +65,7 @@ export const WEATHER_FRESH_MS = 30 * 60_000
 export const FIX_FRESH_MS = 15 * 60_000
 
 export interface WeatherLike { raining_now?: boolean; forecast_1h_rain_prob?: number; fetched_at?: string }
-export interface MetaLike { built_at?: string; fix_time_ms?: number; fix_source?: string }
+export interface MetaLike { built_at?: string; fix_time_ms?: number; fix_source?: string; fix_accuracy_m?: number | null }
 
 /** Can the weather be shown as CURRENT? Fresh data, for a real recent fix (not a default place, not an old GPS reading). */
 export function weatherIsCurrent(weather: WeatherLike | undefined, meta: MetaLike | undefined, nowMs: number): boolean {

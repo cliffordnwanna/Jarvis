@@ -51,7 +51,10 @@ async def sync(user_id: str, force: bool = False, fetch=None, embed=None, db=Non
         return {"status": "synced", "version": version, "chunks": stored}
     except Exception as exc:
         reason = _safe(exc)
-        logger.error("[portfolio] sync failed (%s)", reason)
+        if isinstance(exc, ImportError):
+            logger.error("[portfolio] sync failed (ImportError): %s", exc)         # a missing module name is not sensitive; the bare class name hid this cause
+        else:
+            logger.error("[portfolio] sync failed (%s)", reason)
         try:
             await asyncio.to_thread(store.set_state, user_id, db, last_error=reason)
         except Exception:
