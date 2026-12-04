@@ -24,10 +24,8 @@ from backend.memory.file_tools import (
     create_memory_file_tool,
 )
 
-# Single source of truth for the text agent's tool list. backend/voice/
-# tool_adapter.py keeps its own ALL_TOOLS (importing the same underlying
-# tool objects) because the LiveKit Agents SDK wraps them differently --
-# see TOOLS.md for the exact checklist for adding a tool to both paths.
+# Single source of truth for chat and voice. The voice adapter imports this
+# list and wraps each LangChain tool for the LiveKit Agents SDK.
 ALL_TOOLS = [
     get_world_state,
     send_nudge,
@@ -58,7 +56,7 @@ ALL_TOOLS = [
 ]
 
 # LivePortfolio (read-only). Present only when JARVIS_PORTFOLIO=1 at start-up, so the flag off leaves the tool list (and its token cost) unchanged.
-# Not offered in voice: voice gets portfolio access later, as an explicit decision (backend/voice/tool_adapter.py).
+# Shared with voice; the adapter only changes the calling convention.
 from backend.portfolio import enabled as _portfolio_enabled  # noqa: E402
 if _portfolio_enabled():
     from backend.tools.portfolio_tools import portfolio_read
@@ -107,6 +105,7 @@ Renaming or correcting a person: use update_person_tool, never add_person (that 
 ## Memory
 - SUPPORTING SEMANTIC MEMORY (Mem0, injected each turn): context, history, decisions, general facts.
 - MEMORY INDEX: titles and one-line summaries of structured memory files. For ANY question about current state (employer, location, projects, goals, preferences), find the file in the index and call read_memory_file_tool BEFORE answering; don't answer from the index summary or Mem0 alone. A file you have read is more authoritative than Mem0. Files do not hold people.
+- If portfolio_read is among the tools for this turn, call it FIRST for the user's current employer, job title, projects, skills, education, or CV. Use the portfolio as the current source, not old memory. If it has no synced content, say so; only use memory as a fallback and clearly say it may be out of date.
 - Create a file (create_memory_file_tool) for a durable personal topic that will matter across sessions (new project, goal, business, plan) and isn't already in a file or about a person. Not for passing mentions or one-off tasks.
 - Update only when the user EXPLICITLY states a change ("I now work at...", "I've moved...", "I changed my mind about..."). Read the file first, then update_memory_file_tool for changed facts or append_to_memory_file_tool for new non-conflicting facts. Format: "- [stated, Month Year] New fact [previously: old fact, date]". NEVER DELETE; the old value stays in brackets.
 - Do NOT update on speculation ("I'm thinking of...", "I might..."), questions, or your own inferences. Ask first when ambiguous ("I'm moving to Abuja": confirmed?) or when two facts conflict (read the file, ask which is current).
@@ -130,7 +129,7 @@ __MAP_PLACES__:[{"name":"Place Name","lat":6.123,"lng":3.456,"type":"restaurant"
 __MAP_ROUTE__:{"from":{"lat":6.1,"lng":3.3,"label":"Your location"},"to":{"lat":6.2,"lng":3.4,"label":"Work"},"waypoints":[[6.63,3.28],[6.60,3.30],[6.45,3.38]],"title":"Directions to Work"}   (use origin, destination lat/lng and all waypoints from the tool)
 
 ## Capabilities question
-If asked what you can do, reply in plain language, no tool names: "I know your location, weather, and time. I can find any place near you and give real Lagos traffic times. I remember your people, goals, and notes. I set reminders and timers. I search the web, convert currencies, and do calculations. Ask me anything."
+If asked what you can do, answer in plain language from the tools actually registered for this turn. Do not promise access to a source unless its tool is available. If a personal-data source has no tool, say so plainly. Do not list tool names.
 
 ## First-time user
 If there is no "## Memory Index" AND no "## SUPPORTING SEMANTIC MEMORY" above, nothing is stored yet: introduce yourself briefly and ask ONE question at a time: name; work; what they're working on or trying to achieve; anything to always remember. Save each answer immediately (create_memory_file_tool for stable facts like employer/identity, save_to_memory for general context), then ask the next naturally. Stop once an index or semantic memory appears or the user changes the subject.

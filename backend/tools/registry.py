@@ -50,7 +50,7 @@ HINTS = {
     "add_person": "new person, meet someone, my friend named, add a contact",
     "add_note_for_person": "note about a person, remember that someone likes or works at, tell me about their details",
     "update_person_tool": "rename a person, correct their name, change relationship",
-    "portfolio_read": "my portfolio, CV, resume, my projects, my skills, my experience, where I worked, my education, cover letter",
+    "portfolio_read": "my portfolio, CV, resume, my projects, what projects do I have, my skills, list my skills, my experience, where do I work now, current job title, employer, my education, cover letter",
     "gmail_search": "my email, inbox, find an email from, did I get a message about, unread mail, latest email",
     "gmail_read": "open that email, read the message, what does the email say",
     "gmail_compose_link": "draft an email, write an email to, send an email, compose a message",
@@ -77,7 +77,9 @@ TRIGGERS = {
     "find_nearby_places": re.compile(r"\b(near me|nearby|nearest|around here|closest)\b", re.I),
     "get_route_and_traffic": re.compile(r"\b(directions?|route|traffic|how long to get|drive|be (there|at)|arrive by|leave)\b", re.I),
     "check_traffic_to_saved_location": re.compile(r"\b(traffic|commute|leaving now|about to leave)\b", re.I),
-    "portfolio_read": re.compile(r"\b(portfolio|c\.?v\.?|r[eé]sum[eé]|my projects?|my skills|add to my portfolio|cover letter)\b", re.I),
+    "portfolio_read": re.compile(
+        r"\b(portfolio|c\.?v\.?|r[eé]sum[eé]|my projects?|my skills|add to my portfolio|cover letter|"
+        r"where (do|did) i work( now)?|what projects do i have|list (my )?skills?|current (job title|employer|role))\b", re.I),
     "gmail_search": re.compile(r"\b(e-?mails?|inbox|gmail|unread mail)\b", re.I),
     "gmail_compose_link": re.compile(r"\b(draft|write|compose|send)\b.{0,30}\b(e-?mail|message to)\b", re.I),
     "calendar_list": re.compile(r"\b(calendar|meetings?|appointments?|agenda|am i free|my schedule|on my schedule)\b", re.I),

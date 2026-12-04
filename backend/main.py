@@ -312,8 +312,15 @@ async def build_turn_system_prompt(user_id: str, thread_id: str, user_turn_conte
             profile_text=profile_text,
             world_state_text=world_state_text,
         )
-    system_prompt = context_result.text
-    return system_prompt, context_result
+    return context_result.text, context_result
+
+
+def _session_capabilities(system_prompt: str, tool_names: list[str]) -> str:
+    from backend.agent import ALL_TOOLS
+    from backend.voice.honesty import with_session_capabilities
+
+    available = tool_names or [tool.name for tool in ALL_TOOLS]
+    return with_session_capabilities(system_prompt, available)
 
 
 @app.post("/agent")
@@ -358,6 +365,7 @@ async def agent_endpoint(request: Request, body: AgentInput, background_tasks: B
         build_turn_system_prompt(user_id, thread_id, user_turn_content),
         registry.select_tool_names(user_turn_content) if registry.enabled() else _no_tool_filter(),
     )
+    system_prompt = _session_capabilities(system_prompt, tool_names)
     timing.mark("before_model_total", int((time.perf_counter() - request_started) * 1000))
     request_timings = timing.snapshot()
     timing.log_line("agent", request_timings)       # numbers only; read with `vercel logs`

@@ -209,7 +209,8 @@ class RetrievalTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("portfolio_read", VOICE_EXCLUDED)             # read-only, so voice has it too (parity with chat)
 
     def test_career_questions_are_recognised_and_small_talk_is_not(self):
-        for q in ("What's on my CV about LangGraph?", "summarise my projects", "where did I work before Acme", "draft a cover letter", "my portfolio"):
+        for q in ("What's on my CV about LangGraph?", "summarise my projects", "where did I work before Acme", "where do I work now",
+                  "what projects do I have", "list my skills", "draft a cover letter", "my portfolio"):
             self.assertTrue(retrieve.is_career_question(q), q)
         for q in ("what's the weather", "remind me to call mum", "who is Tesla's CEO"):
             self.assertFalse(retrieve.is_career_question(q), q)

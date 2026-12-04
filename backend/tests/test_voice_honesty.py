@@ -3,6 +3,7 @@ portfolio; a job title from old memory). Offline: pure functions plus the worker
 import asyncio
 import os
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from backend.agent import BASE_SYSTEM_PROMPT
@@ -42,6 +43,22 @@ class CapabilityTextTests(unittest.TestCase):
         self.assertNotIn("Ask me anything", out)                              # the fixed list's last words
         self.assertIn("## What you can do (this session)", out)
         self.assertIn("## First-time user", out)                              # the sections around it are untouched
+
+
+class ChatCapabilityTests(unittest.TestCase):
+    def test_chat_prompt_uses_the_tools_selected_for_this_turn(self):
+        from backend import main
+
+        tools = [SimpleNamespace(name=name) for name in ("get_world_state", "drive_search", "gmail_search")]
+        with patch("backend.agent.ALL_TOOLS", tools):
+            prompt = main._session_capabilities(BASE_SYSTEM_PROMPT, ["get_world_state", "drive_search"])
+            fallback = main._session_capabilities(BASE_SYSTEM_PROMPT, [])
+
+        available = prompt.split("Not available in this session")[0]
+        self.assertIn("Google Drive", available)
+        self.assertNotIn("Gmail", available)
+        self.assertNotIn("I know your location, weather, and time", prompt)
+        self.assertIn("Gmail", fallback.split("Not available in this session")[0])
 
     def test_web_search_is_never_a_substitute_for_the_owners_own_data(self):
         out = honesty.session_section(CHAT_ONLY)

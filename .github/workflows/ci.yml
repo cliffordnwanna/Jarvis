@@ -36,6 +36,8 @@ jobs:
           python-version: "3.12"
       - run: python -m venv /tmp/api-venv && /tmp/api-venv/bin/pip install -r requirements.txt
       - run: /tmp/api-venv/bin/python -I scripts/check_prod_imports.py
+      - name: Import LivePortfolio sync with deployed requirements
+        run: /tmp/api-venv/bin/python -I -c "import sys; sys.path.insert(0, '.'); import backend.portfolio.sync"
 
   frontend:
     name: Frontend typecheck, unit tests, browser tests

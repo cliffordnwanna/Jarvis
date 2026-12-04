@@ -30,6 +30,10 @@ class RegistryTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(set(registry.HINTS) <= NAMES | optional, set(registry.HINTS) - NAMES)
         self.assertTrue(set(registry.TRIGGERS) <= NAMES | optional, set(registry.TRIGGERS) - NAMES)
 
+    def test_portfolio_questions_have_exact_triggers(self):
+        for question in ("where do I work now", "what projects do I have", "list my skills"):
+            self.assertIn("portfolio_read", registry.triggered(question, {"portfolio_read"}), question)
+
     async def test_core_is_always_offered_and_the_list_is_short(self):
         qv = [0.0] * len(ALL_TOOLS)
         qv[5] = 1.0                                     # the query "looks like" tool number 5

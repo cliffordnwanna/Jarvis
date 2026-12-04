@@ -13,7 +13,8 @@ logger = logging.getLogger(__name__)
 # A question that is about the owner's career, projects, skills or education. Used to decide when the portfolio is injected up front.
 CAREER = re.compile(
     r"\b(portfolio|c\.?v\.?|resume|r[eé]sum[eé]|cover letter|my (career|projects?|skills?|experience|education|employer|job|role|work history|background|achievements?|"
-    r"certifications?|awards?|testimonials?)|what (have|did) i (built|build|work(ed)? on|do)|where (do|did) i work|my profile|linkedin|interview)\b", re.I)
+    r"certifications?|awards?|testimonials?)|what (have|did) i (built|build|work(ed)? on|do)|where (do|did) i work|"
+    r"(what|which) projects? do i have|list (my )?skills?|my profile|linkedin|interview)\b", re.I)
 _WORD = re.compile(r"[a-z0-9]+")
 _STOP = {"the", "a", "an", "of", "to", "in", "on", "and", "or", "my", "i", "is", "was", "what", "which", "how", "me", "for", "with", "about", "did", "do"}
 
