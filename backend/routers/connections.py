@@ -21,7 +21,14 @@ async def status(user_id: str = Depends(get_current_user)):
     def state(row: dict) -> str:
         if row.get("status") == "needs_reconnect":
             return "needs_reconnect"
-        return "connected" if row.get("refresh_token_enc") else "not_connected"
+        if not row.get("refresh_token_enc"):
+            return "not_connected"
+        try:
+            if crypto.decrypt(row["provider"], row["refresh_token_enc"]) is None:
+                return "needs_reconnect"          # stored, but the server's key cannot read it
+        except crypto.KeyMissing:
+            pass                                  # a server without the key says so when connecting; do not mislabel the row
+        return "connected"
 
     return {"google": {"configured": google.configured()},
             "services": [{"provider": p, "label": s["label"], "can": s["can"], "status": state(rows.get(p) or {}),

@@ -29,7 +29,13 @@ async def status(user_id: str = Depends(get_current_user)):
     snap = await asyncio.to_thread(store.latest_snapshot, user_id) if row.get("refresh_token_enc") else None
     name = ((snap or {}).get("content") or {}).get("name")
     suggested = name.strip() if isinstance(name, str) and 0 < len(name.strip()) <= 60 else None      # offered in Settings > Profile, never applied automatically
-    return {"enabled": True, "suggested_name": suggested, "connected": bool(row.get("refresh_token_enc")), "last_version": state.get("last_version"),
+    stored = bool(row.get("refresh_token_enc"))
+    try:
+        unreadable = stored and crypto.decrypt(row["refresh_token_enc"]) is None       # stored, but the server's key cannot read it
+    except crypto.KeyMissing:
+        unreadable = False
+    return {"enabled": True, "suggested_name": suggested, "connected": stored and not unreadable, "needs_reconnect": unreadable,
+            "last_version": state.get("last_version"),
             "last_synced_at": state.get("last_synced_at"), "last_error": state.get("last_error"), "chunks": len(chunks)}
 
 

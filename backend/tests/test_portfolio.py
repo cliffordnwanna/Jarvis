@@ -383,12 +383,16 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(r.status_code, 404, path)
 
     async def test_status_reports_connection_and_never_returns_a_token(self):
-        self.db.rows["portfolio_oauth"] = [{"user_id": A, "client_id": "c", "refresh_token_enc": "ciphertext"}]
+        with patch.dict("os.environ", KEY):
+            ciphertext = crypto.encrypt("refresh-token-value")                      # a real stored token, readable with this key
+        self.db.rows["portfolio_oauth"] = [{"user_id": A, "client_id": "c", "refresh_token_enc": ciphertext}]
         self.db.rows["portfolio_sync_state"] = [{"user_id": A, "last_version": 129, "last_synced_at": "2026-12-03T01:00:00+00:00", "last_error": None}]
         with patch.dict("os.environ", KEY):
             r = await self.client.get("/portfolio/status")
-        self.assertEqual(r.json(), {"enabled": True, "suggested_name": None, "connected": True, "last_version": 129, "last_synced_at": "2026-12-03T01:00:00+00:00", "last_error": None, "chunks": 0})
-        self.assertNotIn("ciphertext", r.text)
+        self.assertEqual(r.json(), {"enabled": True, "suggested_name": None, "connected": True, "needs_reconnect": False, "last_version": 129,
+                                    "last_synced_at": "2026-12-03T01:00:00+00:00", "last_error": None, "chunks": 0})
+        self.assertNotIn(ciphertext, r.text)
+        self.assertNotIn("refresh-token-value", r.text)
 
     async def test_connect_without_the_key_is_a_503_with_a_plain_reason(self):
         with patch.dict("os.environ", {"JARVIS_PORTFOLIO": "1", "PORTFOLIO_TOKEN_KEY": ""}):

@@ -160,6 +160,8 @@ async def access_token(user_id: str, provider: str, http: httpx.AsyncClient | No
         raise NotConnected(f"{label} needs to be reconnected: open Settings and reconnect it")
     refresh = crypto.decrypt(provider, row["refresh_token_enc"]) if row.get("refresh_token_enc") else None
     if not refresh:
+        if row.get("refresh_token_enc"):               # a token IS stored but cannot be read (the server's key changed): that is not "never connected"
+            raise NotConnected(f"{label}: Reconnect needed in Settings (the stored connection can no longer be read)")
         raise NotConnected(f"{label} is not connected: open Settings and connect it")
     own = http is None
     http = http or httpx.AsyncClient()

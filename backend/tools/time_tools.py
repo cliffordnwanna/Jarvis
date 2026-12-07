@@ -226,12 +226,30 @@ async def prepare_write_time(user_id: str, scheduled_at: str, messages: Optional
     return moment, zone_used, assumed, describe(moment.astimezone(get_zone(zone_name)[0]), zone_used)
 
 
+_OFFSET_UNIT_MINUTES = {"offset_minutes": 1, "offset_hours": 60, "offset_days": 1440}
+
+
+def offsets_to_minutes(offset_minutes=None, offset_hours=None, offset_days=None) -> tuple[list[float], list[str]]:
+    """The only place hours and days become minutes. Returns (every adjustment in minutes, each adjustment as the user said it, for the reply)."""
+    minutes, said = [], []
+    for name, values in (("offset_minutes", offset_minutes), ("offset_hours", offset_hours), ("offset_days", offset_days)):
+        unit = name.split("_")[1]
+        for v in values or []:
+            v = float(v)
+            minutes.append(v * _OFFSET_UNIT_MINUTES[name])
+            shown = f"{v:+g}".replace("+", "plus ").replace("-", "minus ")
+            said.append(f"{shown} {unit[:-1] if abs(v) == 1 else unit}")
+    return minutes, said
+
+
 @tool
 async def time_math(
     user_id: Annotated[str, InjectedState("user_id")],
     day: str = "today",
     time_of_day: str = "now",
-    offsets_minutes: Optional[list[float]] = None,
+    offset_minutes: Optional[list[float]] = None,
+    offset_hours: Optional[list[float]] = None,
+    offset_days: Optional[list[float]] = None,
 ) -> dict:
     """
     The ONLY way to get a clock time or date that involves arithmetic. NEVER add or subtract minutes, hours or days in your head.
@@ -240,16 +258,24 @@ async def time_math(
     "tomorrow at 9", "next Friday at 2pm", and BEFORE every create_reminder, so the time you pass to it came from here.
 
     How: day = today | tomorrow | day after tomorrow | a weekday name | YYYY-MM-DD.  time_of_day = "08:30" / "8:30am" / "noon" / "now".
-    offsets_minutes = every adjustment as a separate signed number, in minutes. The tool adds them up.
+    Adjustments: put each one in the list for the unit the user used, as a separate signed number (negative = earlier). Do NOT convert
+    between units: the tool does that and adds everything up.
+      offset_minutes = [..]   offset_hours = [..]   offset_days = [..]
       "be there by 8:30 tomorrow, 52 minute drive, 10 minute buffer"
-         -> day="tomorrow", time_of_day="08:30", offsets_minutes=[-52, -10]   (the result is 07:28)
-      "in 90 minutes" -> time_of_day="now", offsets_minutes=[90]
+         -> day="tomorrow", time_of_day="08:30", offset_minutes=[-52, -10]   (the result is 07:28)
+      "in 90 minutes"  -> time_of_day="now", offset_minutes=[90]
+      "in 3 hours"     -> time_of_day="now", offset_hours=[3]
+      "in 2 days at 9" -> time_of_day="09:00", offset_days=[2]
 
     Returns the result in the user's own timezone, with the day, the clock time and the zone spelled out in `result` (quote it to the
-    user), `result_local_iso` (pass THIS to create_reminder), and `now`. Dates and times are always in the user's timezone.
+    user), `result_local_iso` (pass THIS to create_reminder), `adjustments` (what was added, as you passed it), and `now`.
+    Dates and times are always in the user's timezone.
     """
     zone_name = await user_timezone(user_id)
     try:
-        return time_math_result(day, time_of_day, offsets_minutes, zone_name, utc_now())
-    except TimeError as exc:
+        minutes, said = offsets_to_minutes(offset_minutes, offset_hours, offset_days)
+        out = time_math_result(day, time_of_day, minutes, zone_name, utc_now())
+        out["adjustments"] = said
+        return out
+    except (TimeError, ValueError) as exc:
         return {"error": str(exc)}

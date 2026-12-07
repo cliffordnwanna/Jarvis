@@ -61,7 +61,7 @@ test.describe('settings', () => {
     const services = [svc('google_gmail', 'Gmail', 'connected', 'me@gmail.com'), svc('google_calendar', 'Calendar'), { ...svc('google_drive', 'Drive', 'needs_reconnect'), last_error: 'revoked' }]
     await open(page, { status: connected, connections: google(services), onCall: (m, p) => calls.push(`${m} ${p}`) })
     await expect(page.getByText('me@gmail.com')).toBeVisible()
-    await expect(page.getByText('Needs to be reconnected').first()).toBeVisible()
+    await expect(page.getByText('Reconnect needed').first()).toBeVisible()
     await expect(page.getByRole('img', { name: 'Connected', exact: true })).toHaveCount(2)                 // Gmail and LivePortfolio
     for (const name of ['Disconnect Gmail', 'Connect Calendar', 'Reconnect Drive', 'Sync LivePortfolio', 'Disconnect LivePortfolio']) {
       const box = await page.getByRole('button', { name, exact: true }).boundingBox()

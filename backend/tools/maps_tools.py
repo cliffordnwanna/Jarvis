@@ -347,7 +347,7 @@ async def get_route_and_traffic(
                     pass
         if time_params:
             result["note"] = ("This is a prediction from typical traffic for that time, not live traffic. Say so. "
-                              "To pick when to leave with a buffer, call time_math with offsets_minutes on departure_local_iso.")
+                              "To pick when to leave with a buffer, call time_math with offset_minutes on departure_local_iso.")
         # The bulky map data goes last, so the facts a person (and a log) needs come first.
         result["waypoints"] = waypoints
         result["origin"] = {"lat": lat, "lng": lng}

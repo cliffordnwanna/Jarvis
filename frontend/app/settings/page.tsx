@@ -14,6 +14,7 @@ const DICTATION_KEY = 'jarvis_dictation_send'     // read by the chat page
 type PortfolioStatus = {
   enabled: boolean
   connected: boolean
+  needs_reconnect?: boolean
   last_version: number | null
   last_synced_at: string | null
   last_error: string | null
@@ -60,7 +61,7 @@ async function loadWhere(): Promise<Load<Where>> {
 
 const rowButton = 'min-h-[44px] min-w-[44px] px-4 rounded-lg border border-white/15 text-sm text-jarvis-text disabled:opacity-50'
 const dot = { connected: 'bg-emerald-400', needs_reconnect: 'bg-amber-400', not_connected: 'bg-white/25' } as const
-const dotLabel = { connected: 'Connected', needs_reconnect: 'Needs to be reconnected', not_connected: 'Not connected' } as const
+const dotLabel = { connected: 'Connected', needs_reconnect: 'Reconnect needed', not_connected: 'Not connected' } as const
 
 function Group({ title, children }: { title: string; children: React.ReactNode }) {
   const id = `group-${title.toLowerCase()}`
@@ -210,7 +211,7 @@ export default function SettingsPage() {
           {connections.state === 'failed' && <Failed what="Google connections" retry={loadConnections} />}
           {connections.state === 'ok' && connections.data.services.map((s) => (
             <Row key={s.provider} label={s.label} dotKind={s.status}
-              detail={s.status === 'connected' ? (s.account_email || undefined) : s.status === 'needs_reconnect' ? 'Needs to be reconnected' : undefined}
+              detail={s.status === 'connected' ? (s.account_email || undefined) : s.status === 'needs_reconnect' ? 'Reconnect needed' : undefined}
               action={s.status === 'connected' ? (
                 <button className={rowButton} disabled={busy} aria-label={`Disconnect ${s.label}`}
                   onClick={() => run(`/connections/${s.provider}`, { method: 'DELETE' }, undefined, loadConnections)}>Disconnect</button>
@@ -224,10 +225,10 @@ export default function SettingsPage() {
 
           {portfolio.state === 'failed' && <Failed what="LivePortfolio" retry={loadPortfolio} />}
           {status && (
-            <Row label="LivePortfolio" dotKind={status.connected ? 'connected' : 'not_connected'}
+            <Row label="LivePortfolio" dotKind={status.connected ? 'connected' : status.needs_reconnect ? 'needs_reconnect' : 'not_connected'}
               detail={status.connected
                 ? (syncFailed ? 'Sync failed, tap to retry' : `${status.last_version ? `Version ${status.last_version}` : 'Connected'}${status.last_synced_at ? ` · synced ${new Date(status.last_synced_at).toLocaleDateString()}` : ''}`)
-                : undefined}
+                : status.needs_reconnect ? 'Reconnect needed' : undefined}
               action={
                 <div className="flex gap-2">
                   {status.connected && (
@@ -240,8 +241,8 @@ export default function SettingsPage() {
                     <button className={rowButton} disabled={busy} aria-label="Disconnect LivePortfolio"
                       onClick={() => run('/portfolio/connection', { method: 'DELETE' }, () => setConflicts(null))}>Disconnect</button>
                   ) : (
-                    <button className={rowButton} disabled={busy} aria-label="Connect LivePortfolio"
-                      onClick={() => run('/portfolio/connect', { method: 'POST' }, (b) => { window.location.href = b.url })}>Connect</button>
+                    <button className={rowButton} disabled={busy} aria-label={status.needs_reconnect ? 'Reconnect LivePortfolio' : 'Connect LivePortfolio'}
+                      onClick={() => run('/portfolio/connect', { method: 'POST' }, (b) => { window.location.href = b.url })}>{status.needs_reconnect ? 'Reconnect' : 'Connect'}</button>
                   )}
                 </div>
               } />

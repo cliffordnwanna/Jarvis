@@ -148,6 +148,8 @@ async def access_token(user_id: str, http: httpx.AsyncClient | None = None, db=N
     row = await asyncio.to_thread(store.get_oauth, user_id, db)
     refresh = crypto.decrypt(row["refresh_token_enc"]) if row.get("refresh_token_enc") else None
     if not refresh:
+        if row.get("refresh_token_enc"):               # stored but unreadable (the server's key changed): not the same as never connected
+            raise NotConnected("LivePortfolio: Reconnect needed in Settings (the stored connection can no longer be read)")
         raise NotConnected("LivePortfolio is not connected")
     async with _client(http) as h:
         meta = await discover(h)
