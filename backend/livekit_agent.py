@@ -62,7 +62,7 @@ from backend.voice.context import build_voice_system_prompt, shared_context_text
 from backend.voice.idle import IdleWatchdog, idle_seconds
 from backend.voice.tts import build_tts
 from backend.voice.providers import build_stt, build_llm, gemini_fallback_configured as gemini_on
-from backend.voice import turn_log
+from backend.voice import turn_log, tool_select
 from backend.voice.pronunciation import tts_text_transforms
 from backend.voice.conversation import validate_voice_identity, persist_voice_turn, load_voice_history
 from backend.models import CHAT_MODEL
@@ -98,6 +98,7 @@ class JarvisVoiceAgent(Agent):
         super().__init__(*args, **kwargs)
         self._user_id = user_id
         self.tool_names = frozenset(tool_names)      # what this session can actually call: capability answers and notices come from it
+        self.selection = tool_select.ToolSelection(self.tool_names)   # which tool descriptions the model sees this turn (backend/voice/tool_select.py)
         self.turn_tools: set[str] = set()             # tools run since the user last spoke
         self.last_reply = ""                          # the previous assistant reply (a bare "that's wrong" is about it)
         self.corrected = False                        # one spoken correction per user turn, never a loop
@@ -118,12 +119,24 @@ class JarvisVoiceAgent(Agent):
                     turn_ctx.add_message(role="system", content=note)
         except Exception:
             logger.exception("[faithfulness] voice notice failed")
+        # The tool chooser (one embedding call) runs alongside the memory lookup, so it adds no time when the lookup is the slower of the two.
+        chosen_task = asyncio.ensure_future(tool_select.choose(text))
         try:
             block, _status, _ms = await retrieve_for_turn(text, self._user_id)
             if block:
                 turn_ctx.add_message(role="system", content=block)
         except Exception:
             logger.exception("[voice-metrics] per-turn retrieval hook failed")
+        try:
+            self.selection.new_turn(await asyncio.wait_for(chosen_task, timeout=1.0))
+        except Exception:
+            self.selection.new_turn([])                # no answer in time: show every tool, exactly as before
+            chosen_task.cancel()
+
+    async def llm_node(self, chat_ctx, tools, model_settings):
+        # Only the schemas sent to the model change; every tool stays registered, so any call it makes can still run.
+        async for chunk in Agent.default.llm_node(self, chat_ctx, self.selection.visible(tools), model_settings):
+            yield chunk
 
     async def stt_node(self, audio, model_settings):
         # Pass every speech event through untouched; just record how sure Deepgram was about each final
@@ -181,7 +194,13 @@ async def entrypoint(ctx: JobContext):
         for turn in history:
             chat_ctx.add_message(role=turn["role"], content=turn["content"])
         logger.info("[livekit] seeded %d earlier turn(s) into the voice session", len(history))
+        from backend.tools import registry as tool_registry
+        selection_on = tool_registry.enabled()          # the same switch as chat (JARVIS_TOOL_REGISTRY=1); off = every tool shown every turn
         agent = JarvisVoiceAgent(instructions=system_prompt, tools=tools, chat_ctx=chat_ctx, user_id=user_id, tool_names=tool_names)
+        if selection_on:
+            await agent.update_tools(list(agent.tools) + [tool_select.rescue_tool(agent.selection)])
+            asyncio.create_task(tool_registry._tool_vectors())      # embed the tool descriptions once, now, not on the first question
+        logger.info("[livekit] per-turn tool selection: %s", "on" if selection_on else "off")
 
         vad = silero.VAD.load(
             min_silence_duration=0.7,
@@ -313,6 +332,7 @@ async def entrypoint(ctx: JobContext):
             elif event.old_state == "speaking":
                 detail = recorder.take()               # the reply just ended: one row for this turn
                 if detail:
+                    detail["tools_shown"] = len(agent.selection.shown) if agent.selection.shown else None   # None = all tools were shown
                     logger.info("[voice-metrics] turn_row ttfa_ms=%s prompt_tokens=%s tools=%s", detail.get("ttfa_ms"), detail.get("prompt_tokens"),
                                 [t["name"] for t in detail["tools"]])
                     asyncio.create_task(turn_log.write(turn_log.TURN_EVENT, user_id, ctx.room.name, detail))

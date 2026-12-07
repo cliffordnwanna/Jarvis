@@ -173,6 +173,81 @@ class WebSearchDoesNotBlockTests(unittest.IsolatedAsyncioTestCase):
         self.assertLess(max(gaps), 0.25)
 
 
+class ToolSelectionTests(unittest.IsolatedAsyncioTestCase):
+    NAMES = ["calculate", "drive_search", "get_world_state", "web_search", "request_more_tools"]
+
+    def tools(self):
+        return [SimpleNamespace(id=n) for n in self.NAMES]
+
+    def sel(self):
+        from backend.voice import tool_select
+        return tool_select.ToolSelection(frozenset(self.NAMES[:-1]))
+
+    def names(self, tools):
+        return [t.id for t in tools]
+
+    def test_a_subset_keeps_registry_order_and_offers_the_rescue_tool(self):
+        s = self.sel(); s.new_turn(["web_search", "calculate"])
+        self.assertEqual(self.names(s.visible(self.tools())), ["calculate", "web_search", "request_more_tools"])
+
+    def test_no_opinion_shows_every_tool_without_the_rescue_tool(self):
+        s = self.sel(); s.new_turn([])
+        self.assertEqual(self.names(s.visible(self.tools())), self.NAMES[:-1])
+        self.assertIsNone(s.shown)
+
+    def test_names_voice_does_not_register_are_ignored_and_all_unknown_means_all(self):
+        s = self.sel(); s.new_turn(["calendar_create_event", "nonsense"])
+        self.assertIsNone(s.shown)
+
+    def test_the_rescue_tool_shows_everything_for_the_rest_of_the_turn_and_resets_next_turn(self):
+        s = self.sel(); s.new_turn(["calculate"]); s.rescue()
+        self.assertEqual(self.names(s.visible(self.tools())), self.NAMES[:-1])
+        s.new_turn(["calculate"])
+        self.assertEqual(self.names(s.visible(self.tools())), ["calculate", "request_more_tools"])
+
+    async def test_the_rescue_tool_handler_sets_the_flag(self):
+        from backend.voice import tool_select
+        s = self.sel(); s.new_turn(["calculate"])
+        captured = {}
+        real = tool_select.function_tool
+        with patch.object(tool_select, "function_tool", lambda h, raw_schema=None: captured.setdefault("h", h) or real(h, raw_schema=raw_schema)):
+            tool_select.rescue_tool(s)
+        out = await captured["h"]({})
+        self.assertTrue(s.rescued)
+        self.assertIn("available", out)
+
+    async def test_the_chooser_is_off_without_the_switch_and_never_raises(self):
+        from backend.voice import tool_select
+        with patch.dict(os.environ, {"JARVIS_TOOL_REGISTRY": ""}):
+            self.assertEqual(await tool_select.choose("what is the weather like today"), [])
+        async def boom(_q):
+            raise RuntimeError("x")
+        with patch.dict(os.environ, {"JARVIS_TOOL_REGISTRY": "1"}), patch("backend.tools.registry.select_tool_names", boom):
+            self.assertEqual(await tool_select.choose("what is the weather like today"), [])
+
+    async def test_the_worker_hook_applies_the_choice_and_falls_back_to_all_on_a_slow_chooser(self):
+        from backend import livekit_agent
+
+        async def no_retrieval(*a, **k):
+            return "", "off", 0
+
+        async def fast(_t):
+            return ["calculate"]
+
+        async def slow(_t):
+            await asyncio.sleep(5)
+            return ["calculate"]
+
+        class Turn:
+            def add_message(self, **kw): pass
+
+        for chooser, expect in ((fast, {"calculate"}), (slow, None)):
+            agent = livekit_agent.JarvisVoiceAgent(instructions="x", user_id="u", tool_names=["calculate", "web_search"])
+            with patch("backend.voice.retrieval.retrieve_for_turn", no_retrieval), patch("backend.voice.tool_select.choose", chooser):
+                await agent.on_user_turn_completed(Turn(), SimpleNamespace(text_content="what is 240 times 17"))
+            self.assertEqual(set(agent.selection.shown) if agent.selection.shown else None, expect)
+
+
 class ObserverTests(unittest.TestCase):
     def test_one_filler_per_turn_and_it_is_not_saved_to_the_conversation(self):
         from backend.livekit_agent import FILLER_TEXT, VoiceObserver
