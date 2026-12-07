@@ -1,4 +1,5 @@
-from typing import Annotated
+import re
+from typing import Annotated, Literal
 import httpx
 from langchain_core.tools import tool
 from langgraph.prebuilt import InjectedState
@@ -111,8 +112,35 @@ async def set_named_location(
     }
 
 
+TIMER_UNIT_SECONDS = {"seconds": 1, "minutes": 60, "hours": 3600}
+TIMER_MAX_SECONDS = 24 * 3600
+
+
+def timer_seconds(amount: float, unit: str) -> int:
+    """The only place a timer's length is converted to seconds. Raises ValueError for an unknown unit, a non-positive amount or more than 24 hours."""
+    factor = TIMER_UNIT_SECONDS.get(str(unit).strip().lower())
+    if factor is None:
+        raise ValueError(f"unit must be seconds, minutes or hours, not {unit!r}")
+    seconds = int(round(float(amount) * factor))
+    if seconds < 1:
+        raise ValueError("a timer must be at least one second")
+    if seconds > TIMER_MAX_SECONDS:
+        raise ValueError("a timer can be at most 24 hours; use a reminder for longer")
+    return seconds
+
+
+def timer_words(seconds: int) -> str:
+    """Spoken form of a length that is already in seconds: 600 -> '10 minutes', 90 -> '1 minute 30 seconds', 5400 -> '1 hour 30 minutes'."""
+    parts = []
+    for name, size in (("hour", 3600), ("minute", 60), ("second", 1)):
+        n, seconds = divmod(seconds, size)
+        if n:
+            parts.append(f"{n} {name}{'' if n == 1 else 's'}")
+    return " ".join(parts[:2])
+
+
 @tool
-def create_timer(label: str, seconds: int) -> str:
+def create_timer(label: str, amount: float, unit: Literal["seconds", "minutes", "hours"] = "minutes") -> str:
     """
     Create a countdown timer that appears in the user's chat interface.
 
@@ -123,16 +151,22 @@ def create_timer(label: str, seconds: int) -> str:
     - Any request for a countdown timer
 
     Args:
-        label: Short description e.g. "pasta", "tea break", "10 second timer"
-        seconds: Duration in seconds. Convert naturally:
-                 "30 seconds"          → 30
-                 "2 minutes"           → 120
-                 "1 hour"              → 3600
-                 "1 minute 30 seconds" → 90
+        label: Short description e.g. "pasta", "tea break". No underscores.
+        amount: The number the user said, in the unit they said it. Do NOT convert units yourself.
+        unit: seconds, minutes or hours, as the user said it.
+              "ten minutes"        -> amount 10, unit minutes
+              "90 seconds"         -> amount 90, unit seconds
+              "an hour and a half" -> amount 1.5, unit hours
+              "half an hour"       -> amount 0.5, unit hours
 
-    Returns a sentinel string the frontend uses to render an inline countdown.
+    Returns the confirmation to say, then a sentinel line the frontend uses to render an inline countdown.
     """
-    return f"__TIMER__:{seconds}:{label}"
+    try:
+        seconds = timer_seconds(amount, unit)
+    except ValueError as exc:
+        return f"No timer was set: {exc}."
+    clean = re.sub(r"[_\n\r]+", " ", str(label)).strip()[:60] or "timer"
+    return f"Timer set for {timer_words(seconds)}.\n__TIMER__:{seconds}:{clean}"
 
 
 @tool

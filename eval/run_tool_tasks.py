@@ -121,9 +121,11 @@ def check_calc(res):
 def check_timer(res):
     t = calls(res, "create_timer")
     if not t: return False, ["no timer was created"]
-    secs = t[0]["args"].get("seconds")
-    why = [] if secs == 720 else [f"timer seconds={secs}, expected 720"]
+    args = t[0]["args"]
+    secs = float(args.get("amount", 0) or 0) * {"seconds": 1, "minutes": 60, "hours": 3600}.get(str(args.get("unit", "minutes")), 0)
+    why = [] if secs == 720 else [f"timer amount/unit = {args.get('amount')} {args.get('unit')} ({secs:.0f} s), expected 720"]
     if "__TIMER__:720" not in res["answer"]: why.append("reply does not end with the timer string")
+    if "12 minutes" not in res["answer"]: why.append("reply does not say 12 minutes")
     return not why, why
 
 
