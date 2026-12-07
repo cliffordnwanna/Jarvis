@@ -61,12 +61,34 @@ from backend.voice.tool_adapter import get_voice_tools, voice_tool_names
 from backend.voice.context import build_voice_system_prompt, shared_context_texts
 from backend.voice.idle import IdleWatchdog, idle_seconds
 from backend.voice.tts import build_tts
+from backend.voice.providers import build_stt, build_llm, gemini_fallback_configured as gemini_on
+from backend.voice import turn_log
 from backend.voice.pronunciation import tts_text_transforms
 from backend.voice.conversation import validate_voice_identity, persist_voice_turn, load_voice_history
 from backend.models import CHAT_MODEL
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
+
+
+FILLER_TEXT = "One moment."          # said once per turn when a tool is slow; never saved to the conversation, never a claim of a result
+
+
+class VoiceObserver:
+    """What the tool wrapper reports to: the spoken filler for a slow tool and the per-turn record. `session` is set once it exists."""
+
+    def __init__(self, recorder: "turn_log.TurnRecorder"):
+        self.recorder = recorder
+        self.session = None
+
+    def tool_slow(self, name: str) -> None:
+        if self.session is None or self.recorder.filler:
+            return
+        self.recorder.used_filler()
+        self.session.say(FILLER_TEXT, add_to_chat_ctx=False)
+
+    def tool_done(self, name: str, ms: int, outcome: str) -> None:
+        self.recorder.tool(name, ms, outcome)
 
 
 class JarvisVoiceAgent(Agent):
@@ -119,8 +141,12 @@ class JarvisVoiceAgent(Agent):
 
 async def entrypoint(ctx: JobContext):
     boot = time.monotonic()
+    phases: dict = {}
+    recorder = turn_log.TurnRecorder()
+    observer = VoiceObserver(recorder)
 
     def phase(name: str) -> None:
+        phases[name] = round(time.monotonic() - boot, 2)
         logger.info("[voice-boot] %s at +%.2fs job=%s room=%s", name, time.monotonic() - boot, ctx.job.id, ctx.room.name)
 
     try:
@@ -144,7 +170,7 @@ async def entrypoint(ctx: JobContext):
         logger.info("[livekit] shared text/voice context: %s", "on" if shared else "off")
         logger.info(f"[livekit] System prompt built: {len(system_prompt)} chars")
 
-        tools = get_voice_tools(user_id)
+        tools = get_voice_tools(user_id, observer)
         # Names only: which owner-data tools this session has (the answer to "why can't it read my Drive" is here).
         logger.info("[livekit] tools registered: %d; owner-data tools: %s", len(tool_names),
                     sorted(n for n in tool_names if n.startswith(("portfolio_", "gmail_", "calendar_", "drive_"))))
@@ -157,39 +183,23 @@ async def entrypoint(ctx: JobContext):
         logger.info("[livekit] seeded %d earlier turn(s) into the voice session", len(history))
         agent = JarvisVoiceAgent(instructions=system_prompt, tools=tools, chat_ctx=chat_ctx, user_id=user_id, tool_names=tool_names)
 
+        vad = silero.VAD.load(
+            min_silence_duration=0.7,
+            activation_threshold=0.6,
+            min_speech_duration=0.25,
+        )
         session = AgentSession(
-            stt=deepgram.STT(
-                model="nova-3",
-                # "multi" (code-switching) misdetected a short first utterance as Turkish and the
-                # agent answered in Turkish (2026-11-30 session). Pin English.
-                language="en",
-                interim_results=True,
-                # Confirmed via inspect.signature(deepgram.STT.__init__) and
-                # by reading the plugin's stt.py: enable_diarization=True
-                # makes Deepgram tag each transcribed word with a speaker
-                # label, which the plugin reduces to one speaker_id per
-                # utterance (majority vote across words) and which flows
-                # through to UserInputTranscribedEvent.speaker_id (confirmed
-                # via grep of livekit.agents.voice.agent_activity/events).
-                # Enabled here only to capture and log that label -- JARVIS
-                # does not yet change behavior based on it (e.g. does not
-                # announce a second speaker), since this is a single-user
-                # assistant today, not a meeting transcriber.
-                enable_diarization=True,
-                api_key=os.getenv("DEEPGRAM_API_KEY"),
-            ),
-            llm=openai.LLM(model=CHAT_MODEL),
+            # Deepgram nova-3 (English, interim results, speaker labels logged but never acted on) with an automatic OpenAI backup:
+            # backend/voice/providers.py. The model is OpenAI alone unless the Gemini backup secrets are set.
+            stt=build_stt(vad),
+            llm=build_llm(),
             tts=build_tts(),  # provider/voice from env (backend/voice/tts.py); VOICE_TTS_PROVIDER=openai is the rollback
             # Same two SDK default filters as before; VOICE_PRONUNCIATION (default off) adds a name respeller (backend/voice/pronunciation.py).
             tts_text_transforms=tts_text_transforms(),
             # Silero 1.8.5 durations are seconds; activation_threshold is
             # its supported threshold name. This stack has no noise
             # cancellation beyond Silero VAD.
-            vad=silero.VAD.load(
-                min_silence_duration=0.7,
-                activation_threshold=0.6,
-                min_speech_duration=0.25,
-            ),
+            vad=vad,
             # allow_interruptions=True is deprecated in this version
             # (confirmed by the deprecation warning it raises directly);
             # turn_handling=TurnHandlingOptions(interruption=...) is the
@@ -291,11 +301,21 @@ async def entrypoint(ctx: JobContext):
         def _on_user_state(event):
             if event.new_state == "speaking":
                 marks["user_stopped"] = None          # the user (or someone nearby) is still talking: restart the clock
+                recorder.user_speaking()
             elif event.old_state == "speaking":
                 marks["user_stopped"] = event.created_at
+                recorder.user_done(event.created_at)
 
         @session.on("agent_state_changed")
         def _on_agent_state(event):
+            if event.new_state == "speaking":
+                recorder.agent_speaking(event.created_at)
+            elif event.old_state == "speaking":
+                detail = recorder.take()               # the reply just ended: one row for this turn
+                if detail:
+                    logger.info("[voice-metrics] turn_row ttfa_ms=%s prompt_tokens=%s tools=%s", detail.get("ttfa_ms"), detail.get("prompt_tokens"),
+                                [t["name"] for t in detail["tools"]])
+                    asyncio.create_task(turn_log.write(turn_log.TURN_EVENT, user_id, ctx.room.name, detail))
             # Only a fresh reply counts (thinking -> speaking). The old version fired on every speaking
             # transition, which produced three identical 2,707 ms readings.
             if event.new_state == "speaking" and event.old_state == "thinking" and marks["user_stopped"] is not None:
@@ -311,6 +331,7 @@ async def entrypoint(ctx: JobContext):
         def _on_metrics(event):
             m = event.metrics
             kind = getattr(m, "type", "")
+            recorder.metric(kind, m)
             sid = getattr(m, "speech_id", None)
             rec = parts.setdefault(sid, {}) if sid else {}
             if kind == "llm_metrics":
@@ -335,8 +356,13 @@ async def entrypoint(ctx: JobContext):
             logger.info("[voice-metrics] tools_executed names=%s", [c.name for c in event.function_calls])
             agent.turn_tools.update(c.name for c in event.function_calls)
 
-        await session.start(room=ctx.room, agent=agent)
+        observer.session = session
+        # record=False: LiveKit stores none of this session's audio, transcript, traces or logs. Voice now reads email, Drive and the portfolio, and
+        # our own numbers-only record (voice_events) is what we use to measure it.
+        await session.start(room=ctx.room, agent=agent, record=False)
         phase("session started")
+        asyncio.create_task(turn_log.write(turn_log.BOOT_EVENT, user_id, ctx.room.name,
+                                           {"phases_s": dict(phases), "tools": len(tool_names), "fallback_model": gemini_on()}))
         logger.info("[livekit] Session started; agent is listening")
 
         # ---- Idle auto-disconnect (backend/voice/idle.py) ----

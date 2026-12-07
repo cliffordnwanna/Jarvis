@@ -23,6 +23,7 @@ LLM-supplied user_id. (Fixed during the UUID/isolation audit -- previously
 only voice had this guarantee.)
 """
 from __future__ import annotations
+import asyncio
 import logging
 import time
 from typing import Callable
@@ -49,7 +50,13 @@ def _is_destructive_goal_action(tool_name: str, args: dict) -> bool:
     return tool_name == "manage_goal" and args.get("action") == "delete"
 
 
-def _build_voice_tool(tool, authenticated_user_id: str) -> Callable:
+# No voice tool may keep the caller waiting longer than this, whatever the tool or the network does.
+TOOL_TIMEOUT_S = 20.0
+# After this long a running tool triggers one short spoken line ("One moment.").
+FILLER_AFTER_S = 1.5
+
+
+def _build_voice_tool(tool, authenticated_user_id: str, observer=None) -> Callable:
     """
     Wrap one LangChain tool as a LiveKit @function_tool. The wrapper's own
     signature is built from the tool's real args_schema (Pydantic v2
@@ -78,14 +85,41 @@ def _build_voice_tool(tool, authenticated_user_id: str) -> Callable:
             )
 
         started = time.perf_counter()
+
+        def elapsed_ms() -> int:
+            return int((time.perf_counter() - started) * 1000)
+
+        def report(outcome: str) -> None:
+            if observer is not None:
+                try:
+                    observer.tool_done(tool.name, elapsed_ms(), outcome)
+                except Exception:
+                    logger.exception("[voice-metrics] tool observer failed")
+
+        call = asyncio.ensure_future(tool.ainvoke(kwargs))
         try:
-            result = await tool.ainvoke(kwargs)
+            # A tool that is still running after FILLER_AFTER_S gets a short spoken line, so silence never reads as failure; fast tools stay silent.
+            done, _pending = await asyncio.wait({call}, timeout=FILLER_AFTER_S)
+            if not done and observer is not None:
+                try:
+                    observer.tool_slow(tool.name)
+                except Exception:
+                    logger.exception("[voice-metrics] tool filler failed")
+            result = await asyncio.wait_for(call, timeout=max(0.1, TOOL_TIMEOUT_S - FILLER_AFTER_S))
             # Name and timing only: arguments and results are never logged (Phase 1).
-            logger.info("[voice-metrics] tool=%s ok ms=%d", tool.name, int((time.perf_counter() - started) * 1000))
+            logger.info("[voice-metrics] tool=%s ok ms=%d", tool.name, elapsed_ms())
+            report("ok")
             return result
+        except asyncio.CancelledError:
+            call.cancel()                       # the caller interrupted: do not leave the tool running unseen
+            raise
+        except asyncio.TimeoutError:
+            logger.error("Voice tool %s timed out after %d ms", tool.name, elapsed_ms())
+            report("timeout")
+            return "That took too long and was not completed. Tell the user it timed out. Do not report success."
         except Exception as e:
-            logger.error("Voice tool %s failed (%s) after %d ms", tool.name, type(e).__name__,
-                         int((time.perf_counter() - started) * 1000))
+            logger.error("Voice tool %s failed (%s) after %d ms", tool.name, type(e).__name__, elapsed_ms())
+            report("error")
             return "Tool operation failed. Do not report success."
 
     handler.__name__ = tool.name
@@ -115,14 +149,15 @@ def _build_voice_tool(tool, authenticated_user_id: str) -> Callable:
     return function_tool(handler, raw_schema=raw_schema)
 
 
-def get_voice_tools(authenticated_user_id: str) -> list:
+def get_voice_tools(authenticated_user_id: str, observer=None) -> list:
     """
     Return every tool as a LiveKit function_tool, bound to one session's
     authenticated user_id. Called once per voice session (not shared
     across sessions/users), so each session's tools are scoped to exactly
     the user who authenticated for that LiveKit room token.
+    `observer` (optional) has tool_slow(name) and tool_done(name, ms, outcome); the worker uses it for the spoken filler and the per-turn record.
     """
-    return [_build_voice_tool(t, authenticated_user_id) for t in ALL_TOOLS if t.name not in VOICE_EXCLUDED]
+    return [_build_voice_tool(t, authenticated_user_id, observer) for t in ALL_TOOLS if t.name not in VOICE_EXCLUDED]
 
 
 def voice_tool_names() -> list[str]:
