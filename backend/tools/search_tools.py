@@ -1,3 +1,4 @@
+import asyncio
 import os
 import httpx
 import ast
@@ -34,40 +35,46 @@ async def web_search(query: str) -> str:
 
     if api_key:
         try:
-            from tavily import TavilyClient
-            from backend import source_rank
-            client = TavilyClient(api_key=api_key)
-            if source_rank.is_latest_query(query):
-                # "Latest version / release / current ...": official sources first, every result dated, newest dated wins (backend/source_rank.py).
-                results = list(client.search(query=query, search_depth="basic", max_results=8, include_answer=False).get("results", []))
-                official = source_rank.official_domain(query)
-                if official:
-                    try:
-                        seen = {r.get("url") for r in results}
-                        results += [r for r in client.search(query=query, search_depth="basic", max_results=4, include_domains=[official]).get("results", [])
-                                    if r.get("url") not in seen]
-                    except Exception as exc:
-                        print(f"[web_search] official-domain search failed ({type(exc).__name__})")
-                return source_rank.format_results(results, latest=True, limit=5)
-            response = client.search(
-                query=query,
-                search_depth="basic",
-                max_results=5,
-                include_answer=True,
-            )
-            parts = []
-            if response.get("answer"):
-                parts.append(f"Summary: {response['answer']}")
-            for result in response.get("results", [])[:3]:
-                parts.append(f"\n• {result.get('title', '')}: {result.get('content', '')[:200]}")
-                if result.get("url"):
-                    parts.append(f"  Source: {result['url']}")
-            return "\n".join(parts) if parts else "No results found."
+            # The Tavily client is synchronous: run it in a thread so a 2-6 s search never freezes the event loop (in the voice worker that
+            # loop carries the audio, so a blocking search stalled speech detection for the whole search).
+            return await asyncio.to_thread(_tavily_search, api_key, query)
         except Exception as e:
             print(f"[web_search] Tavily error: {e}")
 
     # Fallback: DuckDuckGo Instant Answers
     return await _duckduckgo_search(query)
+
+
+def _tavily_search(api_key: str, query: str) -> str:
+    from tavily import TavilyClient
+    from backend import source_rank
+    client = TavilyClient(api_key=api_key)
+    if source_rank.is_latest_query(query):
+        # "Latest version / release / current ...": official sources first, every result dated, newest dated wins (backend/source_rank.py).
+        results = list(client.search(query=query, search_depth="basic", max_results=8, include_answer=False).get("results", []))
+        official = source_rank.official_domain(query)
+        if official:
+            try:
+                seen = {r.get("url") for r in results}
+                results += [r for r in client.search(query=query, search_depth="basic", max_results=4, include_domains=[official]).get("results", [])
+                            if r.get("url") not in seen]
+            except Exception as exc:
+                print(f"[web_search] official-domain search failed ({type(exc).__name__})")
+        return source_rank.format_results(results, latest=True, limit=5)
+    response = client.search(
+        query=query,
+        search_depth="basic",
+        max_results=5,
+        include_answer=True,
+    )
+    parts = []
+    if response.get("answer"):
+        parts.append(f"Summary: {response['answer']}")
+    for result in response.get("results", [])[:3]:
+        parts.append(f"\n• {result.get('title', '')}: {result.get('content', '')[:200]}")
+        if result.get("url"):
+            parts.append(f"  Source: {result['url']}")
+    return "\n".join(parts) if parts else "No results found."
 
 
 async def _duckduckgo_search(query: str) -> str:

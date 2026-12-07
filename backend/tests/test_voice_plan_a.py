@@ -143,6 +143,36 @@ class ToolWrapperTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(honesty.claim_correction(FILLER_TEXT, tools_called=False), "")
 
 
+class WebSearchDoesNotBlockTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_slow_search_leaves_the_event_loop_free(self):
+        # Live finding: web_search called the synchronous Tavily client inside an async tool, freezing the voice worker's loop (audio, VAD,
+        # the 1.5 s filler timer) for the whole 2-6 s search. A ticker must keep running while the search is in progress.
+        import time
+        from backend.tools import search_tools
+
+        class SlowClient:
+            def __init__(self, api_key): pass
+            def search(self, **kw):
+                time.sleep(0.4)                       # blocking, like the real client
+                return {"results": [{"title": "t", "url": "https://x.example", "content": "c"}], "answer": "a"}
+
+        ticks = []
+
+        async def ticker():
+            while True:
+                ticks.append(time.monotonic())
+                await asyncio.sleep(0.02)
+
+        t = asyncio.create_task(ticker())
+        with patch.dict(os.environ, {"TAVILY_API_KEY": "k"}), patch("tavily.TavilyClient", SlowClient):
+            out = await search_tools.web_search.ainvoke({"query": "naira rate"})
+        t.cancel()
+        self.assertIn("Summary: a", out)
+        self.assertGreater(len(ticks), 10, "the event loop was blocked while the search ran")
+        gaps = [b - a for a, b in zip(ticks, ticks[1:])]
+        self.assertLess(max(gaps), 0.25)
+
+
 class ObserverTests(unittest.TestCase):
     def test_one_filler_per_turn_and_it_is_not_saved_to_the_conversation(self):
         from backend.livekit_agent import FILLER_TEXT, VoiceObserver
