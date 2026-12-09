@@ -124,6 +124,22 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(row["portfolio_version"], 129)
         self.assertEqual(db.rows["portfolio_sync_state"][0]["last_version"], 129)
 
+    async def test_a_portfolio_nested_under_a_wrapper_key_is_still_read(self):
+        wrapped = {"version": 129, "portfolio": {k: v for k, v in RAW.items() if k != "version"}}
+        result, embeds = await self.run_sync(Database(), raw=wrapped)
+        self.assertEqual(result["status"], "synced")
+        self.assertEqual(embeds, [7])
+
+    async def test_an_unreadable_shape_says_which_fields_it_saw_but_never_their_values(self):
+        db = Database()
+        result, _ = await self.run_sync(db, raw={"version": 5, "doc": "SECRET-TEXT-VALUE", "meta": {"a": 1}})
+        self.assertEqual(result["status"], "error")
+        self.assertIn("no chunks", result["error"])
+        self.assertIn("doc", result["error"])
+        self.assertIn("meta", result["error"])
+        self.assertNotIn("SECRET-TEXT-VALUE", result["error"])
+        self.assertNotIn("SECRET-TEXT-VALUE", db.rows["portfolio_sync_state"][0]["last_error"])
+
     async def test_the_same_version_does_nothing_and_does_not_re_embed(self):
         db = Database()
         await self.run_sync(db)

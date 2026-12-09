@@ -60,6 +60,29 @@ LIST_SECTIONS = (("experience", "experience"), ("projects", "project"), ("educat
                  ("awards", "award"), ("testimonials", "testimonial"))
 
 
+KNOWN_FIELDS = set(PROFILE_KEYS) | {f for f, _ in LIST_SECTIONS} | {"skills"}
+
+
+def locate(raw: dict) -> dict:
+    """The dict that actually holds the portfolio fields: the result itself, or the one object nested one level down (a wrapper such as
+    {"version": 3, "portfolio": {...}}). Falls back to the result itself, so a flat portfolio is unchanged."""
+    if KNOWN_FIELDS & raw.keys():
+        return raw
+    for value in raw.values():
+        if isinstance(value, dict) and KNOWN_FIELDS & value.keys():
+            return value
+    return raw
+
+
+def shape_hint(raw: dict) -> str:
+    """Field NAMES only (never values) of the result and of any object nested one level down, to say why nothing could be read."""
+    parts = []
+    for key, value in list(raw.items())[:12]:
+        inner = f"{{{','.join(str(k)[:20] for k in list(value)[:8])}}}" if isinstance(value, dict) else type(value).__name__
+        parts.append(f"{str(key)[:20]}:{inner}")
+    return "; ".join(parts)[:180]
+
+
 def build_chunks(content: dict, version: int) -> list[dict]:
     """[{chunk_id, section, text}] with a header naming the section and version. Order is stable; ids are stable across versions."""
     chunks: list[dict] = []

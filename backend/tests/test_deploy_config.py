@@ -15,7 +15,19 @@ class DeployConfigTests(unittest.TestCase):
         self.assertEqual(config["framework"], "fastapi")
         self.assertEqual(config["regions"], ["lhr1"])
         # Git deploys of the API: only main builds. Exit 0 = skip, so the command must be true for every OTHER branch.
-        self.assertEqual(config["ignoreCommand"], '[ "$VERCEL_GIT_COMMIT_REF" != "main" ]')   # next to Supabase (eu-west-2): each database call is about 100 ms cheaper than from iad1
+        # ...and a main push builds only when API files changed (exit 0 = skip). git diff errors (shallow clone) exit non-zero, so they build.
+        cmd = config["ignoreCommand"]
+        self.assertTrue(cmd.startswith('[ "$VERCEL_GIT_COMMIT_REF" != "main" ] || git diff --quiet '))
+        for path in ("backend", "app.py", "requirements.txt", "vercel.json"):
+            self.assertIn(path, cmd.split(" -- ")[1].split())
+        self.assertNotIn("frontend", cmd)
+
+    def test_frontend_builds_only_when_its_own_folder_changed(self):
+        raw = open(os.path.join(ROOT, "frontend", "vercel.json"), "rb").read()
+        self.assertFalse(raw.startswith(b"\xef\xbb\xbf"))
+        config = json.loads(raw.decode("utf-8"))
+        self.assertEqual(config["framework"], "nextjs")
+        self.assertTrue(config["ignoreCommand"].endswith(" -- ."))        # Vercel runs it in frontend/, so "." is this project's folder
 
 
 if __name__ == "__main__":

@@ -38,9 +38,9 @@ async def sync(user_id: str, force: bool = False, fetch=None, embed=None, db=Non
             return {"status": "unchanged", "version": version}
         clean = sanitize.strip_pii(raw)
         digest = chunking.content_hash(json.dumps(clean, sort_keys=True, ensure_ascii=False))
-        built = chunking.build_chunks(clean, version)
+        built = chunking.build_chunks(chunking.locate(clean), version)
         if not built:
-            raise PortfolioError("the portfolio produced no chunks")
+            raise PortfolioError(f"the portfolio produced no chunks (fields: {chunking.shape_hint(clean)})")
         vectors = await embed([c["text"] for c in built])
         rows = [{"chunk_id": c["chunk_id"], "section": c["section"], "content": c["text"], "content_hash": chunking.content_hash(c["text"]),
                  "embedding": v} for c, v in zip(built, vectors)]

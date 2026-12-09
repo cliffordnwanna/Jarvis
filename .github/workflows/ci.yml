@@ -1,10 +1,9 @@
 ﻿name: CI
 
-# Runs on every push and pull request. Nothing here deploys. Merge to main only when green.
-# The frozen memory eval is NOT run here (it costs money and needs production secrets): run it by hand before merging any prompt, tool or retrieval change.
+# Manual only for now (credits): run it from the Actions tab. Until it is automatic again, the full backend and frontend suites are run locally before every push.
+# Nothing here deploys. The frozen memory eval is NOT run here (it costs money and needs production secrets): run it by hand before merging any prompt, tool or retrieval change.
 on:
-  push:
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
