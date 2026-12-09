@@ -64,8 +64,13 @@ KNOWN_FIELDS = set(PROFILE_KEYS) | {f for f, _ in LIST_SECTIONS} | {"skills"}
 
 
 def locate(raw: dict) -> dict:
-    """The dict that actually holds the portfolio fields: the result itself, or the one object nested one level down (a wrapper such as
-    {"version": 3, "portfolio": {...}}). Falls back to the result itself, so a flat portfolio is unchanged."""
+    """The dict that actually holds the portfolio fields. The real `portfolio_get` result (read from the live MCP, 2026-12-09) is
+    {version, template, published, live_url, display_limits, display_report, text_usage, contact_details_included, content: {about, experience,
+    projects, skills, education, ...}}: the text is under "content", and the other top-level fields are metadata that must never become chunks.
+    Otherwise: the result itself if flat, or the one object nested one level down. Falls back to the result itself."""
+    content = raw.get("content")
+    if isinstance(content, dict) and content:
+        return content
     if KNOWN_FIELDS & raw.keys():
         return raw
     for value in raw.values():

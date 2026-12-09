@@ -328,4 +328,26 @@ async def drive_read(user_id: Annotated[str, InjectedState("user_id")], file_id:
     return evidence("DRIVE", head + (text or "(no readable text)"))
 
 
-GOOGLE_TOOLS = [gmail_search, gmail_read, gmail_compose_link, calendar_list, calendar_create_event, calendar_update_event, drive_search, drive_read]
+@tool
+async def connected_account(user_id: Annotated[str, InjectedState("user_id")]) -> str:
+    """
+    The owner's own email address: the Google account connected to JARVIS (Gmail, Calendar, Drive).
+
+    CALL THIS for: "what's my email", "what's my email address", "which Google account is connected", "what email do I use".
+    Never answer those from memory or say it isn't recorded before calling this.
+    """
+    from backend.connections import store
+    try:
+        rows = await asyncio.to_thread(store.list_for_user, user_id)
+    except Exception:
+        return "I could not read the connected accounts right now. Say so; do not guess."
+    labels = {"google_gmail": "Gmail", "google_calendar": "Calendar", "google_drive": "Drive"}
+    connected = [r for r in rows if r.get("provider") in labels and r.get("account_email") and r.get("status") == "connected"]
+    if not connected:
+        return "No Google account is connected. Tell the owner to connect Gmail, Calendar or Drive in Settings; their address is not stored anywhere else."
+    emails = sorted({r["account_email"] for r in connected})
+    services = ", ".join(sorted(labels[r["provider"]] for r in connected))
+    return f"The connected Google account is {', '.join(emails)} ({services})."
+
+
+GOOGLE_TOOLS = [connected_account, gmail_search, gmail_read, gmail_compose_link, calendar_list, calendar_create_event, calendar_update_event, drive_search, drive_read]

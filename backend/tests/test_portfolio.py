@@ -124,6 +124,31 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(row["portfolio_version"], 129)
         self.assertEqual(db.rows["portfolio_sync_state"][0]["last_version"], 129)
 
+    async def test_the_real_portfolio_get_shape_is_read_from_content_and_metadata_is_never_chunked(self):
+        # Field names read from the live LivePortfolio MCP (2026-12-09); the values here are invented.
+        real = {
+            "version": 7, "template": "classic", "published": True, "live_url": "https://example.test/p/someone",
+            "display_limits": {"experience_bullets": 4, "projects": 6}, "display_report": {"hidden": ["METADATA-REPORT-MARK"]},
+            "text_usage": {"characters": 1234, "METADATA-USAGE-MARK": 1}, "contact_details_included": False,
+            "content": {
+                "about": "AI engineer who builds assistants.",
+                "experience": [{"company": "Example Bank", "role": "AI/ML Engineer", "period": "Mar 2025 – Present", "bullets": ["Shipped a risk model"]}],
+                "projects": [{"title": "Data Sense", "problem": "Slow reports", "solution": "A query layer", "outcome": "Faster", "stack": ["Python"]}],
+                "skills": {"Languages": ["Python"]}, "education": [{"school": "State University", "degree": "BSc"}],
+            },
+        }
+        db = Database()
+        result, _ = await self.run_sync(db, raw=real)
+        self.assertEqual(result["status"], "synced")
+        self.assertEqual(result["version"], 7)
+        text = "\n".join(r["content"] for r in db.rows["portfolio_chunks"])
+        self.assertIn("Example Bank", text)
+        self.assertIn("AI/ML Engineer", text)
+        self.assertIn("Mar 2025", text)
+        for metadata in ("METADATA-REPORT-MARK", "METADATA-USAGE-MARK", "display_limits", "text_usage", "template", "contact_details_included"):
+            self.assertNotIn(metadata, text)
+        self.assertEqual({r["section"] for r in db.rows["portfolio_chunks"]}, {"profile", "experience", "project", "skills", "education"})
+
     async def test_a_portfolio_nested_under_a_wrapper_key_is_still_read(self):
         wrapped = {"version": 129, "portfolio": {k: v for k, v in RAW.items() if k != "version"}}
         result, embeds = await self.run_sync(Database(), raw=wrapped)

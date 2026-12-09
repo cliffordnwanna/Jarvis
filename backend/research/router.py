@@ -25,6 +25,8 @@ _CHAT = re.compile(
     r"do you remember|what do you know|what did i|did i (?:tell|say|mention)|tell me about my|my (?:wife|husband|partner|girlfriend|boyfriend|mum|mom|dad|"
     r"brother|sister|friend|friends|boss|manager|team|goal|goals|plan|plans|day|week|morning|evening|memory|memories|nudges?|contacts?|people)|"
     r"add (?:a )?(?:person|contact|goal|note|event)|"
+    # Connected sources (Gmail, Drive, the portfolio) are the owner's own data: a tool answers, never the web ("latest" must not send them to Deep).
+    r"e-?mails?|inbox|gmail|google drive|my drive|drive for|portfolio|c\.?v\.?|r[eé]sum[eé]|where (?:do|did) i work|"
     r"directions?|route|how long (?:will|does) it take to (?:get|drive|walk)|traffic|leave by|depart|"
     r"convert|exchange rate|how much is \d|calculate|what is \d|\d+\s*[-+*/x×÷%]\s*\d+|"
     r"weather|forecast|what time|what day|what(?:'s| is) the (?:date|time)|good (?:morning|evening|night)|thanks?|thank you)\b",
@@ -34,7 +36,7 @@ _CHAT = re.compile(
 # Research phrases: the user is asking to look things up in the outside world.
 _DEEP = re.compile(
     r"\b(research|look (?:it |this |that )?up|look up|find out|search (?:for|the web|online)|search up|google|"
-    r"compare|comparison|versus|vs\.?|pros and cons|latest|most recent|newest|current (?:price|rate|salary|state|version|law|rules?)|up[- ]to[- ]date|"
+    r"compare|comparison|versus|vs\.?|pros and cons|current (?:price|rate|salary|state|version|law|rules?)|up[- ]to[- ]date|"
     r"news (?:about|on)|what(?:'s| is) happening|sources?|with (?:links|citations|references)|cite|evidence|according to|"
     r"salary (?:range|for)|how much (?:does|do|is|are) .{3,60}(?:earn|cost|pay|charge)|requirements? (?:for|to)|eligib|visa|subclass|"
     r"market (?:size|share)|statistics|statistic|study|studies|review of|reviews of|best .{3,40} (?:in|for|of) 20\d\d)\b",
@@ -45,6 +47,9 @@ _DEEP = re.compile(
 _FACTUAL = re.compile(r"^\s*(?:in (?:what|which)|what|who|when|where|which|how (?:many|much|old|tall|big|long)|is|are|was|were|did|does|do)\b", re.I)
 _ACTION_START = re.compile(r"^\s*(?:call|text|message|email|whatsapp|ring|phone)\b", re.I)
 _PERSONAL = re.compile(r"\b(?:i|me|my|mine|we|our|you|your)\b", re.I)
+# Weak research words: "the latest news" is research, "my latest invoice" is the owner's own world.
+_SOFT_DEEP = re.compile(r"\b(?:latest|most recent|newest)\b", re.I)
+_OWN = re.compile(r"\b(?:i|me|my|mine)\b|\b(?:i'm|i've|i'd)\b", re.I)
 
 NANO_SYSTEM = (
     "Decide if a chat message needs a researched, cited web answer. Reply JSON {\"route\": \"deep\"|\"chat\"}. "
@@ -78,6 +83,8 @@ def classify(text: str) -> tuple[str, str]:
         return "chat", "own world, memory or tool"
     if _DEEP.search(t):
         return "deep", "research phrase"
+    if _SOFT_DEEP.search(t):
+        return ("chat", "own data, not research") if _OWN.search(t) else ("deep", "research phrase")
     if len(t) >= 25 and _FACTUAL.match(t) and not _PERSONAL.search(t):
         return "ambiguous", "outside factual question"
     return "chat", "default"

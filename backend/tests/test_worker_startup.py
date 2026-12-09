@@ -101,7 +101,7 @@ class WorkerStartupTests(unittest.TestCase):
         result = self.run_probe({"JARVIS_PORTFOLIO": "1", "GOOGLE_CLIENT_ID": "cid", "GOOGLE_CLIENT_SECRET": "csecret", "PORTFOLIO_TOKEN_KEY": "k" * 40})
         self.assertEqual(result.returncode, 0, result.stderr[-3000:])
         report = json.loads(result.stdout.strip().splitlines()[-1])
-        self.assertEqual(report["tools"] - bare["tools"], 6, "portfolio_read + the five Google read tools should be added in voice")
+        self.assertEqual(report["tools"] - bare["tools"], 7, "portfolio_read + the six Google read tools (incl. connected_account) should be added in voice")
         self.assertEqual(report["missing_requirements"], [], "imported by the connector tools but not in backend/requirements.txt")
 
     def test_optional_features_are_off_without_their_configuration(self):
