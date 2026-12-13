@@ -379,10 +379,21 @@ async def entrypoint(ctx: JobContext):
         observer.session = session
         # record=False: LiveKit stores none of this session's audio, transcript, traces or logs. Voice now reads email, Drive and the portfolio, and
         # our own numbers-only record (voice_events) is what we use to measure it.
-        await session.start(room=ctx.room, agent=agent, record=False)
+        # Inbound noise filter: off unless VOICE_NOISE_MODE is set (backend/voice/noise.py); the app's solo/shared choice rides in the signed metadata.
+        from backend.voice import noise
+        try:
+            noise_hint = (json.loads(participant.metadata or "{}") or {}).get("noise")
+        except (TypeError, ValueError, AttributeError):
+            noise_hint = None
+        noise_opts, noise_mode = noise.room_options(noise_hint if isinstance(noise_hint, str) else None)
+        if noise_opts is None:
+            await session.start(room=ctx.room, agent=agent, record=False)
+        else:
+            await session.start(room=ctx.room, agent=agent, record=False, room_options=noise_opts)
         phase("session started")
         asyncio.create_task(turn_log.write(turn_log.BOOT_EVENT, user_id, ctx.room.name,
-                                           {"phases_s": dict(phases), "tools": len(tool_names), "fallback_model": gemini_on()}))
+                                           {"phases_s": dict(phases), "tools": len(tool_names), "fallback_model": gemini_on(),
+                                            "noise": noise_mode}))
         logger.info("[livekit] Session started; agent is listening")
 
         # ---- Idle auto-disconnect (backend/voice/idle.py) ----

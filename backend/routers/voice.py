@@ -61,6 +61,7 @@ async def livekit_webhook(request: Request, authorization: Optional[str] = Heade
 @router.get("/token")
 async def get_livekit_token(
     conversation_id: UUID | None = None,
+    noise: Literal["solo", "shared"] | None = None,
     user_id: str = Depends(get_current_user),
 ):
     """
@@ -104,6 +105,8 @@ async def get_livekit_token(
         .with_metadata(json.dumps({
             "user_id": user_id,
             "conversation_id": resolved_conversation_id,
+            # solo/shared noise preference for this session only; ignored by the worker unless VOICE_NOISE_MODE is on (backend/voice/noise.py)
+            **({"noise": noise} if noise else {}),
         }))
         .with_grants(VideoGrants(
             room_join=True,

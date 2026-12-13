@@ -33,6 +33,8 @@ livekit-agents==1.8.5
 livekit-plugins-openai==1.8.5
 livekit-plugins-silero==1.8.5
 livekit-plugins-deepgram==1.8.5
+# Inbound noise filter (backend/voice/noise.py). Imported only when VOICE_NOISE_MODE is nc or isolation; off by default.
+livekit-plugins-noise-cancellation==0.3.3
 # LivePortfolio MCP client (backend/portfolio). mcp 1.12.x keeps starlette 0.38 (FastAPI 0.115 pins it below 0.39); sse-starlette 3 would force starlette >= 0.49.
 mcp==1.12.4
 sse-starlette<3
