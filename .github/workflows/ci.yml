@@ -1,8 +1,12 @@
 ﻿name: CI
 
-# Manual only for now (credits): run it from the Actions tab. Until it is automatic again, the full backend and frontend suites are run locally before every push.
+# Runs on every push and pull request to main (standard GitHub-hosted runners are free for this public repo), and by hand from the Actions tab.
 # Nothing here deploys. The frozen memory eval is NOT run here (it costs money and needs production secrets): run it by hand before merging any prompt, tool or retrieval change.
 on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
