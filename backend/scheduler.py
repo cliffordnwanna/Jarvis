@@ -2,6 +2,7 @@ from backend.models import CHAT_MODEL, out_limit
 import logging
 from datetime import datetime, timezone, timedelta
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from backend import notify
 from backend.db.postgres import get_supabase
 from backend.ownership import attach_owned_people, written_row
 
@@ -33,9 +34,13 @@ async def check_due_events():
                 context = event.get("context") or {}
                 user_id = event.get("user_id")
 
+                kind = "owner_reminder"
+                subject_key = notify.reminder_key(event["id"], event.get("scheduled_at"))
                 if event_type == "birthday":
                     message = f"🎂 It's {person_name}'s birthday today! {context.get('message_suggestion', 'Send them a message.')}"
                     priority = "high"
+                    # Same subject as the daily birthday paths, so the three cannot stack on one day.
+                    kind, subject_key = "relationship_birthday", f"person:{event.get('person_id')}"
                 elif event_type == "follow_up":
                     message = f"Follow-up: {title}. {context.get('reason', '')}"
                     priority = "medium"
@@ -49,14 +54,10 @@ async def check_due_events():
                     message = f"⏰ Reminder: {title}"
                     priority = "medium"
 
-                written_row(db.table("nudge_history").insert({
-                    "user_id": user_id,
-                    "nudge_type": f"relationship_{event_type}",
-                    "person_id": event.get("person_id"),
-                    "message": message,
-                    "priority": priority,
-                    "delivered_at": now.isoformat(),
-                }).execute())
+                result = notify.notify(user_id, kind, subject_key, message, priority, nudge_type=f"relationship_{event_type}",
+                                       person_id=event.get("person_id"), db=db, now=now)
+                if result.status == "failed":
+                    raise RuntimeError("nudge not written")
 
                 written_row(db.table("relationship_events")\
                     .update({"nudge_sent": True})\
@@ -100,17 +101,6 @@ async def check_birthdays():
                 if days_until not in [0, 2, 7]:
                     continue
 
-                existing = db.table("nudge_history")\
-                    .select("id")\
-                    .eq("user_id", person["user_id"])\
-                    .eq("person_id", person["id"])\
-                    .eq("nudge_type", "relationship_birthday")\
-                    .gte("delivered_at", now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat())\
-                    .execute()
-
-                if existing.data:
-                    continue
-
                 if days_until == 0:
                     message = f"🎂 Today is {person['name']}'s birthday! Send them a message."
                     priority = "high"
@@ -121,16 +111,11 @@ async def check_birthdays():
                     message = f"🎂 {person['name']}'s birthday is in 7 days."
                     priority = "low"
 
-                written_row(db.table("nudge_history").insert({
-                    "user_id": person["user_id"],
-                    "nudge_type": "relationship_birthday",
-                    "person_id": person["id"],
-                    "message": message,
-                    "priority": priority,
-                    "delivered_at": now.isoformat(),
-                }).execute())
-
-                logger.info(f"[scheduler] Birthday nudge: {person['name']} in {days_until} days")
+                # One birthday nudge per person per local day, whichever path writes first (nudge_engine writes the same subject).
+                result = notify.notify(person["user_id"], "relationship_birthday", f"person:{person['id']}", message, priority,
+                                       person_id=person["id"], db=db, now=now)
+                if result.status == "created":
+                    logger.info(f"[scheduler] Birthday nudge: {person['name']} in {days_until} days")
 
             except Exception as e:
                 logger.error(f"[scheduler] Birthday error for {person.get('name')}: {e}")

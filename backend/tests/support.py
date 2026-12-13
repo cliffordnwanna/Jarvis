@@ -92,6 +92,13 @@ class Query:
     def gte(self, key, value): self.filters.append(lambda row: str(row.get(key) or "") >= str(value)); return self
     def neq(self, key, value): self.filters.append(lambda row: row.get(key) != value); return self
     def is_(self, key, value): self.filters.append(lambda row: row.get(key) is None); return self
+    def lt(self, key, value): self.filters.append(lambda row: row.get(key) is not None and str(row.get(key)) < str(value)); return self
+    def lte(self, key, value): self.filters.append(lambda row: row.get(key) is not None and str(row.get(key)) <= str(value)); return self
+    def in_(self, key, values): self.filters.append(lambda row: row.get(key) in list(values)); return self
+
+    @property
+    def not_(self): return _Negated(self)
+
     def order(self, *args, **kwargs): return self
     def limit(self, count): self.maximum = count; return self
     def maybe_single(self): self.one = True; return self
@@ -120,6 +127,12 @@ class Query:
         if self.maximum is not None:
             selected = selected[:self.maximum]
         return SimpleNamespace(data=copy.deepcopy((selected[0] if selected else None) if self.one else selected))
+
+
+class _Negated:
+    """query.not_.is_(key, "null") = key IS NOT NULL (the only negation the code uses)."""
+    def __init__(self, query): self.query = query
+    def is_(self, key, value): self.query.filters.append(lambda row: row.get(key) is not None); return self.query
 
 
 class Database:

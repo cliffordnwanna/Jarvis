@@ -1,4 +1,5 @@
 from datetime import datetime, timezone, timedelta
+from backend import notify
 from backend.db.postgres import get_supabase
 from backend.ownership import written_row
 import logging
@@ -78,9 +79,17 @@ async def evaluate_nudges(world_state: dict, user_id: str) -> list[dict]:
     except Exception:
         pass
 
-    # Deduplicate: skip nudges already sent in the last 24h with the same type+message
+    # Birthdays go through notify() with subject person:<id>, the same subject scheduler.check_birthdays uses, so the two paths write one
+    # nudge per person per local day (their wording differs, which is why the message-based check below never caught the double).
+    # Weather and goal nudges keep the 24h same-message check.
     inserted = []
     for nudge in nudges:
+        if nudge["nudge_type"] == "relationship_birthday":
+            result = notify.notify(user_id, "relationship_birthday", f"person:{nudge['person_id']}", nudge["message"], nudge["priority"],
+                                   person_id=nudge["person_id"], db=db, now=now)
+            if result.status == "created":
+                inserted.append(nudge)
+            continue
         try:
             recent = db.table("nudge_history") \
                 .select("id") \

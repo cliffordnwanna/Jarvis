@@ -248,15 +248,16 @@ class Phase1Tests(unittest.IsolatedAsyncioTestCase):
         db = Mock()
         query = Mock()
         db.table.return_value = query
-        for method in ("select", "eq", "is_", "lte", "insert", "upsert"):
+        for method in ("select", "eq", "is_", "lte", "gte", "lt", "maybe_single", "insert", "upsert"):
             getattr(query, method).return_value = query
         query.execute.return_value = SimpleNamespace(data=[])
         with patch.object(cache, "get_supabase", return_value=db), self.assertRaises(HTTPException):
             await cache.cache_set(A, {"synthetic": True})
 
+        # due events, the owner's time zone, today's nudges (none), then the insert that the database does not confirm
         query.execute.side_effect = [SimpleNamespace(data=[{
             "id": CONVERSATION, "user_id": A, "person_id": None, "title": "synthetic", "event_type": "reminder",
-        }]), SimpleNamespace(data=[])]
+        }]), SimpleNamespace(data={"timezone": "Africa/Lagos"}), SimpleNamespace(data=[]), SimpleNamespace(data=[])]
         with patch.object(scheduler, "get_supabase", return_value=db), self.assertLogs("backend.scheduler", level="ERROR"):
             await scheduler.check_due_events()
         query.update.assert_not_called()

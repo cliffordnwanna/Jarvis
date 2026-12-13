@@ -14,7 +14,7 @@ def db_with(people):
 
     def table(name):
         q = Mock()
-        for method in ("select", "eq", "is_", "in_", "gte", "limit"):
+        for method in ("select", "eq", "is_", "in_", "gte", "lt", "limit", "maybe_single"):   # birthdays now go through notify()
             getattr(q, method).return_value = q
         q.not_ = q
         if name == "people":
