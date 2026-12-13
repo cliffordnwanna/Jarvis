@@ -1,4 +1,4 @@
--- DRAFT, NOT APPLIED. Needs explicit approval and a verified backup first (CLAUDE.md: Database safety).
+-- APPLIED to the live database on 2026-12-03 (the earliest row is 2026-12-03 15:55 UTC, the day the file was added).
 -- Durable voice-session record: app reports and LiveKit webhooks. No transcripts, tokens or room metadata. Written by the backend only
 -- (service role bypasses RLS); anon and authenticated get nothing.
 

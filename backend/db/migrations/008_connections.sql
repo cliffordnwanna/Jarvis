@@ -1,4 +1,5 @@
--- Generic Connections layer (Gmail, Calendar, Drive first). DRAFT: NOT APPLIED. Needs the owner's approval and a verified backup first.
+-- Generic Connections layer (Gmail, Calendar, Drive first). APPLIED to the live database between 2026-12-03 (file added) and 2026-12-09
+-- (rows in use); the exact apply date was not recorded.
 -- NEW table only; nothing existing is altered or deleted. The one secret is the OAuth refresh token, encrypted by the API with a key derived
 -- from PORTFOLIO_TOKEN_KEY (HKDF, one context per provider) before it is stored: the database never holds it in the clear.
 -- The LivePortfolio connection keeps its own table (portfolio_oauth, 0 rows when this was written): it uses dynamic client registration and

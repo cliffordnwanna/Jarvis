@@ -56,6 +56,17 @@ is the prompt cut paid once per model call: questions with no tool call (1 call)
 (uncached rose from 4,639 to 5,243), so the real bill may not fall; check the OpenAI usage page. Latency did not improve (generation-bound).
 POST-FREEZE LATENCY TARGET (new, from this run): context under 0.5 s with the page open, under 1 s after idle; whole text answer median under 3 s.
 
+## Runs after the tool and voice work (post-freeze, December 2026)
+One full 40-question pass each, against the deployed API, cap $0.60. Results files are kept outside the repo with the dataset.
+| Run | Date | Deployed commit | Visible | Abstention | Legacy-only | Mean input tokens | Median latency |
+|---|---|---|---|---|---|---|---|
+| wip87 | 2026-12-07 | `b712de2` (timers converted by code) | 25/25 | 10/10 | 3/5 + 2 honest abstain | 9,731 | 2,925 ms |
+| wip88 | 2026-12-09 | `1c80d1e` (time_math units, reconnect message) | 25/25 | 10/10 | 3/5 + 2 honest abstain | 8,880 | 2,895 ms |
+| wip90 | 2026-12-09 | `1432cdf` (= `89c7f6e` code: own-data questions stay in chat, connected_account tool, "never say not recorded when a tool can answer") | 25/25 | 10/10 | 3/5 + 2 honest abstain | 9,312 | 2,895 ms |
+No regressions; 0 confident-wrong answers. The two honest abstentions are the same legacy questions held back since Run 5.
+Not covered by these runs: the /agent Deep-research router (the eval endpoint skips it; WIP 90 changed it, covered by offline tests only),
+the voice prompt and voice tools, and the tool-task eval after WIP 88 (last run 12/12 at WIP 88).
+
 ## Cost control (added after Run 3)
 Measured over all 15 result files (465 answers): 6.12M input tokens (4.05M cached), 27.9k output tokens, about $2 in total,
 roughly $0.17 per full 40-question pass at the published gpt-5.4-mini rates. `eval/run_eval.py` now has `--ids`, `--legacy`,
