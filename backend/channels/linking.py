@@ -1,0 +1,159 @@
+"""Linking an owner to a messaging address with a one-time code (docs/PROACTIVE_PLAN.md, Stage 1). Messenger-neutral: the channel passes its
+own link table.
+
+  issue_code   Settings asks for a code: 8 characters from a 32-letter alphabet (40 bits), valid 10 minutes, one per owner (a new code
+               replaces the old). Only a SHA-256 hash is stored. Rate-limited per owner and per IP.
+  handle_inbound
+               an address that is already linked -> "message" (Stage 2 answers it); an unlinked address that sends a valid code (with or
+               without "/start ") -> linked, code cleared (single use), one confirmation sent; anything else -> "ignored", no reply, no write.
+               Code attempts are rate-limited per address and overall (in process), and 5 wrong codes void the pending code (in the
+               database, so it holds across instances). Codes are compared with hmac.compare_digest.
+
+Limits are in-process (like backend/middleware/rate_limit.py), so on Vercel they hold per instance only; the 40-bit code and the 10-minute
+expiry are what make guessing hopeless, the limits are a second fence.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import re
+import secrets
+from collections import defaultdict, deque
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+
+from backend.channels.base import Inbound
+
+ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"     # no I, O, 0, 1
+CODE_LENGTH = 8
+CODE_TTL = timedelta(minutes=10)
+WINDOW = timedelta(minutes=10)
+ISSUE_PER_USER = 5
+ISSUE_PER_IP = 10
+REDEEM_PER_CHAT = 5
+REDEEM_OVERALL = 50
+MAX_CODE_ATTEMPTS = 5          # wrong codes per issued code; enforced by a CHECK in migration 010 (telegram_links.code_attempts)
+LINKED_TEXT = "Linked. JARVIS will message you here. Unlink any time in Settings."
+
+_CODE = re.compile(r"^(?:/start\s+)?([A-Za-z0-9]{%d})$" % CODE_LENGTH)
+
+
+class RateLimited(Exception):
+    pass
+
+
+@dataclass
+class Limits:
+    """Sliding-window counters. One shared instance per process; tests make their own."""
+    hits: dict = field(default_factory=lambda: defaultdict(deque))
+
+    def _count(self, key: str, now: datetime) -> int:
+        q = self.hits[key]
+        while q and q[0] <= now - WINDOW:
+            q.popleft()
+        return len(q)
+
+    def allow(self, checks: list[tuple[str, int]], now: datetime) -> bool:
+        if any(self._count(key, now) >= limit for key, limit in checks):
+            return False
+        for key, _ in checks:
+            self.hits[key].append(now)
+        return True
+
+
+LIMITS = Limits()
+
+
+@dataclass(frozen=True)
+class InboundResult:
+    outcome: str                    # ignored | linked | message
+    user_id: str | None = None
+    inbound: Inbound | None = None
+
+
+def _hash(code: str) -> str:
+    return hashlib.sha256(code.strip().upper().encode()).hexdigest()
+
+
+def _now(now):
+    return now or datetime.now(timezone.utc)
+
+
+def issue_code(user_id: str, ip: str, *, db, table: str, now: datetime | None = None, limits: Limits | None = None) -> str:
+    now, limits = _now(now), limits or LIMITS
+    if not limits.allow([(f"issue:user:{user_id}", ISSUE_PER_USER), (f"issue:ip:{ip}", ISSUE_PER_IP)], now):
+        raise RateLimited()
+    code = "".join(secrets.choice(ALPHABET) for _ in range(CODE_LENGTH))
+    pending = {"code_hash": _hash(code), "code_expires_at": (now + CODE_TTL).isoformat(), "code_attempts": 0, "updated_at": now.isoformat()}
+    existing = db.table(table).select("user_id").eq("user_id", user_id).execute().data
+    if existing:
+        db.table(table).update(pending).eq("user_id", user_id).execute()
+    else:
+        db.table(table).insert({"user_id": user_id, "chat_id": None, "linked_at": None, **pending}).execute()
+    return code
+
+
+def _redeem(code: str, *, db, table: str, now: datetime) -> str | None:
+    """The owner whose pending, unexpired code matches; the code is cleared (single use). None otherwise."""
+    supplied = _hash(code)
+    rows = db.table(table).select("user_id, code_hash, code_expires_at, code_attempts").not_.is_("code_hash", "null").execute().data or []
+    match = None
+    for row in rows:                                  # compare every pending hash, matched or not, so timing says nothing
+        if hmac.compare_digest(str(row.get("code_hash") or ""), supplied) and match is None:
+            match = row
+    if match is None:
+        _count_wrong_attempt(rows, db=db, table=table, now=now)
+        return None
+    if int(match.get("code_attempts") or 0) >= MAX_CODE_ATTEMPTS:
+        return None
+    try:
+        expires = datetime.fromisoformat(str(match["code_expires_at"]).replace("Z", "+00:00"))
+    except (KeyError, ValueError):
+        return None
+    db.table(table).update({"code_hash": None, "code_expires_at": None, "updated_at": now.isoformat()}).eq("user_id", match["user_id"]).execute()
+    return match["user_id"] if now < expires else None
+
+
+def _count_wrong_attempt(rows: list[dict], *, db, table: str, now: datetime) -> None:
+    """A wrong code counts against every pending code (one owner in practice: a wrong code cannot say whose it was). The database caps
+    code_attempts at 5 and refuses a pending code at 5, so the fifth wrong attempt voids the code on every instance, not just this one."""
+    for row in rows:
+        attempts = min(int(row.get("code_attempts") or 0) + 1, MAX_CODE_ATTEMPTS)
+        change = {"code_attempts": attempts, "updated_at": now.isoformat()}
+        if attempts >= MAX_CODE_ATTEMPTS:
+            change.update({"code_hash": None, "code_expires_at": None})
+        db.table(table).update(change).eq("user_id", row["user_id"]).execute()
+
+
+def store_link(user_id: str, address: str, *, db, table: str, now: datetime | None = None) -> None:
+    now = _now(now)
+    db.table(table).update({"chat_id": str(address), "linked_at": now.isoformat(), "updated_at": now.isoformat()}).eq("user_id", user_id).execute()
+
+
+def linked_user(address: str, *, db, table: str) -> str | None:
+    rows = db.table(table).select("user_id").eq("chat_id", str(address)).limit(1).execute().data or []
+    return rows[0]["user_id"] if rows else None
+
+
+def unlink(user_id: str, *, db, table: str) -> None:
+    db.table(table).update({"chat_id": None, "linked_at": None, "code_hash": None, "code_expires_at": None}).eq("user_id", user_id).execute()
+
+
+async def handle_inbound(channel, payload: dict, *, db, now: datetime | None = None, limits: Limits | None = None) -> InboundResult:
+    now, limits = _now(now), limits or LIMITS
+    inbound = channel.receive(payload)
+    if inbound is None:
+        return InboundResult("ignored")
+    owner = linked_user(inbound.address, db=db, table=channel.link_table)
+    if owner:
+        return InboundResult("message", owner, inbound)
+    found = _CODE.match(inbound.text.strip())
+    if not found:
+        return InboundResult("ignored")
+    if not limits.allow([(f"redeem:chat:{inbound.address}", REDEEM_PER_CHAT), ("redeem:all", REDEEM_OVERALL)], now):
+        return InboundResult("ignored")
+    owner = _redeem(found.group(1), db=db, table=channel.link_table, now=now)
+    if not owner:
+        return InboundResult("ignored")
+    await channel.link_user(owner, inbound.address, db=db, now=now)
+    return InboundResult("linked", owner, inbound)

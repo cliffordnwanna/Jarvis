@@ -1,0 +1,26 @@
+"""In-memory channel for tests: records what would have been sent, parses a minimal inbound shape."""
+from __future__ import annotations
+
+from backend.channels.base import Channel, Inbound, SendResult
+
+
+class FakeChannel(Channel):
+    name = "fake"
+    link_table = "telegram_links"     # the only link table that exists; the fake shares its shape
+
+    def __init__(self, fail_with: str | None = None):
+        self.sent: list[tuple[str, str]] = []
+        self.fail_with = fail_with
+
+    async def send(self, address: str, text: str) -> SendResult:
+        if self.fail_with:
+            return SendResult(False, self.fail_with)
+        self.sent.append((address, text))
+        return SendResult(True)
+
+    def receive(self, payload: dict) -> Inbound | None:
+        message = payload.get("message") or {}
+        chat = message.get("chat") or {}
+        if chat.get("type") != "private" or not isinstance(message.get("text"), str) or "id" not in chat:
+            return None
+        return Inbound(int(payload.get("update_id", 0)), str(chat["id"]), message["text"])

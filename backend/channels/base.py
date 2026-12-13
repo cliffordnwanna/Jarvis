@@ -1,0 +1,40 @@
+"""The messaging-channel interface. Nothing here knows which messenger is behind it; each implementation lives in its own module.
+
+  send(address, text)       -> SendResult       never raises; a failure carries a short error code, never the message text
+  receive(payload)          -> Inbound | None   parse one raw inbound update; None for anything that is not a plain private text message
+  link_user(user_id, address)                   remember which address belongs to the owner and confirm on that address
+"""
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from datetime import datetime
+
+
+@dataclass(frozen=True)
+class SendResult:
+    ok: bool
+    error_code: str | None = None
+
+
+@dataclass(frozen=True)
+class Inbound:
+    update_id: int
+    address: str
+    text: str
+
+
+class Channel(ABC):
+    name: str = ""
+    link_table: str = ""        # where this channel's owner links (and pending link codes) are stored
+
+    @abstractmethod
+    async def send(self, address: str, text: str) -> SendResult: ...
+
+    @abstractmethod
+    def receive(self, payload: dict) -> Inbound | None: ...
+
+    async def link_user(self, user_id: str, address: str, *, db, now: datetime | None = None) -> None:
+        from backend.channels import linking
+        linking.store_link(user_id, address, db=db, table=self.link_table, now=now)
+        await self.send(address, linking.LINKED_TEXT)
