@@ -148,6 +148,23 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(store.get(A, "google_gmail", self.db)["status"], "needs_reconnect")
         self.assertFalse(store.get(A, "google_gmail", self.db).get("refresh_token_enc"))
 
+    async def test_a_wrong_server_client_never_deletes_the_owners_token(self):
+        # 2026-12-13: the voice worker held a different Google client than the API; Google refused its refresh and the old code deleted the stored
+        # Gmail token, disconnecting Gmail everywhere. Only invalid_grant (the token itself is dead) may clear it.
+        for status, error in ((401, "invalid_client"), (400, "unauthorized_client"), (400, None)):
+            with self.subTest(error=error):
+                store.save(A, "google_gmail", self.db, refresh_token_enc=crypto.encrypt("google_gmail", "RT"), status="connected")
+                body = {"error": error} if error else {}
+                async with self.http(lambda r, s=status, b=body: httpx.Response(s, json=b)) as h:
+                    with self.assertLogs("backend.connections.google", level="ERROR"):
+                        with self.assertRaises(google.ConnectionProblem) as caught:
+                            await google.access_token(A, "google_gmail", h, self.db, force=True)
+                self.assertNotIsInstance(caught.exception, google.NotConnected)
+                self.assertIn("connection itself is kept", str(caught.exception))
+                row = store.get(A, "google_gmail", self.db)
+                self.assertEqual(row["status"], "connected")
+                self.assertEqual(crypto.decrypt("google_gmail", row["refresh_token_enc"]), "RT")
+
     async def test_disconnect_revokes_at_google_and_forgets_the_token(self):
         store.save(A, "google_drive", self.db, refresh_token_enc=crypto.encrypt("google_drive", "RT"), status="connected", account_email="me@gmail.com")
         seen = []

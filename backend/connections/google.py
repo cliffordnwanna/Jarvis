@@ -9,6 +9,7 @@ fresh token is revoked at Google. Refresh tokens are kept encrypted (backend/con
 """
 import asyncio
 import base64
+import logging
 import hashlib
 import json
 import os
@@ -21,6 +22,8 @@ import httpx
 
 from backend.connections import crypto, store
 from backend.portfolio import api_base
+
+logger = logging.getLogger(__name__)
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
@@ -170,8 +173,16 @@ async def access_token(user_id: str, provider: str, http: httpx.AsyncClient | No
     finally:
         if own:
             await http.aclose()
-    if r.status_code in (400, 401):                       # revoked or expired: stop, do not loop; the owner reconnects
+    if r.status_code in (400, 401):
         _access.pop((user_id, provider), None)
+        error = _oauth_error(r)
+        if error != "invalid_grant":
+            # NOT the owner's token: this server's own Google client is wrong (invalid_client / unauthorized_client: e.g. the voice worker holds a
+            # different GOOGLE_CLIENT_ID/SECRET than the API that issued the token). Keep the stored token; clearing it here disconnected Gmail for
+            # every surface on 2026-12-09 and 2026-12-13. The error code is Google's fixed vocabulary, safe to log.
+            logger.error("[connections] %s refresh refused with %s: this server's Google client does not match the one that issued the token", provider, error or r.status_code)
+            raise ConnectionProblem(f"{label} could not be used from here (this server's Google settings do not match). The connection itself is kept; say so, do not guess")
+        # invalid_grant = the token itself was revoked or has expired: stop, do not loop; the owner reconnects
         await asyncio.to_thread(store.clear_secret, user_id, provider, db, "needs_reconnect", "revoked or expired")
         raise NotConnected(f"{label} access was revoked or expired: open Settings and reconnect it")
     if r.status_code >= 300:
@@ -179,6 +190,14 @@ async def access_token(user_id: str, provider: str, http: httpx.AsyncClient | No
     data = r.json()
     _access[(user_id, provider)] = (data["access_token"], time.time() + float(data.get("expires_in", 3000)) - 60)
     return data["access_token"]
+
+
+def _oauth_error(r) -> str:
+    try:
+        error = r.json().get("error", "")
+    except Exception:
+        return ""
+    return error if isinstance(error, str) and error.replace("_", "").isalpha() else ""     # a short code only, never free text
 
 
 async def disconnect(user_id: str, provider: str, http: httpx.AsyncClient | None = None, db=None) -> None:
