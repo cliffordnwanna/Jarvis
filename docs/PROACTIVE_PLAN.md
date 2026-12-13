@@ -24,7 +24,7 @@ Stop and ask before any deploy, migration or secret change (CLAUDE.md).
   text for one debugging session, then goes back off.
 - **No server yet.** Stages 1-5 need none. A small server is reconsidered only when a specific sensor needs one (Stage 6).
 
-## Stage 0: clear what is broken (in progress)
+## Stage 0: clear what is broken (shipped 2026-12-14 as 1964de0, CI green; worker deploy of `voice-wip92` waits for approval)
 1. Voice Google: a wrong server-side Google client no longer clears the owner's token (only `invalid_grant` does). The worker gets the API's
    client pair through `deploy/livekit/sync-google-secrets.ps1` (asks for the values; Vercel cannot return Sensitive variables). Owner runs it.
 2. CI back on push and pull request to `main` (public repo: standard runners are free).
@@ -35,23 +35,67 @@ Stop and ask before any deploy, migration or secret change (CLAUDE.md).
 
 ## Stage 1: JARVIS reaches the owner (Telegram, outbound)
 - **Linking:** Settings shows a one-time code (10 minutes, single use); the owner sends it to the bot; the bot stores his `chat_id`. Only that
-  chat is ever answered or written to. Unlink in Settings.
-- **One send path:** `notify(user, kind, subject, text, urgency)` writes the nudge AND a delivery row; a job sends pending deliveries to
-  Telegram (retry with backoff, give up after 3, record the error code only). The app bell keeps working from the same rows.
+  chat is ever answered or written to. Unlink in Settings. Code attempts are rate-limited per user and per IP (a wrong code counts against
+  both), and codes are compared in constant time (`hmac.compare_digest` on a hash; the plain code is never stored). Five wrong codes void the
+  pending code in the database (`telegram_links.code_attempts`, capped at 5 by a CHECK), so the limit holds across Vercel instances.
+- **One send path:** `notify(user, kind, subject_key, text, urgency)` writes the nudge AND a delivery row. The channel sits behind an
+  interface (`send`, `receive`, `link_user`); Telegram is the first implementation and nothing outside it assumes Telegram.
+  Two switches, both off by default: `NOTIFY_DB_KEYS` (set to 1 only after migration 010: write `subject_key`/`local_date`) and`n  `TELEGRAM_ENABLED` (a channel exists); delivery rows are written only when both are 1.
+- **Delivery (same pattern as Stage 2):** a `pg_net` trigger on delivery insert calls `POST /internal/jobs/deliveries` (CRON_SECRET), and a
+  pg_cron sweep every minute picks up anything the trigger missed. Owner reminders must arrive within about 1 minute of their time. Retry with
+  backoff, give up after 3, record the error code only. The app bell keeps working from the same rows.
 - **Dedupe key in the migration:** unique `(user_id, nudge_type, subject_key, local_date)` where `subject_key` is the person, event or goal id
-  (or a hash of the message for one-offs) and `local_date` is the owner's local date. **The double birthday nudge is fixed first, in code,
-  before any Telegram delivery exists:** both birthday paths call `notify`, and the key makes the second insert a no-op.
+  (or a hash of the message for one-offs) and `local_date` is the owner's local date. For owner reminders `subject_key` = reminder id +
+  scheduled time, so a rescheduled reminder is never swallowed by the dedupe. **The double birthday nudge is fixed first, in code, before
+  any Telegram delivery exists:** both birthday paths call `notify`, and until the migration exists `notify` dedupes in code on the same key.
 - **Quiet hours and the daily cap** are enforced in `notify`, not in each job. Bypass only for `kind in (owner_reminder, system_failure)`.
-- **Morning briefing at the owner's local time** (default 06:30, from user settings; time zone from `users.timezone`, already present).
+- **Morning briefing at the owner's local time** (`users.morning_nudge_time`, reused; its default for new users becomes 06:30, the owner's
+  current 08:00 is his to change in Settings; time zone from `users.timezone`, already present).
   pg_cron calls a `briefings_due` job every 15 minutes; the job sends to each user whose local time has passed his briefing time and who
   has no briefing for that local date. No time zone is hardcoded in cron. The 02:00 UTC schedule is removed in the same change.
 - **Watchdog:** a scheduled GitHub Actions job checks `GET /health` every 15 minutes and messages the owner through the same bot on failure
-  (bot token as an Actions secret; no message content beyond "API down since HH:MM").
-- **Migration (needs approval + verified backup):** `telegram_links` (user, chat_id, linked_at), `notification_deliveries` (nudge id, channel,
-  status, attempts, last_error_code, sent_at), `nudge_history.subject_key` + `local_date` + the unique index, `users.briefing_time`.
+  (bot token as an Actions secret; no message content beyond "API down since HH:MM"). GitHub disables scheduled workflows in public repos
+  after 60 days with no repository activity, and scheduled runs can be delayed, so this is not the only signal: **no briefing delivered by
+  07:00 local time = a `system_failure` alert** (checked by the briefing job itself and by the 1-minute sweep).
+- **Migration 010 (needs approval + verified backup):** `telegram_links` (user, chat_id, code hash/expiry/attempts, linked_at),`n  `notification_deliveries` (nudge id, channel, kind, bypass, status, attempts, last_error_code, send_after, local_date, sent_at),`n  `nudge_history.subject_key` + `local_date` (both or neither) + the partial unique index, `users.morning_nudge_time` default 06:30.
   RLS on and grants revoked from anon/authenticated on every new table (CLAUDE.md).
 - **Verify:** offline tests for linking, dedupe, quiet hours, cap and bypass; one real message to the owner's chat; the bell and Telegram
   show the same nudges; no duplicate birthday over 3 days.
+- **Built (2026-12-14, not deployed, migration not applied):** `backend/notify.py`, `backend/channels/` (interface, Telegram, fake,
+  linking), both birthday paths and due reminders call `notify`, `backend/db/migrations/010_notifications.sql` + `rollback/010_notifications.sql`.
+  Still to build: the delivery job + its pg_net trigger and 1-minute sweep, the webhook route for linking, Settings UI, `briefings_due`.
+
+### Before applying migration 010 (read-only check)
+The unique index is partial (`WHERE subject_key IS NOT NULL`) and the migration does not backfill, so old rows cannot make it fail. This
+query shows the old duplicates anyway (as `notify()` would have keyed them), so the double-birthday history is visible before anything changes.
+It returns ids, types, dates and counts only, never message text.
+```sql
+with keyed as (
+  select n.user_id, n.nudge_type, n.delivered_at,
+         case when n.nudge_type = 'relationship_birthday' and n.person_id is not null then 'person:' || n.person_id
+              else 'message:' || md5(n.message) end as subject_key,
+         (n.delivered_at at time zone coalesce(u.timezone, 'Africa/Lagos'))::date as local_date
+  from public.nudge_history n
+  left join public.users u on u.id = n.user_id
+)
+select user_id, nudge_type, subject_key, local_date, count(*) as row_count, min(delivered_at) as first_at, max(delivered_at) as last_at
+from keyed
+group by user_id, nudge_type, subject_key, local_date
+having count(*) > 1
+order by local_date desc, row_count desc;
+```
+Also confirm the columns do not exist yet (drift): `select column_name from information_schema.columns where table_schema = 'public' and
+table_name in ('nudge_history', 'users') and column_name in ('subject_key', 'local_date');` should return no rows (checked 2026-12-14: none;`nusers.id and nudge_history.id are uuid primary keys, nudge_history.user_id uuid NOT NULL).
+
+### Applying migration 010 (only with the owner's approval)
+```powershell
+& .\venv\Scripts\python.exe deploy\db\migrate_010.py backup     # read-only; writes <home>\Backups\jarvis\before-010-<YYYYMMDD-HHMMSS>.json + .sha256
+& .\venv\Scripts\python.exe deploy\db\migrate_010.py apply --backup <that file>   # refuses a backup over 1 hour old or with a wrong hash; runs verify
+& .\venv\Scripts\python.exe deploy\db\migrate_010.py verify     # read-only; PASS/FAIL per check
+# only then: NOTIFY_DB_KEYS=1 on the API (Vercel env) and redeploy. TELEGRAM_ENABLED stays 0 until the delivery job exists.
+# rollback: NOTIFY_DB_KEYS=0 and TELEGRAM_ENABLED=0, redeploy, then
+& .\venv\Scripts\python.exe deploy\db\migrate_010.py rollback   # refuses while a chat is linked or delivery rows exist
+```
 
 ## Stage 2: the owner talks to JARVIS (Telegram, inbound)
 - **Webhook = durable inbox.** `POST /telegram/webhook` checks Telegram's secret-token header and the linked `chat_id`, inserts the raw
@@ -97,6 +141,7 @@ Stop and ask before any deploy, migration or secret change (CLAUDE.md).
 - **No TTS backup after 2027-01-06.** Not urgent: `/speak` uses Deepgram (`backend/routers/transcribe.py:88`) and voice defaults to Deepgram
   Aura (`backend/voice/tts.py`); OpenAI TTS is only the `VOICE_TTS_PROVIDER=openai` rollback, which stops working after that date. A second
   TTS provider is needed only as a backup.
-- **STT backup shutdown date: unverified.** The voice speech-to-text backup is `gpt-4o-mini-transcribe` (`backend/voice/providers.py:38`).
-  OpenAI's deprecations page (platform.openai.com/docs/deprecations, now redirecting to developers.openai.com/api/docs/deprecations) could not
-  be read on 2026-12-13 (DNS failure from this machine). Check it by hand before relying on the backup.
+- **STT backup shuts down 2027-02-26** (dates from OpenAI's deprecations page as given by the owner on 2026-12-14; not re-read from this machine): `gpt-4o-mini-transcribe` on 2027-02-26,
+  its 2025-03-20 snapshot on 2027-01-20. The voice backup uses the undated alias `gpt-4o-mini-transcribe` (`backend/voice/providers.py:38`),
+  so its date is 2027-02-26. OpenAI's replacements are `gpt-transcribe` / `gpt-live-transcribe`; switch (and test the realtime path) before
+  then. Deepgram stays the primary.
