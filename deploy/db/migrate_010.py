@@ -27,13 +27,26 @@ BACKUPS = Path.home() / "Backups" / "jarvis"
 MAX_BACKUP_AGE = dt.timedelta(hours=1)
 
 
+SESSION_PORT = 5432      # Supabase session pooler; schema changes never go through the transaction pooler (:6543)
+
+
+def session_url(values: dict) -> str:
+    """MEM0_DATABASE_URL (the session pooler by convention) if set, else DATABASE_URL; refuses anything not on port 5432."""
+    from urllib.parse import urlparse
+    url = (values.get("MEM0_DATABASE_URL") or values.get("DATABASE_URL") or "").replace("postgresql+asyncpg://", "postgresql://")
+    if not url:
+        sys.exit("No MEM0_DATABASE_URL or DATABASE_URL in .env")
+    port = urlparse(url).port
+    print(f"database port: {port}")
+    if port != SESSION_PORT:
+        sys.exit(f"refusing: port {port} is not the session pooler ({SESSION_PORT})")
+    return url
+
+
 def connect(read_only: bool):
     import psycopg
     from dotenv import dotenv_values
-    url = (dotenv_values(ROOT / ".env").get("DATABASE_URL") or "").replace("postgresql+asyncpg://", "postgresql://")
-    if not url:
-        sys.exit("DATABASE_URL missing in .env")
-    conn = psycopg.connect(url, connect_timeout=15, prepare_threshold=None)
+    conn = psycopg.connect(session_url(dotenv_values(ROOT / ".env")), connect_timeout=15, prepare_threshold=None)
     conn.read_only = read_only
     return conn
 

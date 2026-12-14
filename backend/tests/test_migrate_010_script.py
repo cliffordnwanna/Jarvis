@@ -42,6 +42,15 @@ class BackupGateTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             migrate.check_backup(self.dir / "before-010-20261214-020000.json")       # missing
 
+    def test_only_the_session_pooler_is_used(self):
+        url = "postgresql://user:pw@pooler.example.invalid:{}/postgres"
+        self.assertEqual(migrate.session_url({"DATABASE_URL": url.format(5432)}), url.format(5432))
+        self.assertEqual(migrate.session_url({"MEM0_DATABASE_URL": url.format(5432), "DATABASE_URL": url.format(6543)}), url.format(5432))
+        with self.assertRaises(SystemExit):
+            migrate.session_url({"DATABASE_URL": url.format(6543)})                 # the transaction pooler is refused
+        with self.assertRaises(SystemExit):
+            migrate.session_url({})
+
     def test_apply_needs_a_backup_argument(self):
         with self.assertRaises(SystemExit):
             migrate.main(["apply"])
