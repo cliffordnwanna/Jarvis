@@ -1,5 +1,6 @@
 -- 014: remove Supabase's default table privileges from anon and authenticated on the 13 older public tables.
--- WRITTEN, NOT APPLIED. Owner reviews first. No row, column, policy or RLS setting changes; nothing is deleted.
+-- APPLIED by the owner on 2026-12-14 in the SQL editor; verified read-only the same day: 0 anon/authenticated table grants left in public.
+-- No row, column, policy or RLS setting changes; nothing is deleted.
 --
 -- Why: CLAUDE.md requires every table to be reachable only by the backend. Checked 2026-12-14 (read-only), these 13 still held all 14 table
 -- privileges for anon and authenticated. Each has RLS on; 12 have an owner-only policy (auth.uid() = user_id), and api_usage has none (already
