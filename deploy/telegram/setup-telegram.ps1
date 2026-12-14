@@ -99,12 +99,14 @@ try {
     $envPath = Join-Path $repo $EnvFile
     if (-not (Test-Path $envPath)) { throw "$EnvFile not found in the repo root" }
     Push-Location $repo
+    $eap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'          # PowerShell 5.1 turns git's stderr into a terminating error under 'Stop'; exit codes decide
     try {
       & git check-ignore -q -- $EnvFile 2>$null
       if ($LASTEXITCODE -ne 0) { throw "$EnvFile is not gitignored: refusing to read secrets from it" }
       & git ls-files --error-unmatch -- $EnvFile 2>$null | Out-Null
       if ($LASTEXITCODE -eq 0) { throw "$EnvFile is tracked by git: refusing to read secrets from it" }
-    } finally { Pop-Location }
+    } finally { $ErrorActionPreference = $eap; $global:LASTEXITCODE = 0; Pop-Location }    # "untracked" exits 1: not the script's result
     $token = (Read-EnvValue $envPath 'TELEGRAM_BOT_TOKEN').Trim()
     $username = (Read-EnvValue $envPath 'TELEGRAM_BOT_USERNAME').Trim().TrimStart('@')
     Write-Host "Read TELEGRAM_BOT_TOKEN and TELEGRAM_BOT_USERNAME from $EnvFile (gitignored, untracked)."
