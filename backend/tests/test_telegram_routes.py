@@ -1,5 +1,6 @@
 """/telegram routes (docs/PROACTIVE_PLAN.md, Stage 1): Settings creates a link code, shows the link, unlinks; the public webhook accepts
-only Telegram's secret-token header (constant-time compare), handles only "/start <code>" for now, and always answers 200.
+only Telegram's secret-token header (constant-time compare), hands every text message to linking (a code with or without "/start",
+one hint for a bare "/start"), and always answers 200.
 Offline: in-memory tables, the ASGI app, a fake channel; no network."""
 import os
 import unittest
@@ -97,16 +98,41 @@ class TelegramRouteTests(unittest.IsolatedAsyncioTestCase):
             await self.hook(update(4242, f"/start {code}"), secret="short")
         self.assertEqual(self.channel.sent, [])
 
-    async def test_only_start_with_a_code_is_handled_for_now(self):
+    async def test_a_bare_code_links_through_the_webhook(self):
         with patch.dict(os.environ, ON):
             code = (await self.client.post("/telegram/link")).json()["code"]
-            for text in (code, "hello", "/start", "/help", "what's on today?"):
+            self.assertEqual((await self.hook(update(4242, code))).status_code, 200)       # what the Settings text tells people to send
+            self.assertEqual(self.channel.sent, [("4242", linking.LINKED_TEXT)])
+            self.assertTrue((await self.client.get("/telegram/link")).json()["linked"])
+
+    async def test_bare_start_gets_one_hint_and_other_text_is_ignored(self):
+        with patch.dict(os.environ, ON):
+            code = (await self.client.post("/telegram/link")).json()["code"]
+            for text in ("hello", "/help", "what's on today?"):
                 self.assertEqual((await self.hook(update(9999, text))).status_code, 200)
             self.assertEqual(self.channel.sent, [])                  # unlinked chats get no reply
+            self.assertEqual(self.db.rows["telegram_links"][0]["code_attempts"], 0)
+            for _ in range(3):
+                self.assertEqual((await self.hook(update(9999, "/start"))).status_code, 200)
+            self.assertEqual(self.channel.sent, [("9999", self.channel.start_hint_text)])     # once, not three times
+            self.assertEqual((await self.hook(update(9999, "WRONGCOD"))).status_code, 200)
+            self.assertEqual(self.db.rows["telegram_links"][0]["code_attempts"], 1)    # a wrong code still counts
             await self.hook(update(4242, f"/start {code}"))
-            self.assertEqual(len(self.channel.sent), 1)
+            self.assertEqual(self.channel.sent[-1], ("4242", linking.LINKED_TEXT))
+            sent = len(self.channel.sent)
             await self.hook(update(4242, "what's on today?"))       # a linked chat's messages wait for Stage 2
-            self.assertEqual(len(self.channel.sent), 1)
+            self.assertEqual(len(self.channel.sent), sent)
+
+    async def test_the_webhook_logs_no_message_text(self):
+        with patch.dict(os.environ, ON), self.assertLogs("backend", level="DEBUG") as logs:
+            code = (await self.client.post("/telegram/link")).json()["code"]
+            await self.hook(update(9999, "secret words here"))
+            await self.hook(update(9999, "/start"))
+            await self.hook(update(4242, code))
+            telegram_routes.logger.debug("end")                     # assertLogs needs one record
+        joined = "\n".join(logs.output)
+        for leak in ("secret words", code, "9999", "4242"):
+            self.assertNotIn(leak, joined)
 
     async def test_garbage_and_errors_still_answer_200(self):
         with patch.dict(os.environ, ON):

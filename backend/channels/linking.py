@@ -5,7 +5,9 @@ own link table.
                replaces the old). Only a SHA-256 hash is stored. Rate-limited per owner and per IP.
   handle_inbound
                an address that is already linked -> "message" (Stage 2 answers it); an unlinked address that sends a valid code (with or
-               without "/start ") -> linked, code cleared (single use), one confirmation sent; anything else -> "ignored", no reply, no write.
+               without "/start ") -> linked, code cleared (single use), one confirmation sent; a bare "/start" (the Start button) ->
+               "start_hint", one pointer to Settings at most once per chat per hour, nothing written; anything else -> "ignored", no reply,
+               no write (a wrong 8-character code counts an attempt).
                Code attempts are rate-limited per address and overall (in process), and 5 wrong codes void the pending code (in the
                database, so it holds across instances). Codes are compared with hmac.compare_digest.
 
@@ -34,8 +36,11 @@ REDEEM_PER_CHAT = 5
 REDEEM_OVERALL = 50
 MAX_CODE_ATTEMPTS = 5          # wrong codes per issued code; enforced by a CHECK in migration 010 (telegram_links.code_attempts)
 LINKED_TEXT = "Linked. JARVIS will message you here. Unlink any time in Settings."
+START_HINT_WINDOW = timedelta(hours=1)
+START_HINT_OVERALL = 30        # hints per hour per process, whoever asks: a bare /start cannot make the bot a megaphone
 
 _CODE = re.compile(r"^(?:/start\s+)?([A-Za-z0-9]{%d})$" % CODE_LENGTH)
+_BARE_START = re.compile(r"^/start(?:@\w+)?$", re.IGNORECASE)
 
 
 class RateLimited(Exception):
@@ -47,14 +52,14 @@ class Limits:
     """Sliding-window counters. One shared instance per process; tests make their own."""
     hits: dict = field(default_factory=lambda: defaultdict(deque))
 
-    def _count(self, key: str, now: datetime) -> int:
+    def _count(self, key: str, now: datetime, window: timedelta) -> int:
         q = self.hits[key]
-        while q and q[0] <= now - WINDOW:
+        while q and q[0] <= now - window:
             q.popleft()
         return len(q)
 
-    def allow(self, checks: list[tuple[str, int]], now: datetime) -> bool:
-        if any(self._count(key, now) >= limit for key, limit in checks):
+    def allow(self, checks: list[tuple[str, int]], now: datetime, window: timedelta = WINDOW) -> bool:
+        if any(self._count(key, now, window) >= limit for key, limit in checks):
             return False
         for key, _ in checks:
             self.hits[key].append(now)
@@ -66,7 +71,7 @@ LIMITS = Limits()
 
 @dataclass(frozen=True)
 class InboundResult:
-    outcome: str                    # ignored | linked | message
+    outcome: str                    # ignored | linked | message | start_hint
     user_id: str | None = None
     inbound: Inbound | None = None
 
@@ -159,7 +164,15 @@ async def handle_inbound(channel, payload: dict, *, db, now: datetime | None = N
     owner = linked_user(inbound.address, db=db, table=channel.link_table)
     if owner:
         return InboundResult("message", owner, inbound)
-    found = _CODE.match(inbound.text.strip())
+    text = inbound.text.strip()
+    if _BARE_START.match(text):
+        # The Start button without a code: one pointer to Settings, at most once per chat per hour (in process only; nothing is written).
+        hint = getattr(channel, "start_hint_text", None)
+        if hint and limits.allow([(f"hint:chat:{inbound.address}", 1), ("hint:all", START_HINT_OVERALL)], now, window=START_HINT_WINDOW):
+            await channel.send(inbound.address, hint)
+            return InboundResult("start_hint")
+        return InboundResult("ignored")
+    found = _CODE.match(text)
     if not found:
         return InboundResult("ignored")
     if not limits.allow([(f"redeem:chat:{inbound.address}", REDEEM_PER_CHAT), ("redeem:all", REDEEM_OVERALL)], now):

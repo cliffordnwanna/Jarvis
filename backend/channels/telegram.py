@@ -44,6 +44,7 @@ for _name in ("httpx", "httpcore"):
 class TelegramChannel(Channel):
     name = "telegram"
     link_table = "telegram_links"
+    start_hint_text = "Send the code shown in JARVIS Settings → Notifications → Telegram."
 
     def __init__(self, token: str | None = None, client: httpx.AsyncClient | None = None):
         self._token = token if token is not None else os.getenv("TELEGRAM_BOT_TOKEN", "")

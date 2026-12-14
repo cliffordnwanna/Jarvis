@@ -7,6 +7,7 @@ from backend.channels.base import Channel, Inbound, SendResult
 class FakeChannel(Channel):
     name = "fake"
     link_table = "telegram_links"     # the only link table that exists; the fake shares its shape
+    start_hint_text = "Send the code shown in Settings."
 
     def __init__(self, fail_with: str | None = None):
         self.sent: list[tuple[str, str]] = []

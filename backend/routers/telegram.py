@@ -5,7 +5,8 @@
   DELETE /telegram/link      Settings: unlink
   POST   /telegram/webhook   Telegram only. Public by necessity (Telegram sends no user JWT): accepted only with the
                              X-Telegram-Bot-Api-Secret-Token header matching TELEGRAM_WEBHOOK_SECRET (>= 24 chars, constant-time compare).
-                             Handles only "/start <code>" (linking) for now; everything else, and every error, is ignored. Always 200, so
+                             Every text message goes to linking: the code (bare or "/start <code>") links, a bare "/start" gets one
+                             hint per chat per hour; everything else, and every error, is ignored. No message text is logged. Always 200, so
                              Telegram never retries into a loop. Stage 2 replaces the in-request handling with the durable inbox.
 """
 from __future__ import annotations
@@ -88,10 +89,10 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
             payload = await request.json()
         except Exception:
             return OK
-        message = payload.get("message") if isinstance(payload, dict) else None
-        text = (message or {}).get("text") if isinstance(message, dict) else None
-        if not isinstance(text, str) or not text.strip().lower().startswith("/start "):
-            return OK                                            # only linking for now; Stage 2 handles conversation
+        if not isinstance(payload, dict):
+            return OK
+        # Every text message goes to linking, which decides: a code (bare or after /start) links, a bare /start gets one hint,
+        # anything else is ignored. Settings tells people to send the code, so a bare code must reach it. Stage 2 handles conversation.
         result = await linking.handle_inbound(channel, payload, db=get_supabase())
         if result.outcome == "linked":
             logger.info("[telegram] chat linked")

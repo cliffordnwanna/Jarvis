@@ -3,6 +3,7 @@
   send(address, text)       -> SendResult       never raises; a failure carries a short error code, never the message text
   receive(payload)          -> Inbound | None   parse one raw inbound update; None for anything that is not a plain private text message
   link_user(user_id, address)                   remember which address belongs to the owner and confirm on that address
+  start_hint_text                               the one reply to a bare "/start" (no code), or None for none
 """
 from __future__ import annotations
 
@@ -27,6 +28,7 @@ class Inbound:
 class Channel(ABC):
     name: str = ""
     link_table: str = ""        # where this channel's owner links (and pending link codes) are stored
+    start_hint_text: str | None = None   # the one reply to a bare "start" without a code; None = no reply
 
     @abstractmethod
     async def send(self, address: str, text: str) -> SendResult: ...

@@ -151,7 +151,7 @@ function TelegramRow({ status, reload, say }: { status: LinkStatus; reload: () =
       action={!code && <button className={rowButton} disabled={busy} aria-label={expired ? 'Get a new code' : 'Link Telegram'} onClick={link}>{expired ? 'New code' : 'Link'}</button>}>
       {code && (
         <div className="mt-2 pb-1">
-          <p className="text-sm">Send this code to {code.bot ? <span className="text-jarvis-text">@{code.bot}</span> : 'the JARVIS bot'} on Telegram:</p>
+          <p className="text-sm">{code.deepLink ? 'Tap Open Telegram, or send the code to ' : 'Send the code to '}{code.bot ? <span className="text-jarvis-text">@{code.bot}</span> : 'the JARVIS bot'}.</p>
           <p data-testid="telegram-code" className="mt-1 select-all font-mono text-2xl tracking-[0.2em] text-jarvis-text">{code.code}</p>
           <div className="mt-2 flex flex-wrap items-center gap-3">
             {code.deepLink && <a href={code.deepLink} target="_blank" rel="noopener noreferrer" className={`${rowButton} inline-flex items-center`}>Open Telegram</a>}

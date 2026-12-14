@@ -205,11 +205,57 @@ class LinkingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unknown_chat_is_ignored_and_gets_no_reply(self):
         self.issue()
-        for text in ("hello", "/start", "/start WRONGCOD", "what's on my calendar?"):
+        for text in ("hello", "/start WRONGCOD", "what's on my calendar?", "/help", "/startABCDEFGH"):
             result = await self.inbound(9999, text)
             self.assertEqual(result.outcome, "ignored", text)
         self.assertEqual(self.channel.sent, [])
         self.assertTrue(all(row["chat_id"] is None for row in self.db.rows["telegram_links"]))
+
+    async def test_non_code_text_counts_no_attempt(self):
+        self.issue()
+        for text in ("hello", "what's on my calendar?", "/help"):
+            await self.inbound(9999, text)
+        self.assertEqual(self.db.rows["telegram_links"][0]["code_attempts"], 0)
+
+    async def test_a_wrong_code_counts_an_attempt(self):
+        self.issue()
+        for text in ("/start WRONGCOD", "WRONGCOD"):
+            self.assertEqual((await self.inbound(9999, text)).outcome, "ignored")
+        self.assertEqual(self.db.rows["telegram_links"][0]["code_attempts"], 2)
+
+    async def test_bare_start_gets_one_hint_per_chat_per_hour_and_stores_nothing(self):
+        self.issue()
+        before = json.dumps(self.db.rows["telegram_links"], sort_keys=True, default=str)
+        result = await self.inbound(9999, "/start")
+        self.assertEqual(result.outcome, "start_hint")
+        self.assertEqual(self.channel.sent, [("9999", self.channel.start_hint_text)])
+        for text in ("/start", " /START ", "/start@jarvis_test_bot"):               # the same chat within the hour: silent
+            self.assertEqual((await self.inbound(9999, text, now=NOW + timedelta(minutes=59))).outcome, "ignored", text)
+        self.assertEqual(len(self.channel.sent), 1)
+        self.assertEqual((await self.inbound(8888, "/start")).outcome, "start_hint")  # another chat gets its own
+        self.assertEqual((await self.inbound(9999, "/start", now=NOW + timedelta(hours=1, seconds=1))).outcome, "start_hint")
+        self.assertEqual(len(self.channel.sent), 3)
+        self.assertEqual(json.dumps(self.db.rows["telegram_links"], sort_keys=True, default=str), before)   # nothing stored
+        self.assertEqual(self.db.rows["telegram_links"][0]["code_attempts"], 0)
+
+    def test_the_telegram_hint_is_the_agreed_wording(self):
+        self.assertEqual(telegram.TelegramChannel(token="1:x").start_hint_text,
+                         "Send the code shown in JARVIS Settings → Notifications → Telegram.")
+
+    async def test_a_channel_without_a_hint_stays_silent_on_bare_start(self):
+        self.channel.start_hint_text = None
+        self.assertEqual((await self.inbound(9999, "/start")).outcome, "ignored")
+        self.assertEqual(self.channel.sent, [])
+
+    async def test_bare_start_hints_are_capped_overall(self):
+        for chat in range(linking.START_HINT_OVERALL + 3):
+            await self.inbound(10_000 + chat, "/start")
+        self.assertEqual(len(self.channel.sent), linking.START_HINT_OVERALL)
+
+    async def test_bare_start_from_a_linked_chat_is_a_message_not_a_hint(self):
+        await self.inbound(4242, self.issue())
+        self.assertEqual((await self.inbound(4242, "/start")).outcome, "message")
+        self.assertEqual(self.channel.sent, [("4242", linking.LINKED_TEXT)])
 
     async def test_a_linked_chat_is_recognised_for_stage_2(self):
         await self.inbound(4242, self.issue())
