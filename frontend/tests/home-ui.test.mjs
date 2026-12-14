@@ -49,7 +49,7 @@ test('the app follows the visual viewport only while the keyboard shrinks it', (
 })
 
 // ---- weather wording and the next timer or reminder (the status row) ----------------------------------------------------------------
-import { formatUntil, nextDue, rainLabel, weatherIsCurrent, weatherKind as kindOf } from '../lib/home-ui.ts'
+import { formatUntil, nextDue, rainLabel, relativeLabel, weatherIsCurrent, weatherKind as kindOf } from '../lib/home-ui.ts'
 
 const NOW = Date.parse('2026-12-03T10:00:00Z')
 const freshWeather = (extra = {}) => ({ fetched_at: new Date(NOW - 5 * 60_000).toISOString(), forecast_1h_rain_prob: 0.7, ...extra })
@@ -85,12 +85,30 @@ test('formatUntil', () => {
   assert.equal(formatUntil(50 * 3600_000), '2 d')
 })
 
-test('nextDue: nothing when there is nothing; otherwise the soonest of the timer and the reminders; past ones are ignored', () => {
+const at = (ms) => new Date(NOW + ms).toISOString()
+const H = 3600_000, D = 24 * H
+
+test('relativeLabel: "in ..." ahead, "overdue ..." behind, whole days past a day', () => {
+  assert.equal(relativeLabel(25 * 60_000), 'in 25 min')
+  assert.equal(relativeLabel(20_000), 'in 1 min')
+  assert.equal(relativeLabel(135 * 60_000), 'in 2h 15m')
+  assert.equal(relativeLabel(26 * H), 'in 1 day')
+  assert.equal(relativeLabel(4 * D + 3 * H), 'in 4 days')
+  assert.equal(relativeLabel(-5 * 60_000), 'overdue 5 min')
+  assert.equal(relativeLabel(-3 * H), 'overdue 3 h')
+  assert.equal(relativeLabel(-2 * D - H), 'overdue 2 days')
+  assert.equal(relativeLabel(-D - 60_000), 'overdue 1 day')
+})
+
+test('nextDue: a running timer first, then the latest overdue (up to 7 days), then the soonest upcoming; stale and malformed dropped', () => {
   assert.equal(nextDue(null, [], NOW), null)
-  assert.equal(nextDue({ label: 'pasta', endsAt: NOW - 1000 }, [{ title: 'old', scheduled_at: new Date(NOW - 5000).toISOString() }], NOW), null)
-  const reminders = [{ title: 'Call the bank', scheduled_at: new Date(NOW + 135 * 60_000).toISOString() }, { title: 'Gym', scheduled_at: new Date(NOW + 600 * 60_000).toISOString() }]
-  assert.deepEqual(nextDue(null, reminders, NOW), { kind: 'reminder', title: 'Call the bank', until: '2h 15m' })
-  assert.deepEqual(nextDue({ label: 'pasta', endsAt: NOW + 4 * 60_000 }, reminders, NOW), { kind: 'timer', title: 'pasta', until: '4 min' })
+  assert.equal(nextDue({ label: 'pasta', endsAt: NOW - 1000 }, [{ id: 'old', title: 'old', scheduled_at: at(-8 * D) }], NOW), null, 'stale: overdue more than 7 days')
+  const reminders = [{ id: 'r1', title: 'Call the bank', scheduled_at: at(135 * 60_000) }, { id: 'r2', title: 'Gym', scheduled_at: at(4 * D + H) }]
+  assert.deepEqual(nextDue(null, reminders, NOW), { kind: 'reminder', id: 'r1', title: 'Call the bank', until: 'in 2h 15m', at: NOW + 135 * 60_000, overdue: false })
+  assert.deepEqual(nextDue({ label: 'pasta', endsAt: NOW + 4 * 60_000 }, reminders, NOW), { kind: 'timer', title: 'pasta', until: '4 min', at: NOW + 4 * 60_000, overdue: false })
+  const withOverdue = [...reminders, { id: 'r3', title: 'Pay rent', scheduled_at: at(-2 * D - H) }, { id: 'r4', title: 'Older', scheduled_at: at(-5 * D) }]
+  assert.deepEqual(nextDue(null, withOverdue, NOW), { kind: 'reminder', id: 'r3', title: 'Pay rent', until: 'overdue 2 days', at: NOW - 2 * D - H, overdue: true })
+  assert.equal(nextDue(null, [{ id: 'g', title: 'Gym', scheduled_at: at(4 * D + 2 * H) }], NOW).until, 'in 4 days')
 })
 
 test('nextDue ignores a malformed reminders payload', () => { assert.equal(nextDue(null, {}, NOW), null); assert.equal(nextDue(null, undefined, NOW), null) })

@@ -16,7 +16,8 @@ import { AppHeader } from '@/components/AppHeader'
 import { StatusBar } from '@/components/StatusBar'
 import { Composer } from '@/components/Composer'
 import { CopyButton } from '@/components/CopyButton'
-import { nextDue, viewportBox } from '@/lib/home-ui'
+import { nextDue, OVERDUE_DAYS, viewportBox } from '@/lib/home-ui'
+import { loadSeen, rememberSeen, unseenCount } from '@/lib/nudge-seen'
 import { ReadAloudButton } from '@/components/ReadAloudButton'
 import { flagOn } from '@/lib/dictation'
 import { parseDeepAnswer } from '@/lib/deep'
@@ -68,7 +69,9 @@ export default function HomePage() {
   const [activity, setActivity] = useState('')           // 'Checking your calendar', while a tool runs (UI pass C1)
   const [locationPermission, setLocationPermission] = useState<'granted' | 'denied' | 'prompt' | 'unknown'>('unknown')
   const [activeTimer, setActiveTimer] = useState<{ label: string; seconds: number; msgIndex: number; endsAt: number } | null>(null)
-  const [reminders, setReminders] = useState<{ title: string; scheduled_at: string }[]>([])
+  const [reminders, setReminders] = useState<{ id?: string; title: string; scheduled_at: string }[]>([])
+  // Nudges this device has shown in Today (the badge counts the rest; lib/nudge-seen.ts). Loaded per account below.
+  const [seenHere, setSeenHere] = useState<Set<string>>(new Set())
   const [activeMap, setActiveMap] = useState<{
     type: 'places' | 'route'
     title: string
@@ -329,7 +332,7 @@ export default function HomePage() {
       }
       if (!accountScope.current.isCurrent(owner)) return
       try {
-        const rem = await fetch(`${JARVIS_URL}/reminders`, { headers: { Authorization: `Bearer ${token}` } })
+        const rem = await fetch(`${JARVIS_URL}/reminders?overdue_days=${OVERDUE_DAYS}`, { headers: { Authorization: `Bearer ${token}` } })
         if (rem.ok && accountScope.current.isCurrent(owner)) { const list = await rem.json(); setReminders(Array.isArray(list) ? list : []) }
       } catch {}
       await refreshNudges()
@@ -509,6 +512,33 @@ export default function HomePage() {
   }, [])
   const nowMs = now ? now.getTime() : Date.now()
   const due = nextDue(activeTimer ? { label: activeTimer.label, endsAt: activeTimer.endsAt } : null, reminders, nowMs)
+
+  // The badge: this account's per-device seen list (cleared on an account change by the scope reset that empties nudges).
+  useEffect(() => { setSeenHere(loadSeen(typeof window === 'undefined' ? null : window.localStorage, accountId)) }, [accountId])
+  // Opening Today marks everything it shows as seen: here at once, and on the server (seen_at; a no-op until migration 013 is applied).
+  useEffect(() => {
+    if (!panelOpen || !accountId) return
+    const fresh = nudges.filter(n => !n.seen && !seenHere.has(n.id)).map(n => n.id)
+    if (!fresh.length) return
+    setSeenHere(rememberSeen(window.localStorage, accountId, fresh))
+    void (async () => {
+      try {
+        const token = await getToken()
+        if (token) await fetch(`${JARVIS_URL}/nudges/seen`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ ids: fresh }) })
+      } catch { /* the device list already cleared the badge */ }
+    })()
+  }, [panelOpen, nudges, seenHere, accountId])
+
+  const markReminderDone = useCallback(async (id: string): Promise<boolean> => {
+    try {
+      const token = await getToken()
+      if (!token) return false
+      const res = await fetch(`${JARVIS_URL}/reminders/${encodeURIComponent(id)}/done`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } })
+      if (!res.ok) return false
+      setReminders(list => list.filter(r => r.id !== id))
+      return true
+    } catch { return false }
+  }, [])
 
   useEffect(() => {
     const update = () => setOnline(navigator.onLine)
@@ -822,7 +852,7 @@ export default function HomePage() {
         onToggleSidebar={toggleSidebar}
         onNewChat={startNewConversation}
         onToggleNudges={() => setPanelOpen(!panelOpen)}
-        nudgeCount={nudges.length}
+        nudgeCount={unseenCount(nudges, seenHere)}
         title={conversations.find(c => c.id === threadId)?.title || 'JARVIS'}
         sidebarOpen={sidebarOpen}
         todayOpen={panelOpen}
@@ -856,7 +886,7 @@ export default function HomePage() {
       )}
 
       {/* Location, weather and time: one row that does not scroll sideways; details in a sheet */}
-      {worldState && <StatusBar worldState={worldState} now={nowMs} due={due} syncStatus={syncStatus} onSync={syncLocation} />}
+      {worldState && <StatusBar worldState={worldState} now={nowMs} due={due} syncStatus={syncStatus} onSync={syncLocation} onReminderDone={markReminderDone} />}
 
       {/* Chat or Voice */}
       <div className="flex-1 overflow-hidden flex flex-col min-h-0">

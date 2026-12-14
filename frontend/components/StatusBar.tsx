@@ -11,6 +11,7 @@ interface Props {
   due: NextDue | null          // the soonest timer or reminder, shown only when one exists (the phone already shows the clock)
   syncStatus: 'idle' | 'working' | 'done' | 'failed'
   onSync: () => void
+  onReminderDone?: (id: string) => Promise<boolean>   // the reminder sheet's "Mark done"
 }
 
 const ICONS: Record<WeatherKind, typeof Sun> = {
@@ -20,9 +21,13 @@ const ICONS: Record<WeatherKind, typeof Sun> = {
 
 // One row that never scrolls sideways: a short place name, the weather and the temperature, and the time until the next timer or reminder (nothing when there is none). The detail
 // (full place, rain chance, UV, humidity, wind, tomorrow, Update my location) is behind a tap, in a sheet.
-export function StatusBar({ worldState, now, due, syncStatus, onSync }: Props) {
+export function StatusBar({ worldState, now, due, syncStatus, onSync, onReminderDone }: Props) {
   const [open, setOpen] = useState(false)
   const opener = useRef<HTMLButtonElement>(null)
+  const [dueOpen, setDueOpen] = useState(false)
+  const [doneState, setDoneState] = useState<'idle' | 'working' | 'failed'>('idle')
+  const dueOpener = useRef<HTMLButtonElement>(null)
+  const closeDue = () => { setDueOpen(false); setDoneState('idle'); dueOpener.current?.focus() }
   const weather = worldState.environment?.weather
   const loc = worldState.location
   const approx = fixIsApproximate(worldState._meta)    // a fix worse than 500 m (or a default place): city only, marked approximate
@@ -33,22 +38,29 @@ export function StatusBar({ worldState, now, due, syncStatus, onSync }: Props) {
   const rain = rainLabel(weather, worldState._meta, now)
 
   useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(false); opener.current?.focus() } }
+    if (!open && !dueOpen) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (dueOpen) closeDue()
+      else { setOpen(false); opener.current?.focus() }
+    }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open])
+  }, [open, dueOpen])
+  // The item can disappear while its sheet is open (marked done, or a refresh): close the sheet with it.
+  useEffect(() => { if (dueOpen && !due) setDueOpen(false) }, [dueOpen, due])
 
   const syncLabel = syncStatus === 'working' ? 'Locating…' : syncStatus === 'done' ? 'Updated' : syncStatus === 'failed' ? 'Failed' : 'Update my location'
 
   return (
     <>
+      <div className="flex h-11 w-full shrink-0 items-center border-b border-jarvis-border bg-jarvis-surface text-xs text-jarvis-text pl-[max(0px,env(safe-area-inset-left))] pr-[max(0px,env(safe-area-inset-right))]">
       <button
         ref={opener}
         onClick={() => setOpen(true)}
         aria-haspopup="dialog"
         aria-label="Location and conditions"
-        className="flex h-11 w-full shrink-0 items-center gap-3 border-b border-jarvis-border bg-jarvis-surface px-3 text-xs text-jarvis-text pl-[max(12px,env(safe-area-inset-left))] pr-[max(12px,env(safe-area-inset-right))]"
+        className="flex h-11 min-w-0 flex-1 items-center gap-3 px-3"
       >
         <span className="flex min-w-0 items-center gap-2">
           <MapPin size={14} className="shrink-0 text-jarvis-link" aria-hidden="true" />
@@ -62,14 +74,52 @@ export function StatusBar({ worldState, now, due, syncStatus, onSync }: Props) {
           </span>
         )}
         {rain && <span className="min-w-0 truncate text-jarvis-link">{rain}</span>}
-        {due && (
-          <span className="ml-auto flex min-w-0 shrink items-center gap-1 text-jarvis-text" aria-label={`Next ${due.kind}: ${due.title} in ${due.until}`}>
-            {due.kind === 'timer' ? <Timer size={13} className="shrink-0 text-jarvis-warning" aria-hidden="true" /> : <Bell size={13} className="shrink-0 text-jarvis-warning" aria-hidden="true" />}
-            <span className="truncate">{due.title}</span>
-            <span className="shrink-0 tabular-nums text-jarvis-muted">{due.until}</span>
-          </span>
-        )}
       </button>
+      {due && (
+        <button
+          ref={dueOpener}
+          onClick={() => setDueOpen(true)}
+          aria-haspopup="dialog"
+          aria-label={`Next ${due.kind}: ${due.title}, ${due.kind === 'timer' ? `in ${due.until}` : due.until}`}
+          className="flex h-11 min-w-[44px] max-w-[55%] shrink items-center gap-1 px-3"
+        >
+          {due.kind === 'timer' ? <Timer size={13} className="shrink-0 text-jarvis-warning" aria-hidden="true" /> : <Bell size={13} className={`shrink-0 ${due.overdue ? 'text-jarvis-danger' : 'text-jarvis-warning'}`} aria-hidden="true" />}
+          <span className="truncate">{due.title}</span>
+          <span className={`shrink-0 tabular-nums ${due.overdue ? 'text-jarvis-danger' : 'text-jarvis-muted'}`}>{due.until}</span>
+        </button>
+      )}
+      </div>
+
+      {dueOpen && due && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center md:items-center" role="presentation">
+          <div className="absolute inset-0 bg-jarvis-scrim" onClick={closeDue} />
+          <div role="dialog" aria-modal="true" aria-label={due.kind === 'timer' ? 'Timer' : 'Reminder'}
+            className="relative w-full max-w-md rounded-t-2xl border border-jarvis-border bg-jarvis-surface p-4 pb-[max(16px,env(safe-area-inset-bottom))] md:rounded-2xl">
+            <div className="mb-3 flex items-start justify-between gap-3">
+              <p className="min-w-0 break-words text-base font-semibold">{due.title}</p>
+              <button onClick={closeDue} className="flex h-11 min-w-[44px] shrink-0 items-center justify-center rounded-lg text-jarvis-muted hover:text-jarvis-text" aria-label="Close">
+                <X size={18} />
+              </button>
+            </div>
+            <p className="text-sm text-jarvis-text">{new Date(due.at).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</p>
+            <p className={`text-sm ${due.overdue ? 'text-jarvis-danger' : 'text-jarvis-muted'}`}>{due.kind === 'timer' ? `in ${due.until}` : due.until}</p>
+            {due.kind === 'reminder' && due.id && onReminderDone && (
+              <button
+                disabled={doneState === 'working'}
+                onClick={async () => {
+                  setDoneState('working')
+                  const ok = await onReminderDone(due.id!)
+                  if (ok) closeDue(); else setDoneState('failed')
+                }}
+                className="mt-4 flex h-11 w-full items-center justify-center rounded-xl bg-jarvis-accent/40 px-3 text-sm text-jarvis-link hover:bg-jarvis-accent/60 disabled:opacity-60"
+                aria-label={`Mark "${due.title}" done`}
+              >
+                <span aria-live="polite">{doneState === 'working' ? 'Saving…' : doneState === 'failed' ? "Couldn't save, tap to retry" : 'Mark done'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {open && (
         <div className="fixed inset-0 z-50 flex items-end justify-center md:items-center" role="presentation">

@@ -469,14 +469,14 @@ test.describe('desktop viewport', () => {
     const row = page.getByRole('button', { name: 'Location and conditions' })
     await expect(row).toBeVisible()
     expect(await row.innerText()).not.toMatch(/\d{1,2}:\d{2}\s?(AM|PM)/i)
-    await expect(row.locator('[aria-label^="Next "]')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /^Next / })).toHaveCount(0)
   })
 
   test('the status row shows the time until the next reminder, only when one exists', async ({ page }) => {
     await setup(page, { reminders: [{ title: 'Call the bank', scheduled_at: new Date(Date.now() + 135 * 60_000 + 30_000).toISOString() }] })
-    const next = page.getByRole('button', { name: 'Location and conditions' }).locator('[aria-label^="Next reminder"]')
+    const next = page.getByRole('button', { name: /^Next reminder/ })        // its own button beside the location row (tap opens it)
     await expect(next).toContainText('Call the bank')
-    await expect(next).toContainText('2h')
+    await expect(next).toContainText('in 2h')
   })
 })
 

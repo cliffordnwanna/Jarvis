@@ -98,18 +98,37 @@ export function formatUntil(ms: number): string {
   return `${d} d`
 }
 
-export interface NextDue { kind: 'timer' | 'reminder'; title: string; until: string }
+const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR
+/** Overdue reminders older than this are stale: never shown (the API lists them for 7 days too). */
+export const OVERDUE_DAYS = 7
 
-/** The soonest running timer or upcoming reminder, or null when there is none (the status row then shows nothing). */
-export function nextDue(timer: { label: string; endsAt: number } | null, reminders: { title: string; scheduled_at: string }[], nowMs: number): NextDue | null {
-  const items: { kind: 'timer' | 'reminder'; title: string; at: number }[] = []
-  if (timer && timer.endsAt > nowMs) items.push({ kind: 'timer', title: timer.label, at: timer.endsAt })
-  for (const r of Array.isArray(reminders) ? reminders : []) {
-    const at = Date.parse(r.scheduled_at)
-    if (Number.isFinite(at) && at > nowMs) items.push({ kind: 'reminder', title: r.title, at })
+/** "in 25 min" / "in 2h 15m" / "in 4 days" ahead; "overdue 5 min" / "overdue 3 h" / "overdue 2 days" behind. */
+export function relativeLabel(deltaMs: number): string {
+  if (deltaMs >= 0) {
+    if (deltaMs < HOUR) return `in ${Math.max(1, Math.round(deltaMs / MIN))} min`
+    if (deltaMs < DAY) return `in ${formatUntil(deltaMs)}`
+    const d = Math.floor(deltaMs / DAY)
+    return `in ${d} ${d === 1 ? 'day' : 'days'}`
   }
-  if (!items.length) return null
-  items.sort((a, b) => a.at - b.at)
-  const first = items[0]
-  return { kind: first.kind, title: first.title, until: formatUntil(first.at - nowMs) }
+  const late = -deltaMs
+  if (late < HOUR) return `overdue ${Math.max(1, Math.round(late / MIN))} min`
+  if (late < DAY) return `overdue ${Math.floor(late / HOUR)} h`
+  const d = Math.floor(late / DAY)
+  return `overdue ${d} ${d === 1 ? 'day' : 'days'}`
+}
+
+export interface NextDue { kind: 'timer' | 'reminder'; id?: string; title: string; until: string; at: number; overdue: boolean }
+
+/** What the strip shows: a running timer; else the most recently overdue reminder (up to OVERDUE_DAYS); else the soonest upcoming one.
+ *  null when there is nothing (the strip then shows no item). */
+export function nextDue(timer: { label: string; endsAt: number } | null, reminders: { id?: string; title: string; scheduled_at: string }[], nowMs: number): NextDue | null {
+  if (timer && timer.endsAt > nowMs) return { kind: 'timer', title: timer.label, until: formatUntil(timer.endsAt - nowMs), at: timer.endsAt, overdue: false }
+  const items = (Array.isArray(reminders) ? reminders : [])
+    .map(r => ({ id: r.id, title: r.title, at: Date.parse(r.scheduled_at) }))
+    .filter(r => Number.isFinite(r.at) && r.at > nowMs - OVERDUE_DAYS * DAY)
+  const overdue = items.filter(r => r.at <= nowMs).sort((a, b) => b.at - a.at)
+  const upcoming = items.filter(r => r.at > nowMs).sort((a, b) => a.at - b.at)
+  const pick = overdue[0] || upcoming[0]
+  if (!pick) return null
+  return { kind: 'reminder', ...(pick.id ? { id: pick.id } : {}), title: pick.title, until: relativeLabel(pick.at - nowMs), at: pick.at, overdue: pick.at <= nowMs }
 }

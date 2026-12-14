@@ -74,6 +74,7 @@ export interface Nudge {
   delivered_at: string
   dismissed_at?: string
   actioned: boolean
+  seen?: boolean           // from GET /nudges: seen in the app (seen_at) or already delivered on Telegram; the badge counts the rest
 }
 
 export interface WorldState {
