@@ -47,7 +47,8 @@ class TelegramChannel(Channel):
     start_hint_text = "Send the code shown in JARVIS Settings → Notifications → Telegram."
 
     def __init__(self, token: str | None = None, client: httpx.AsyncClient | None = None):
-        self._token = token if token is not None else os.getenv("TELEGRAM_BOT_TOKEN", "")
+        from backend.channels import env_value
+        self._token = token.strip().lstrip("﻿").strip() if token is not None else env_value("TELEGRAM_BOT_TOKEN")
         self._client = client
 
     async def send(self, address: str, text: str) -> SendResult:

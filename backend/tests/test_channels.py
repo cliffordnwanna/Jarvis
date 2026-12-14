@@ -238,6 +238,12 @@ class LinkingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.dumps(self.db.rows["telegram_links"], sort_keys=True, default=str), before)   # nothing stored
         self.assertEqual(self.db.rows["telegram_links"][0]["code_attempts"], 0)
 
+    def test_a_token_stored_with_a_byte_order_mark_is_used_without_it(self):
+        from backend.channels import get_channel
+        with patch.dict(os.environ, {"TELEGRAM_ENABLED": "﻿1", "TELEGRAM_BOT_TOKEN": "﻿123:abc"}):
+            self.assertEqual(get_channel()._token, "123:abc")
+        self.assertEqual(telegram.TelegramChannel(token="﻿123:abc ")._token, "123:abc")
+
     def test_the_telegram_hint_is_the_agreed_wording(self):
         self.assertEqual(telegram.TelegramChannel(token="1:x").start_hint_text,
                          "Send the code shown in JARVIS Settings → Notifications → Telegram.")

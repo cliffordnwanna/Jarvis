@@ -33,6 +33,13 @@ class SetupTelegramScriptTests(unittest.TestCase):
         self.assertNotRegex(CODE, r"Arguments = \"[^\"]*\$value")
         self.assertEqual(CODE.count("-Verbose:$false"), 2)                     # Invoke-RestMethod -Verbose would echo the URL with the token
 
+    def test_values_reach_vercel_without_a_byte_order_mark(self):
+        # PowerShell 5.1's child stdin wrote U+FEFF before every value; Vercel stored it and the webhook-secret compare always failed.
+        start = CODE.index("[Diagnostics.Process]::Start($psi)")
+        self.assertLess(CODE.index("[Console]::InputEncoding = New-Object Text.UTF8Encoding $false"), start)
+        self.assertRegex(CODE, r"finally \{ \[Console\]::InputEncoding = \$previousEncoding \}")
+        self.assertLess(start, CODE.index("$p.StandardInput.Write($value)"))
+
     def test_from_env_file_refuses_an_unignored_or_tracked_env(self):
         self.assertIn("[switch]$FromEnvFile", CODE)
         self.assertIn("git check-ignore -q -- $EnvFile", CODE)

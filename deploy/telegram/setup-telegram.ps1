@@ -83,7 +83,14 @@ function Set-VercelVariable([string]$name, [string]$value, [bool]$sensitive) {
   $psi.RedirectStandardInput = $true
   $psi.RedirectStandardOutput = $true
   $psi.RedirectStandardError = $true
-  $p = [Diagnostics.Process]::Start($psi)
+  # .NET Framework builds the child's stdin writer from [Console]::InputEncoding and writes that encoding's byte-order mark (U+FEFF) the
+  # moment the process starts; Vercel then stored the mark as part of every value. A BOM-less UTF-8 encoding for this one start sends
+  # exactly the value's bytes.
+  $previousEncoding = [Console]::InputEncoding
+  try {
+    [Console]::InputEncoding = New-Object Text.UTF8Encoding $false
+    $p = [Diagnostics.Process]::Start($psi)
+  } finally { [Console]::InputEncoding = $previousEncoding }
   $p.StandardInput.Write($value)
   $p.StandardInput.Close()
   $null = $p.StandardOutput.ReadToEndAsync(); $null = $p.StandardError.ReadToEndAsync()     # drained, not shown

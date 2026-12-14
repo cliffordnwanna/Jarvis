@@ -18,7 +18,7 @@ import os
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 
 from backend.auth import get_current_user
-from backend.channels import get_channel, linking
+from backend.channels import env_value, get_channel, linking
 from backend.db.postgres import get_supabase
 
 logger = logging.getLogger(__name__)
@@ -34,7 +34,7 @@ def _channel_or_404():
 
 
 def _bot_username() -> str | None:
-    name = (os.getenv("TELEGRAM_BOT_USERNAME") or "").strip().lstrip("@")
+    name = env_value("TELEGRAM_BOT_USERNAME").lstrip("@")
     return name or None
 
 
@@ -73,7 +73,7 @@ async def unlink(user_id: str = Depends(get_current_user)):
 
 
 def _secret_ok(supplied: str | None) -> bool:
-    expected = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
+    expected = env_value("TELEGRAM_WEBHOOK_SECRET")
     if len(expected) < 24:
         return False
     return hmac.compare_digest((supplied or "").encode(), expected.encode())

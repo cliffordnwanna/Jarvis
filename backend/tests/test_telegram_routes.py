@@ -98,6 +98,23 @@ class TelegramRouteTests(unittest.IsolatedAsyncioTestCase):
             await self.hook(update(4242, f"/start {code}"), secret="short")
         self.assertEqual(self.channel.sent, [])
 
+    async def test_values_stored_with_a_byte_order_mark_still_work(self):
+        # What production had: every TELEGRAM_* value set by setup-telegram.ps1 began with U+FEFF.
+        bom = {"TELEGRAM_WEBHOOK_SECRET": "﻿" + SECRET, "TELEGRAM_BOT_USERNAME": "﻿jarvis_test_bot"}
+        with patch.dict(os.environ, {**ON, **bom}):
+            body = (await self.client.post("/telegram/link")).json()
+            self.assertEqual(body["deep_link"], f"https://t.me/jarvis_test_bot?start={body['code']}")
+            await self.hook(update(4242, body["code"]), secret=SECRET)     # Telegram sends the secret without the mark
+            self.assertTrue((await self.client.get("/telegram/link")).json()["linked"])
+
+    def test_env_value_strips_the_mark_and_whitespace_only(self):
+        from backend.channels import env_value
+        for stored in ("﻿abc", " ﻿abc\r\n", "abc"):
+            with patch.dict(os.environ, {"X_TEST_VALUE": stored}):
+                self.assertEqual(env_value("X_TEST_VALUE"), "abc", repr(stored))
+        with patch.dict(os.environ, {"X_TEST_VALUE": "a﻿b"}):
+            self.assertEqual(env_value("X_TEST_VALUE"), "a﻿b")              # only a leading mark is removed
+
     async def test_a_bare_code_links_through_the_webhook(self):
         with patch.dict(os.environ, ON):
             code = (await self.client.post("/telegram/link")).json()["code"]
