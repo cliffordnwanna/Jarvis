@@ -39,6 +39,7 @@ class Migration012Tests(unittest.TestCase):
         self.assertIn("check (status not in ('done', 'failed') or processed_at is not null)", SQL)
         self.assertIn("check (status in ('pending', 'processing', 'done', 'failed'))", SQL)
         self.assertIn("check (error_code is null or length(error_code) <= 40)", SQL)
+        self.assertIn("check (reply_kind is null or (status = 'done' and reply_kind in ('full', 'pointer')))", SQL)
 
     def test_every_security_definer_function_is_locked_down(self):
         functions = re.findall(r"create or replace function public\.(\w+)\(\)(.*?)\$\$;", SQL, re.S)

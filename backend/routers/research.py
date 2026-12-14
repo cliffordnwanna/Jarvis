@@ -66,21 +66,70 @@ async def agent_deep(request: Request, background_tasks: BackgroundTasks, user_i
     return await run_deep(request, background_tasks, user_id, body)
 
 
-async def run_deep(request: Request, background_tasks: BackgroundTasks, user_id: str, body):
-    """The Deep turn itself. Called by POST /agent/deep and by the /agent auto-router (backend/research/router.py)."""
+DEEP_INTERRUPTED = "The research run was interrupted. Nothing was saved."
+DEEP_NOT_SAVED = "The answer could not be saved to the conversation."
+
+
+async def deep_events(app, user_id: str, thread_id: str, content: str, source: str = "text"):
+    """One Deep turn as events, shared by the app (run_deep below: SSE) and Telegram (backend/telegram_inbox.py: collected).
+    Yields ("goal", goal) first, then ("limit", message) and stops when the daily cap is reached, or ("ready", None); then ("progress", text)...,
+    ("fatal", message) and stops if the run fails (nothing saved), ("error", message) if only saving failed, then ("content", answer).
+    Raises HTTPException(404) before anything is yielded when the research thread belongs to another user."""
     from backend import main as app_main
     from backend.research import graph as research
-    thread_id = str(body.thread_id or uuid4())
-    is_first = await app_main.get_or_create_conversation(thread_id, user_id)
-    graph = get_research_graph(request.app)
+    from backend.research.router import strip_prefix
+    graph = get_research_graph(app)
     run_config = {"configurable": {"thread_id": research_thread(user_id, thread_id)}, "recursion_limit": 40}
     prior = await graph.aget_state(run_config)
     if prior.values and prior.values.get("user_id") != user_id:
         raise HTTPException(404, "Record not found")
-    from backend.research.router import strip_prefix
-    goal = strip_prefix(body.messages[-1].content) or body.messages[-1].content
+    goal = strip_prefix(content) or content
+    yield ("goal", goal)
     limit_message = await asyncio.to_thread(usage.check, user_id)
     if limit_message:
+        yield ("limit", limit_message)
+        return
+    yield ("ready", None)                              # nothing has run yet; the caller may now start its response
+    try:
+        async with asyncio.timeout(config.budget().max_seconds + 30):
+            async for chunk in graph.astream(research.initial_input(user_id, goal), run_config, stream_mode="custom"):
+                if isinstance(chunk, dict) and chunk.get("progress"):
+                    yield ("progress", chunk["progress"])
+        state = (await graph.aget_state(run_config)).values
+    except Exception as exc:
+        logger.error("Deep research failed (%s)", type(exc).__name__)
+        yield ("fatal", DEEP_INTERRUPTED)
+        return
+    answer = state.get("answer") or "I couldn't produce a checked answer."
+    bd = state.get("budget", {})
+    logger.info("[research] status=%s route=%s searches=%s fetches=%s llm_calls=%s usd=%.4f seconds=%.1f ledger=%s fallback=%s timings=%s",
+                state.get("status"), state.get("route"), bd.get("searches"), bd.get("fetches"), bd.get("llm_calls"), bd.get("usd", 0),
+                config.now() - bd.get("started", config.now()), len(state.get("ledger") or []), state.get("synth_fallback"), state.get("timings"))
+    deep_meta = {"deep": {"searches": int(bd.get("searches") or 0), "fetches": int(bd.get("fetches") or 0)}}
+    try:
+        if source == "text":
+            await app_main.persist_message(thread_id, user_id, "user", goal)
+            await app_main.persist_message(thread_id, user_id, "assistant", answer, extra_meta=deep_meta)
+        else:
+            await asyncio.to_thread(app_main.persist_turn, thread_id, user_id, "user", goal, source)
+            await asyncio.to_thread(app_main.persist_turn, thread_id, user_id, "assistant", answer, source, deep_meta)
+    except Exception as exc:
+        logger.error("Deep research persistence failed (%s)", type(exc).__name__)
+        yield ("error", DEEP_NOT_SAVED)
+    else:
+        await _remember_in_chat(app, thread_id, user_id, goal, answer)
+    yield ("content", answer)
+
+
+async def run_deep(request: Request, background_tasks: BackgroundTasks, user_id: str, body):
+    """The Deep turn itself. Called by POST /agent/deep and by the /agent auto-router (backend/research/router.py)."""
+    from backend import main as app_main
+    thread_id = str(body.thread_id or uuid4())
+    is_first = await app_main.get_or_create_conversation(thread_id, user_id)
+    events = deep_events(request.app, user_id, thread_id, body.messages[-1].content)
+    _, goal = await anext(events)                      # ownership is checked here, before any response starts
+    kind, limit_message = await anext(events)          # ("limit", message) or ("ready", None): the research run has not started
+    if kind == "limit":
         async def refused():
             yield _sse({"content": limit_message})
             yield "data: [DONE]\n\n"
@@ -89,31 +138,16 @@ async def run_deep(request: Request, background_tasks: BackgroundTasks, user_id:
         background_tasks.add_task(app_main._update_title_async, thread_id, user_id, goal)
 
     async def stream():
-        try:
-            async with asyncio.timeout(config.budget().max_seconds + 30):
-                async for chunk in graph.astream(research.initial_input(user_id, goal), run_config, stream_mode="custom"):
-                    if isinstance(chunk, dict) and chunk.get("progress"):
-                        yield _sse({"progress": chunk["progress"]})
-            state = (await graph.aget_state(run_config)).values
-        except Exception as exc:
-            logger.error("Deep research failed (%s)", type(exc).__name__)
-            yield _sse({"error": "The research run was interrupted. Nothing was saved."})
-            return
-        answer = state.get("answer") or "I couldn't produce a checked answer."
-        bd = state.get("budget", {})
-        logger.info("[research] status=%s route=%s searches=%s fetches=%s llm_calls=%s usd=%.4f seconds=%.1f ledger=%s fallback=%s timings=%s",
-                    state.get("status"), state.get("route"), bd.get("searches"), bd.get("fetches"), bd.get("llm_calls"), bd.get("usd", 0),
-                    config.now() - bd.get("started", config.now()), len(state.get("ledger") or []), state.get("synth_fallback"), state.get("timings"))
-        try:
-            await app_main.persist_message(thread_id, user_id, "user", goal)
-            await app_main.persist_message(thread_id, user_id, "assistant", answer,
-                                           extra_meta={"deep": {"searches": int(bd.get("searches") or 0), "fetches": int(bd.get("fetches") or 0)}})
-        except Exception as exc:
-            logger.error("Deep research persistence failed (%s)", type(exc).__name__)
-            yield _sse({"error": "The answer could not be saved to the conversation."})
-        else:
-            await _remember_in_chat(request.app, thread_id, user_id, goal, answer)
-        yield _sse({"content": answer})
+        async for kind, value in events:
+            if kind == "progress":
+                yield _sse({"progress": value})
+            elif kind == "fatal":
+                yield _sse({"error": value})
+                return
+            elif kind == "error":
+                yield _sse({"error": value})
+            elif kind == "content":
+                yield _sse({"content": value})
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(stream(), media_type="text/event-stream")

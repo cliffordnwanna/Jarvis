@@ -330,16 +330,11 @@ async def agent_endpoint(request: Request, body: AgentInput, background_tasks: B
     request_started = time.perf_counter()
     # Deep auto-routing (flag JARVIS_DEEP_AUTO, needs JARVIS_RESEARCH too; both off by default): a research question goes to the Deep graph, which
     # streams the same SSE shape plus progress events. Memory, tool and chat turns never leave this function.
-    from backend.research import router as deep_router, config as research_config
+    from backend.research import router as deep_router
     # Rules only (free, offline): did the gate see an outside-world factual question or research phrase? Used for the "Verify with sources" action.
     outside_fact = bool(body.messages) and deep_router.classify(body.messages[-1].content)[0] in ("deep", "ambiguous")
-    if deep_router.enabled() and research_config.enabled() and body.messages:
-        from backend.research import deps as research_deps
-        live = research_deps.live()
-        route, reason = await deep_router.decide(body.messages[-1].content, deep_router.nano_route, lambda q: live.memory(q, user_id))
-        logger.info("[router] route=%s reason=%s", route, reason)
-        if route == "deep":
-            return await research_api.run_deep(request, background_tasks, user_id, body)
+    if body.messages and await routes_to_deep(user_id, body.messages[-1].content):
+        return await research_api.run_deep(request, background_tasks, user_id, body)
     timing.start()
     raw_messages = [message.model_dump() for message in body.messages]
     thread_id = str(body.thread_id or uuid4())
@@ -377,6 +372,18 @@ async def agent_endpoint(request: Request, body: AgentInput, background_tasks: B
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(stream(), media_type="text/event-stream")
+
+
+async def routes_to_deep(user_id: str, content: str) -> bool:
+    """The Deep auto-router decision (flags JARVIS_DEEP_AUTO and JARVIS_RESEARCH, both off by default), shared by /agent and Telegram."""
+    from backend.research import router as deep_router, config as research_config
+    if not (content and deep_router.enabled() and research_config.enabled()):
+        return False
+    from backend.research import deps as research_deps
+    live = research_deps.live()
+    route, reason = await deep_router.decide(content, deep_router.nano_route, lambda q: live.memory(q, user_id))
+    logger.info("[router] route=%s reason=%s", route, reason)
+    return route == "deep"
 
 
 TURN_INTERRUPTED = "The response was interrupted. It has not been confirmed saved."

@@ -112,9 +112,14 @@ table_name in ('nudge_history', 'users') and column_name in ('subject_key', 'loc
   `main.prepare_text_turn` + `main.text_turn_events`, which `/agent` and `backend/telegram_inbox.py` both use (no prompt change). Webhook
   stores the linked chat's text messages (503 only when that insert fails, so Telegram retries); every drop logs a reason code. The job
   claims once (`attempts` capped at 1), shows "typing…", saves to "Telegram · <day>" (one conversation per local day), replies as plain text,
-  and sends a one-line pointer + app link when a people/email tool ran, money words appear, a people-store name appears, or a nano check says
-  so (fail closed). Stuck rows are failed `unknown_outcome` and the owner is asked to resend. Not included yet: voice notes, the
-  Deep-research router, a conversation deep link in the app (the pointer opens the app home).
+  and applies the privacy rule `TELEGRAM_PRIVACY` (fail closed either way):
+  - `balanced` (default): the owner's own calendar items, email senders and subjects, and reminders are sent; a pointer + app link when an
+    email body was read, a people fact was written, an exchange rate ran, a money amount appears, or the nano check finds personal facts
+    about another person.
+  - `strict`: the Stage 1 rule (any people/email tool, any money word, any people-store name, or the nano check).
+  Each reply is recorded as `reply_kind` full/pointer and the day's counts are logged (counts only). Turns go through the Deep-research
+  auto-router exactly like `/agent` (same flags; the shared `routers.research.deep_events`). Stuck rows are failed `unknown_outcome` and
+  the owner is asked to resend. Not included yet: voice notes, photos, a conversation deep link in the app (the pointer opens the app home).
 
 ## Stage 3: JARVIS decides what is worth saying
 - **Morning briefing v2:** today's calendar, important unread email (sender in the people store, or interview/offer/payment), reminders due
