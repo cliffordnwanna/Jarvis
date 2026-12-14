@@ -67,6 +67,17 @@ No regressions; 0 confident-wrong answers. The two honest abstentions are the sa
 Not covered by these runs: the /agent Deep-research router (the eval endpoint skips it; WIP 90 changed it, covered by offline tests only),
 the voice prompt and voice tools, and the tool-task eval after WIP 88 (last run 12/12 at WIP 88).
 
+### Waiver: WIP 95a-95c (`ef1a588`, `81ff650`, `b32046b`), 2026-12-14, approved by the owner
+The frozen eval was NOT run for this push. Reason: this machine's network timed out on the TLS handshake to every `*.vercel.app` host
+(the API and the frontend; vercel.com and other sites were fine, and the API kept serving cron and app traffic with 200s), and a retry
+failed the same way (question 1: ConnectError). The owner accepted the waiver because neither the eval endpoint
+(`backend/routers/eval_api.py`, its own agent loop) nor any agent prompt or tool description changed: the commits move the `/agent`
+turn into `main.prepare_text_turn` + `main.text_turn_events` (same prompt and graph), split the Deep turn into
+`routers.research.deep_events`, and add the Telegram inbox job, whose only new prompt is the privacy check's balanced variant (not used by
+chat). What did run: offline suites (backend 723, frontend 65, browser 52, tsc clean), the router eval (nano mode: 0/81 chat sent to Deep,
+recall 24/25, gate PASS) and the tool-task eval `--local` (6/6). The owner checks the app with three known-answer questions after
+deploy. Owed: a full frozen run from a network that reaches `*.vercel.app`, recorded here as wip95.
+
 ## Cost control (added after Run 3)
 Measured over all 15 result files (465 answers): 6.12M input tokens (4.05M cached), 27.9k output tokens, about $2 in total,
 roughly $0.17 per full 40-question pass at the published gpt-5.4-mini rates. `eval/run_eval.py` now has `--ids`, `--legacy`,
