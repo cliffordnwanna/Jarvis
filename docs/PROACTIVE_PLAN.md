@@ -108,7 +108,8 @@ table_name in ('nudge_history', 'users') and column_name in ('subject_key', 'loc
 - **History:** each exchange is saved to the owner's conversation, so the app shows it. Replies follow the Stage 1 privacy rule.
 - **Verify:** duplicate `update_id` ignored; unknown chat ignored; the frozen eval still applies because the agent is the same; a real
   round trip under 10 s.
-- **Built (2026-12-14, not pushed, migration 012 not applied, `TELEGRAM_INBOUND` off by default):** the app's `/agent` turn moved into
+- **Built (2026-12-14, not pushed; migration 012 applied 2026-12-14 without `reply_kind`, which 012b adds (not applied yet);
+  `TELEGRAM_INBOUND` off by default):** the app's `/agent` turn moved into
   `main.prepare_text_turn` + `main.text_turn_events`, which `/agent` and `backend/telegram_inbox.py` both use (no prompt change). Webhook
   stores the linked chat's text messages (503 only when that insert fails, so Telegram retries); every drop logs a reason code. The job
   claims once (`attempts` capped at 1), shows "typing…", saves to "Telegram · <day>" (one conversation per local day), replies as plain text,

@@ -1,5 +1,5 @@
-"""Migration 012 (DRAFT, not applied) against CLAUDE.md's new-table and SECURITY DEFINER rules and the Stage 2 inbox design. Text checks
-only: no database."""
+"""Migration 012 (applied 2026-12-14, without reply_kind) and its delta 012b against CLAUDE.md's new-table and SECURITY DEFINER rules and
+the Stage 2 inbox design. Text checks only: no database."""
 import os
 import re
 import unittest
@@ -14,6 +14,9 @@ def read(*parts):
 
 SQL = read("012_telegram_inbox.sql")
 ROLLBACK = read("rollback", "012_telegram_inbox.sql")
+DELTA = read("012b_telegram_reply_kind.sql")
+DELTA_ROLLBACK = read("rollback", "012b_telegram_reply_kind.sql")
+REPLY_KIND_CHECK = "check (reply_kind is null or (status = 'done' and reply_kind in ('full', 'pointer')))"
 
 
 class Migration012Tests(unittest.TestCase):
@@ -39,7 +42,6 @@ class Migration012Tests(unittest.TestCase):
         self.assertIn("check (status not in ('done', 'failed') or processed_at is not null)", SQL)
         self.assertIn("check (status in ('pending', 'processing', 'done', 'failed'))", SQL)
         self.assertIn("check (error_code is null or length(error_code) <= 40)", SQL)
-        self.assertIn("check (reply_kind is null or (status = 'done' and reply_kind in ('full', 'pointer')))", SQL)
 
     def test_every_security_definer_function_is_locked_down(self):
         functions = re.findall(r"create or replace function public\.(\w+)\(\)(.*?)\$\$;", SQL, re.S)
@@ -80,6 +82,33 @@ class Migration012Tests(unittest.TestCase):
             self.assertIn(statement, ROLLBACK)
         for other in ("messages", "conversations", "telegram_links", "notification_deliveries", "delete from", "truncate"):
             self.assertNotIn(other, ROLLBACK)
+        self.assertIn("drop column if exists reply_kind", ROLLBACK)                # undoes 012b too
+
+
+class Migration012bTests(unittest.TestCase):
+    """012 was applied without reply_kind; 012b adds only that column and its check, safely re-runnable."""
+
+    def test_012_as_applied_has_no_reply_kind(self):
+        self.assertNotIn("reply_kind", SQL)
+
+    def test_012b_is_only_the_delta(self):
+        self.assertIn("alter table public.telegram_inbox add column if not exists reply_kind text;", DELTA)
+        self.assertIn("drop constraint if exists telegram_inbox_reply_kind;", DELTA)
+        self.assertIn(f"add constraint telegram_inbox_reply_kind\n  {REPLY_KIND_CHECK};", DELTA)
+        for absent in ("create table", "create or replace function", "cron.", "grant ", "drop table", "delete from", "update ", "text,"):
+            self.assertNotIn(absent, DELTA, absent)
+
+    def test_the_check_allows_exactly_what_the_job_writes(self):
+        from backend import telegram_inbox
+        source = open(telegram_inbox.__file__, encoding="utf-8").read()
+        self.assertIn('kind = "pointer" if pointer else "full"', source)
+        self.assertIn('_close(db, update_id, claimed_at, fixed, "done", None, thread_id, kind)', source)
+
+    def test_012b_rollback_drops_only_the_column_and_check(self):
+        self.assertIn("drop constraint if exists telegram_inbox_reply_kind", DELTA_ROLLBACK)
+        self.assertIn("drop column if exists reply_kind", DELTA_ROLLBACK)
+        for other in ("drop table", "drop function", "cron.", "delete from", "truncate"):
+            self.assertNotIn(other, DELTA_ROLLBACK)
 
 
 if __name__ == "__main__":
