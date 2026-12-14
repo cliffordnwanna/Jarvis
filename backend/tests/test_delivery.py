@@ -181,6 +181,40 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((ch.sent, d["status"], d["last_error_code"]), ([], "failed", "unknown_outcome"))
         self.assertEqual((first["stuck"], second["stuck"]), (1, 0))
 
+    async def test_a_stuck_owner_reminder_or_alert_is_resent_once_marked_as_a_possible_repeat(self):
+        for kind, nudge_type in (("owner_reminder", "relationship_reminder"), ("system_failure", "system_failure")):
+            nudges = [{"id": "n1", "user_id": A, "message": "Take the medicine.", "nudge_type": nudge_type, "person_id": None}]
+            stuck = row(kind=kind, bypass=True, status="sending", attempts=1, claimed_at=(NOON - timedelta(minutes=30)).isoformat())
+            db, ch = world(stuck, nudges=nudges), fake.FakeChannel()
+            first = await run(db, ch)
+            d = db.rows["notification_deliveries"][0]
+            self.assertEqual(ch.sent, [("4242", "(may be a repeat) Take the medicine.")], kind)
+            self.assertEqual((d["status"], d["last_error_code"], d["attempts"], first["resent"]), ("sent", "resent", 2, 1), kind)
+
+    async def test_a_resend_is_never_repeated(self):
+        nudges = [{"id": "n1", "user_id": A, "message": "Take the medicine.", "nudge_type": "relationship_reminder", "person_id": None}]
+        # the re-send itself got stuck: it is settled as unknown, not sent a third time
+        stuck = row(kind="owner_reminder", bypass=True, status="sending", attempts=2, last_error_code="resent",
+                    claimed_at=(NOON - timedelta(minutes=30)).isoformat())
+        db, ch = world(stuck, nudges=nudges), fake.FakeChannel()
+        out = await run(db, ch)
+        d = db.rows["notification_deliveries"][0]
+        self.assertEqual((ch.sent, d["status"], d["last_error_code"], out["resent"]), ([], "failed", "unknown_outcome", 0))
+        # a re-send that fails is final too
+        stuck = row(kind="owner_reminder", bypass=True, status="sending", attempts=1, claimed_at=(NOON - timedelta(minutes=30)).isoformat())
+        db, ch = world(stuck, nudges=nudges), fake.FakeChannel(fail_with="502")
+        await run(db, ch)
+        await run(db, ch, now=NOON + timedelta(hours=1))
+        d = db.rows["notification_deliveries"][0]
+        self.assertEqual((len(ch.sent) if hasattr(ch, "sent") else 0, d["status"], d["last_error_code"]), (0, "failed", "resent_failed"))
+
+    async def test_ordinary_stuck_kinds_are_not_resent(self):
+        for kind in ("goal", "morning_briefing", "relationship_birthday"):
+            stuck = row(kind=kind, status="sending", attempts=1, claimed_at=(NOON - timedelta(minutes=30)).isoformat())
+            db, ch = world(stuck), fake.FakeChannel()
+            await run(db, ch)
+            self.assertEqual((ch.sent, db.rows["notification_deliveries"][0]["last_error_code"]), ([], "unknown_outcome"), kind)
+
     async def test_two_runs_cannot_both_reclaim_a_stuck_row(self):
         old = (NOON - timedelta(minutes=30)).isoformat()
         db, ch = world(row(status="sending", attempts=1, claimed_at=old)), fake.FakeChannel()

@@ -9,8 +9,12 @@ Called by migration 011's pg_net trigger (on insert) and its 1-minute pg_cron sw
               (bot messages are not end-to-end encrypted)
   4. result:  sent (sent_at) / pending again after a backoff (1 min, then 5) / failed after MAX_ATTEMPTS; only the error CODE is stored
 Stuck = status 'sending' and claimed_at older than STUCK_AFTER (the process died mid-send); never judged by send_after, which is only the
-due time. One run reclaims it, with a conditional update on the old claimed_at, and marks it failed 'unknown_outcome', never re-sent:
-the message may already have arrived. Off unless NOTIFY_DB_KEYS=1 (migration 010). With the channel off (TELEGRAM_ENABLED != 1 or no
+due time. One run reclaims it, with a conditional update on the old claimed_at. Ordinary kinds are then marked failed 'unknown_outcome'
+and never re-sent (the message may already have arrived). Owner reminders and failure alerts (notify.BYPASS) are re-sent ONCE, prefixed
+"(may be a repeat) ", because a reminder that never arrives is worse than one seen twice: the reclaim itself records last_error_code
+'resent', so a re-send that gets stuck is settled as unknown and one that fails is final ('resent_failed'), never a third send.
+Morning briefings go out as briefing_summary's line of counts and times plus the app link. Off unless NOTIFY_DB_KEYS=1 (migration 010).
+With the channel off (TELEGRAM_ENABLED != 1 or no
 token) due pending rows are marked suppressed 'channel_off', so migration 011's sweep stops calling the job.
 """
 from __future__ import annotations
@@ -68,17 +72,46 @@ def _finish(db, row_id: str, attempts: int, change: dict) -> None:
     db.table("notification_deliveries").update(change).eq("id", row_id).eq("status", "sending").eq("attempts", attempts).execute()
 
 
-def _fail_stuck(db, now: datetime) -> int:
-    """UPDATE ... SET status='failed', last_error_code='unknown_outcome' WHERE id=$id AND status='sending' AND claimed_at=$old:
-    of two runs that both see the stuck row, only one update matches."""
+RESENT, RESENT_FAILED, REPEAT_PREFIX = "resent", "resent_failed", "(may be a repeat) "
+
+
+async def _settle_stuck(db, channel, now: datetime, out: dict) -> None:
+    """Every reclaim is UPDATE ... WHERE id=$id AND status='sending' AND claimed_at=$old: of two runs that both see the stuck row,
+    only one update matches."""
     cutoff = (now - STUCK_AFTER).isoformat()
-    rows = db.table("notification_deliveries").select("id, claimed_at").eq("status", "sending").lt("claimed_at", cutoff).execute().data or []
-    count = 0
+    rows = db.table("notification_deliveries").select("*").eq("status", "sending").lt("claimed_at", cutoff).execute().data or []
     for r in rows:
-        done = db.table("notification_deliveries").update({"status": "failed", "last_error_code": "unknown_outcome"}) \
-            .eq("id", r["id"]).eq("status", "sending").eq("claimed_at", r["claimed_at"]).execute().data
-        count += 1 if done else 0
-    return count
+        mine = lambda q: q.eq("id", r["id"]).eq("status", "sending").eq("claimed_at", r["claimed_at"])
+        if r.get("kind") in notify.BYPASS and r.get("last_error_code") != RESENT:
+            attempts = int(r.get("attempts") or 0) + 1
+            taken = mine(db.table("notification_deliveries").update(
+                {"claimed_at": now.isoformat(), "last_error_code": RESENT, "attempts": attempts})).execute().data
+            if not taken:
+                continue
+            ok = await _send_once(db, channel, {**r, "attempts": attempts}, now, prefix=REPEAT_PREFIX)
+            change = {"status": "sent", "sent_at": now.isoformat()} if ok else {"status": "failed", "last_error_code": RESENT_FAILED}
+            db.table("notification_deliveries").update(change).eq("id", r["id"]).eq("status", "sending").eq("claimed_at", now.isoformat()).execute()
+            out["resent" if ok else "failed"] += 1
+            continue
+        done = mine(db.table("notification_deliveries").update({"status": "failed", "last_error_code": "unknown_outcome"})).execute().data
+        out["stuck"] += 1 if done else 0
+
+
+async def _send_once(db, channel, row: dict, now: datetime, prefix: str = "") -> bool:
+    """One send of a re-claimed row, without retries. False when the nudge or the link is gone, or the channel refuses."""
+    nudges = db.table("nudge_history").select("id, message, nudge_type, person_id").eq("id", row["nudge_id"]).eq("user_id", row["user_id"]).limit(1).execute().data or []
+    address = _address(db, channel, row["user_id"]) if nudges else None
+    if not address:
+        return False
+    text = await _text_for(db, row, nudges[0], now)
+    return bool((await channel.send(address, prefix + text)).ok)
+
+
+async def _text_for(db, row: dict, nudge: dict, now: datetime) -> str:
+    if (row.get("kind") or "") == "morning_briefing":
+        from backend import briefing_summary
+        return await briefing_summary.summary_text(db, row["user_id"], now)
+    return outbound_text(row.get("kind") or "", nudge)
 
 
 def _suppress_channel_off(db, now: datetime) -> int:
@@ -101,12 +134,12 @@ async def deliver_due(db=None, channel=None, now: datetime | None = None) -> dic
     if not notify.db_keys_enabled():                      # migration 010's table may not exist: touch nothing
         return {"skipped": "off"}
     now = now or datetime.now(timezone.utc)
-    out = {"sent": 0, "retry": 0, "failed": 0, "held": 0, "suppressed": 0, "claimed_elsewhere": 0, "stuck": 0, "errors": 0}
+    out = {"sent": 0, "retry": 0, "failed": 0, "held": 0, "suppressed": 0, "claimed_elsewhere": 0, "stuck": 0, "resent": 0, "errors": 0}
     if not notify.delivery_enabled() or channel is None:   # channel off: settle what is due so the sweep goes quiet
         out["suppressed"] = _suppress_channel_off(db, now)
         logger.info("[delivery] channel off: %s due rows suppressed", out["suppressed"])
         return out
-    out["stuck"] = _fail_stuck(db, now)
+    await _settle_stuck(db, channel, now, out)
     due = db.table("notification_deliveries").select("*").eq("status", "pending").lte("send_after", now.isoformat()) \
         .order("send_after").limit(BATCH).execute().data or []
     for row in due:
@@ -154,7 +187,7 @@ async def _deliver_one(db, channel, row: dict, now: datetime, out: dict) -> None
         out["failed"] += 1
         return
 
-    result = await channel.send(address, outbound_text(kind, nudges[0]))
+    result = await channel.send(address, await _text_for(db, row, nudges[0], now))
     if result.ok:
         _finish(db, row["id"], attempts, {"status": "sent", "sent_at": now.isoformat(), "last_error_code": None})
         out["sent"] += 1
