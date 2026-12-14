@@ -13,8 +13,8 @@ function session(userId) {
     user: { id: userId, aud: 'authenticated', email: 'synthetic@example.invalid', app_metadata: {}, user_metadata: {} } }
 }
 
-async function setup(page, { agent, reminders = [], timezone = 'Europe/Paris', signedIn = true, voice = 'limit', messages = [{ role: 'assistant', content: 'Welcome back.' }] } = {}) {
-  const seen = { agent: 0, contextUpdates: 0 }
+async function setup(page, { agent, reminders = [], timezone = 'Europe/Paris', signedIn = true, voice = 'limit', messages = [{ role: 'assistant', content: 'Welcome back.' }], nudges = [] } = {}) {
+  const seen = { agent: 0, contextUpdates: 0, deleted: [] }
   await page.addInitScript(({ key, initial, A, aThread, signedIn }) => {
     if (signedIn) {
       localStorage.setItem(key, JSON.stringify(initial))
@@ -36,7 +36,8 @@ async function setup(page, { agent, reminders = [], timezone = 'Europe/Paris', s
     if (p === `/conversations/${aThread}/messages`) return json({ messages })
     if (p === '/context/update') { seen.contextUpdates++; return json({ status: 'ok' }) }
     if (p === '/world-state') return json({ temporal: { timezone, time_of_day: 'afternoon' }, location: { city: 'Exampleton' }, environment: { weather: { temp_c: 24, condition: 'Clouds' } } })
-    if (p === '/nudges') return json([])
+    if (p === '/nudges') return json(nudges)
+    if (p.startsWith('/nudges/') && req.method() === 'DELETE') { seen.deleted.push(p.split('/').pop()); return json({ status: 'dismissed' }) }
     if (p === '/reminders') return json(reminders)
     if (p === '/voice/token' && voice === 'unreachable') { seen.voiceToken = (seen.voiceToken || 0) + 1; return json({ token: 'x.y.z', room: 'jarvis-x', url: 'wss://livekit.invalid', conversation_id: aThread }) }   // a token, but no LiveKit behind it
     if (p === '/voice/token') { seen.voiceToken = (seen.voiceToken || 0) + 1; return json({ detail: 'Live voice is at today\'s limit (30 of 30 minutes). It resets at midnight UTC.' }, 429) }
@@ -147,6 +148,27 @@ test.describe('phone viewport', () => {
     await jump.click()
     await expect(page.getByText('The very last reply.')).toBeInViewport()
     await expect(jump).toHaveCount(0)
+  })
+
+  test('Today: every control is at least 44x44 with a name; Dismiss removes the nudge on the server', async ({ page }) => {
+    const nudges = [
+      { id: 'n1', nudge_type: 'goal', priority: 'low', message: "You haven't touched 'Finish the thesis' in 9 days.", delivered_at: '2026-12-14T06:00:00Z' },
+      { id: 'n2', nudge_type: 'relationship_birthday', priority: 'high', person_id: 'p1', message: "Ada's birthday is in 2 days.", delivered_at: '2026-12-14T07:00:00Z' },
+      { id: 'n3', nudge_type: 'reminder', priority: 'medium', message: 'Reminder: stretch', delivered_at: '2026-12-14T08:00:00Z' },
+    ]
+    const seen = await setup(page, { nudges })
+    await page.getByRole('button', { name: /^Today/ }).click()
+    const sheet = page.getByRole('dialog', { name: 'Today' })
+    await expect(sheet.getByText('Reminder: stretch')).toBeVisible()
+    const controls = await sheet.evaluate(root => [...root.querySelectorAll('button, a[href]')].map(el => {
+      const r = el.getBoundingClientRect(); return { name: (el.getAttribute('aria-label') || el.innerText).trim(), w: Math.round(r.width), h: Math.round(r.height) }
+    }).filter(c => c.w && c.h))
+    expect(controls.filter(c => c.w < 44 || c.h < 44)).toEqual([])
+    expect(controls.filter(c => !c.name)).toEqual([])
+    for (const name of ['View profile', 'Mark done today']) await expect(sheet.getByRole('button', { name })).toBeVisible()
+    await sheet.getByRole('article', { name: 'Reminder: stretch' }).getByRole('button', { name: 'Dismiss' }).click()
+    await expect(sheet.getByText('Reminder: stretch')).toHaveCount(0)
+    expect(seen.deleted).toEqual(['n3'])
   })
 
   test('pinch-zoom is allowed (no user-scalable=no / maximum-scale)', async ({ page }) => {

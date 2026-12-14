@@ -108,50 +108,40 @@ export function NudgePanel({ token, onPersonClick, onGoalTouch, onClose }: Nudge
             const bgClass = typeStyle ? typeStyle.bg : (nudge.priority === 'high' ? 'bg-jarvis-danger/5' : 'bg-jarvis-raised')
             const dotColor = typeStyle ? typeStyle.dot : 'bg-jarvis-danger-strong'
             return (
-            <div
+            <article
               key={nudge.id}
-              className={`
-                relative rounded-xl border p-3 transition-all duration-200
-                ${borderClass} ${bgClass}
-                ${dismissing.has(nudge.id) ? 'opacity-0 scale-95' : 'opacity-100 scale-100'}
-              `}
+              aria-label={nudge.message}
+              className={`rounded-xl border transition-all duration-200 ${borderClass} ${bgClass} ${dismissing.has(nudge.id) ? 'scale-95 opacity-0' : 'scale-100 opacity-100'}`}
             >
-              {(nudge.priority === 'high' || typeStyle) && (
-                <div className={`absolute top-2 left-2 w-1.5 h-1.5 rounded-full ${dotColor}`} />
-              )}
-              <button
-                onClick={() => dismiss(nudge.id)}
-                className="absolute top-2 right-2 text-jarvis-muted hover:text-jarvis-text transition-colors"
-              >
-                <X size={12} />
-              </button>
-
-              <div className="flex items-start gap-2 pr-4 pl-1">
-                <div className="mt-1 flex-shrink-0">
-                  {NUDGE_ICONS[nudge.nudge_type] || <Bell size={14} className="text-jarvis-muted" />}
+              <div className="flex items-start gap-3 py-1 pl-3 pr-1">
+                <div className="relative mt-3 shrink-0" aria-hidden="true">
+                  {NUDGE_ICONS[nudge.nudge_type] || <Bell size={16} className="text-jarvis-muted" />}
+                  {(nudge.priority === 'high' || typeStyle) && <span className={`absolute -right-1 -top-1 h-2 w-2 rounded-full ${dotColor}`} />}
                 </div>
-                <p className="text-sm text-jarvis-text leading-snug">{nudge.message}</p>
+                <p className="min-w-0 flex-1 py-2 text-sm leading-snug text-jarvis-text">{nudge.message}</p>
+                <button onClick={() => dismiss(nudge.id)} aria-label="Dismiss" title="Dismiss"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-jarvis-muted transition-colors hover:bg-jarvis-raised hover:text-jarvis-text">
+                  <X size={16} />
+                </button>
               </div>
 
-              <div className="flex gap-2 mt-2 ml-6">
-                {nudge.nudge_type.startsWith('relationship') && nudge.person_id && (
-                  <button
-                    onClick={() => onPersonClick?.(nudge.person_id!)}
-                    className="text-xs text-jarvis-link hover:underline"
-                  >
-                    View profile →
-                  </button>
-                )}
-                {nudge.nudge_type === 'goal' && (
-                  <button
-                    onClick={() => { onGoalTouch?.(nudge.message); dismiss(nudge.id) }}
-                    className="text-xs text-jarvis-success hover:underline"
-                  >
-                    Mark done today →
-                  </button>
-                )}
-              </div>
-            </div>
+              {((nudge.nudge_type.startsWith('relationship') && nudge.person_id) || nudge.nudge_type === 'goal') && (
+                <div className="flex gap-2 pb-1 pl-9 pr-3">
+                  {nudge.nudge_type.startsWith('relationship') && nudge.person_id && (
+                    <button onClick={() => onPersonClick?.(nudge.person_id!)}
+                      className="inline-flex min-h-11 items-center rounded-lg px-2 text-sm text-jarvis-link hover:bg-jarvis-raised">
+                      View profile
+                    </button>
+                  )}
+                  {nudge.nudge_type === 'goal' && (
+                    <button onClick={() => { onGoalTouch?.(nudge.message); dismiss(nudge.id) }}
+                      className="inline-flex min-h-11 items-center rounded-lg px-2 text-sm text-jarvis-success hover:bg-jarvis-raised">
+                      Mark done today
+                    </button>
+                  )}
+                </div>
+              )}
+            </article>
           )})
         )}
       </div>
