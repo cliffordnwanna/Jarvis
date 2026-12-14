@@ -11,6 +11,7 @@ import os
 
 from fastapi import APIRouter, Header, HTTPException
 
+from backend import delivery
 from backend import scheduler as jobs
 from backend.portfolio import job as portfolio_job
 
@@ -24,6 +25,8 @@ JOBS = {
     "recompute_strength_signals": jobs.recompute_strength_signals,  # 00:00 UTC
     "morning_weather_briefing": jobs.morning_weather_briefing,  # 02:00 UTC
     "portfolio_sync": portfolio_job.run,                        # 03:00 UTC; a no-op unless JARVIS_PORTFOLIO=1
+    "deliver": delivery.run,                                    # migration 011: on delivery insert + a 1-minute sweep when something is due;
+                                                                # a no-op unless NOTIFY_DB_KEYS=1 and TELEGRAM_ENABLED=1
 }
 JOB_TIMEOUT_SECONDS = 240
 

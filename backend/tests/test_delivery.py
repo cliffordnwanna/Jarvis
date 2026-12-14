@@ -1,0 +1,163 @@
+"""The delivery job (docs/PROACTIVE_PLAN.md, Stage 1): sends pending notification_deliveries through the enabled channel.
+
+Claims with a conditional update (pending -> sending WHERE status = 'pending' AND attempts = n) so two runs never send one row; applies the
+same quiet hours, daily cap and bypass kinds as notify(); retries with backoff and gives up after 3 attempts, storing the error code only;
+messages about people or money go out as a pointer to the app. Offline: in-memory tables, the fake channel, fixed clocks.
+"""
+import os
+import unittest
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
+
+from backend import delivery
+from backend.channels import fake
+from backend.tests.support import A, Database
+
+ON = {"NOTIFY_DB_KEYS": "1", "TELEGRAM_ENABLED": "1"}
+NOON = datetime(2026, 12, 14, 11, 0, tzinfo=timezone.utc)          # 12:00 Lagos
+
+
+def world(*deliveries, nudges=None, linked=True):
+    db = Database()
+    db.rows["users"] = [{"id": A, "timezone": "Africa/Lagos"}]
+    db.rows["telegram_links"] = [{"user_id": A, "chat_id": "4242" if linked else None, "linked_at": "x" if linked else None, "code_hash": None}]
+    db.rows["nudge_history"] = nudges if nudges is not None else [{"id": "n1", "user_id": A, "message": "Pick up the thesis this week.", "nudge_type": "goal", "person_id": None}]
+    db.rows["notification_deliveries"] = [dict(d) for d in deliveries]
+    return db
+
+
+def row(**over):
+    base = {"id": "d1", "user_id": A, "nudge_id": "n1", "channel": "telegram", "kind": "goal", "bypass": False, "status": "pending",
+            "attempts": 0, "last_error_code": None, "send_after": (NOON - timedelta(minutes=1)).isoformat(), "local_date": "2026-12-14", "sent_at": None}
+    return {**base, **over}
+
+
+async def run(db, channel, now=NOON, env=ON):
+    with patch.dict(os.environ, env):
+        return await delivery.deliver_due(db=db, channel=channel, now=now)
+
+
+class DeliveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_off_by_default_sends_nothing(self):
+        db, ch = world(row()), fake.FakeChannel()
+        out = await run(db, ch, env={"NOTIFY_DB_KEYS": "0", "TELEGRAM_ENABLED": "0"})
+        self.assertEqual(out["skipped"], "off")
+        self.assertEqual((ch.sent, db.rows["notification_deliveries"][0]["status"]), ([], "pending"))
+
+    async def test_a_due_row_is_sent_once_and_marked_sent(self):
+        db, ch = world(row()), fake.FakeChannel()
+        out = await run(db, ch)
+        self.assertEqual(ch.sent, [("4242", "Pick up the thesis this week.")])
+        d = db.rows["notification_deliveries"][0]
+        self.assertEqual((d["status"], d["attempts"], d["sent_at"]), ("sent", 1, NOON.isoformat()))
+        self.assertEqual(out["sent"], 1)
+        await run(db, ch)                                                     # a second run finds nothing to do
+        self.assertEqual(len(ch.sent), 1)
+
+    async def test_not_yet_due_rows_wait(self):
+        db, ch = world(row(send_after=(NOON + timedelta(minutes=5)).isoformat())), fake.FakeChannel()
+        await run(db, ch)
+        self.assertEqual((ch.sent, db.rows["notification_deliveries"][0]["status"]), ([], "pending"))
+
+    async def test_a_row_claimed_by_another_run_is_not_sent_twice(self):
+        db, ch = world(row()), fake.FakeChannel()
+        real_table = db.table
+
+        def table(name):
+            q = real_table(name)
+            if name == "notification_deliveries":
+                original = q.update
+                def update(payload):
+                    if payload.get("status") == "sending":                    # another run claims it between our read and our claim
+                        db.rows["notification_deliveries"][0].update({"status": "sending", "attempts": 1})
+                    return original(payload)
+                q.update = update
+            return q
+        db.table = table
+        out = await run(db, ch)
+        self.assertEqual((ch.sent, out["claimed_elsewhere"]), ([], 1))
+
+    async def test_failures_retry_with_backoff_then_give_up_after_3(self):
+        db, ch = world(row()), fake.FakeChannel(fail_with="429")
+        await run(db, ch)
+        d = db.rows["notification_deliveries"][0]
+        self.assertEqual((d["status"], d["attempts"], d["last_error_code"]), ("pending", 1, "429"))
+        self.assertEqual(d["send_after"], (NOON + delivery.BACKOFF[0]).isoformat())
+        await run(db, ch, now=NOON + delivery.BACKOFF[0])
+        d = db.rows["notification_deliveries"][0]
+        self.assertEqual((d["status"], d["attempts"]), ("pending", 2))
+        self.assertEqual(d["send_after"], (NOON + delivery.BACKOFF[0] + delivery.BACKOFF[1]).isoformat())
+        await run(db, ch, now=NOON + delivery.BACKOFF[0] + delivery.BACKOFF[1])
+        d = db.rows["notification_deliveries"][0]
+        self.assertEqual((d["status"], d["attempts"], d["last_error_code"]), ("failed", 3, "429"))
+        await run(db, ch, now=NOON + timedelta(days=1))
+        self.assertEqual(db.rows["notification_deliveries"][0]["attempts"], 3)          # never a 4th
+
+    async def test_quiet_hours_at_send_time_hold_until_0630(self):
+        night = datetime(2026, 12, 14, 22, 0, tzinfo=timezone.utc)                       # 23:00 Lagos
+        db, ch = world(row(send_after=(night - timedelta(minutes=1)).isoformat())), fake.FakeChannel()
+        await run(db, ch, now=night)
+        d = db.rows["notification_deliveries"][0]
+        self.assertEqual((ch.sent, d["status"], d["attempts"]), ([], "pending", 0))
+        self.assertEqual(d["send_after"], datetime(2026, 12, 15, 5, 30, tzinfo=timezone.utc).isoformat())
+
+    async def test_bypass_kinds_go_out_at_night(self):
+        night = datetime(2026, 12, 14, 22, 0, tzinfo=timezone.utc)
+        nudges = [{"id": "n1", "user_id": A, "message": "Take the medicine.", "nudge_type": "relationship_reminder", "person_id": None}]
+        db, ch = world(row(kind="owner_reminder", bypass=True, send_after=night.isoformat()), nudges=nudges), fake.FakeChannel()
+        await run(db, ch, now=night)
+        self.assertEqual(ch.sent, [("4242", "Take the medicine.")])
+
+    async def test_the_daily_cap_is_checked_again_at_send_time(self):
+        sent_today = [row(id=f"s{i}", status="sent", nudge_id=f"x{i}") for i in range(delivery.notify.DAILY_CAP)]
+        db, ch = world(row(), *sent_today), fake.FakeChannel()
+        await run(db, ch)
+        d = next(r for r in db.rows["notification_deliveries"] if r["id"] == "d1")
+        self.assertEqual((ch.sent, d["status"], d["last_error_code"]), ([], "suppressed", "daily_cap"))
+
+    async def test_an_unlinked_owner_fails_without_retry(self):
+        db, ch = world(row(), linked=False), fake.FakeChannel()
+        await run(db, ch)
+        d = db.rows["notification_deliveries"][0]
+        self.assertEqual((ch.sent, d["status"], d["last_error_code"]), ([], "failed", "not_linked"))
+
+    async def test_people_and_money_go_out_as_a_pointer_to_the_app(self):
+        cases = [
+            ({"nudge_type": "relationship_birthday", "person_id": "p1", "message": "Ada's birthday is today."}, "relationship_birthday"),
+            ({"nudge_type": "relationship_reminder", "person_id": None, "message": "Pay the ₦250,000 rent to the landlord."}, "owner_reminder"),
+            ({"nudge_type": "relationship_reminder", "person_id": None, "message": "Check the bank transfer from work."}, "owner_reminder"),
+            ({"nudge_type": "morning_briefing", "person_id": None, "message": "Good morning. Ada's birthday is in 2 days."}, "morning_briefing"),
+        ]
+        for nudge, kind in cases:
+            db = world(row(kind=kind), nudges=[{"id": "n1", "user_id": A, **nudge}])
+            ch = fake.FakeChannel()
+            with patch.dict(os.environ, {"JARVIS_APP_URL": "https://app.example.invalid"}):
+                await run(db, ch)
+            [(address, text)] = ch.sent
+            self.assertNotIn(nudge["message"], text, kind)
+            self.assertIn("https://app.example.invalid", text, kind)
+            for word in ("Ada", "250,000", "bank", "landlord"):
+                self.assertNotIn(word, text, kind)
+
+    async def test_stuck_sending_rows_are_failed_not_resent(self):
+        stuck = row(status="sending", attempts=1, send_after=(NOON - timedelta(minutes=30)).isoformat())
+        db, ch = world(stuck), fake.FakeChannel()
+        out = await run(db, ch)
+        d = db.rows["notification_deliveries"][0]
+        self.assertEqual((ch.sent, d["status"], d["last_error_code"], out["stuck"]), ([], "failed", "unknown_outcome", 1))
+
+    async def test_a_storage_error_on_one_row_does_not_stop_the_others(self):
+        db, ch = world(row(id="d1", nudge_id="missing"), row(id="d2")), fake.FakeChannel()
+        out = await run(db, ch)
+        self.assertEqual(ch.sent, [("4242", "Pick up the thesis this week.")])
+        self.assertEqual(out["sent"], 1)
+
+
+class InternalJobTests(unittest.TestCase):
+    def test_deliver_is_an_allowlisted_internal_job(self):
+        from backend.routers import internal
+        self.assertIs(internal.JOBS["deliver"], delivery.run)
+
+
+if __name__ == "__main__":
+    unittest.main()
