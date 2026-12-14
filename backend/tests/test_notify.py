@@ -244,5 +244,84 @@ class BirthdayPathsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(db.rows["nudge_history"]), 1)
 
 
+class BriefingAndGoalPathsTests(unittest.IsolatedAsyncioTestCase):
+    """The morning briefing and stale-goal nudges go through notify() too: subject 'briefing' / 'goal:<id>', kinds that count toward the
+    daily cap. The briefing is written every morning (even with nothing to report) so a missing keyed 'briefing' row means a broken job."""
+
+    def keyed(self):
+        return patch.dict(os.environ, {"NOTIFY_DB_KEYS": "1", "TELEGRAM_ENABLED": "0"})
+
+    def spy(self, seen):
+        real = notify.notify
+        return patch.object(notify, "notify", side_effect=lambda *a, **k: seen.append((a, k)) or real(*a, **k))
+
+    async def briefing(self, db, fail_llm=True):
+        from backend import scheduler
+        llm = unittest.mock.MagicMock()
+        llm.return_value.chat.completions.create = unittest.mock.AsyncMock(side_effect=RuntimeError("offline"))
+        with patch("backend.db.postgres.get_supabase", return_value=db), patch("openai.AsyncOpenAI", llm):
+            await scheduler.morning_weather_briefing()
+
+    def briefing_db(self, people=()):
+        db = lagos_db()
+        db.rows["users"] = [{"id": A, "timezone": "Africa/Lagos", "home_lat": None, "home_lng": None}]
+        db.rows["world_state"] = []
+        db.rows["people"] = list(people)
+        db.rows["goals"] = []
+        return db
+
+    async def test_briefing_goes_through_notify_keyed_briefing(self):
+        soon = datetime.now(timezone.utc) + timedelta(days=1)
+        db = self.briefing_db([{"id": PERSON, "user_id": A, "name": "Ada", "birthday": f"1990-{soon.month:02d}-{soon.day:02d}",
+                                "strength_signal": "warm"}])
+        seen = []
+        with self.keyed(), self.spy(seen):
+            await self.briefing(db)
+        (args, kwargs), = seen
+        self.assertEqual(args[1:3], ("morning_briefing", "briefing"))
+        self.assertEqual(kwargs.get("nudge_type", "morning_briefing"), "morning_briefing")
+        row, = db.rows["nudge_history"]
+        self.assertEqual((row["nudge_type"], row["subject_key"], row["priority"]), ("morning_briefing", "briefing", "high"))
+        self.assertIsNotNone(row["local_date"])
+        self.assertIn("Ada", row["message"])
+
+    async def test_briefing_is_written_once_per_local_day(self):
+        db = self.briefing_db()
+        with self.keyed():
+            await self.briefing(db)
+            await self.briefing(db)
+        self.assertEqual(len(db.rows["nudge_history"]), 1)
+
+    async def test_a_quiet_morning_still_writes_a_keyed_briefing(self):
+        db = self.briefing_db()
+        with self.keyed():
+            await self.briefing(db)
+        row, = db.rows["nudge_history"]
+        self.assertEqual(row["subject_key"], "briefing")
+        self.assertIn("Nothing needs your attention", row["message"])
+
+    async def test_stale_goal_goes_through_notify_keyed_by_goal_id(self):
+        from backend import nudge_engine
+        db = lagos_db()
+        db.rows["people"] = []
+        old = (datetime.now(timezone.utc) - timedelta(days=9)).isoformat()
+        state = {"goals": {"active_goals": [{"id": "g1", "title": "Finish the thesis", "last_touched_at": old},
+                                            {"title": "No id, never keyed", "last_touched_at": old}]}}
+        seen = []
+        with self.keyed(), self.spy(seen), patch.object(nudge_engine, "get_supabase", return_value=db):
+            first = await nudge_engine.evaluate_nudges(state, A)
+            again = await nudge_engine.evaluate_nudges(state, A)
+        self.assertEqual([a[1:3] for a, _ in seen], [("goal", "goal:g1"), ("goal", "goal:g1")])
+        row, = db.rows["nudge_history"]
+        self.assertEqual((row["nudge_type"], row["subject_key"], row["priority"]), ("goal", "goal:g1", "low"))
+        self.assertEqual((len(first), again), (1, []))
+
+    def test_briefing_and_goal_count_toward_the_cap(self):
+        for kind in ("morning_briefing", "goal"):
+            self.assertNotIn(kind, notify.BYPASS)
+            self.assertEqual(notify.plan_delivery(kind, utc(2026, 12, 14, 12, 0), "Africa/Lagos", lambda day: notify.DAILY_CAP).status,
+                             "suppressed", kind)
+
+
 if __name__ == "__main__":
     unittest.main()

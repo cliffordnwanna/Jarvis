@@ -34,9 +34,10 @@ async def evaluate_nudges(world_state: dict, user_id: str) -> list[dict]:
             try:
                 last_dt = datetime.fromisoformat(last_touched.replace("Z", "+00:00"))
                 days_stale = (now - last_dt).days
-                if days_stale >= 7:
+                if days_stale >= 7 and goal.get("id"):          # keyed by goal id; a goal without one cannot be deduped, so it is skipped
                     nudges.append({
                         "user_id": user_id,
+                        "goal_id": goal["id"],
                         "nudge_type": "goal",
                         "message": f"You haven't made progress on '{goal.get('title', 'a goal')}' in {days_stale} days. Want to pick it up?",
                         "priority": "low" if days_stale < 14 else "medium",
@@ -81,12 +82,17 @@ async def evaluate_nudges(world_state: dict, user_id: str) -> list[dict]:
 
     # Birthdays go through notify() with subject person:<id>, the same subject scheduler.check_birthdays uses, so the two paths write one
     # nudge per person per local day (their wording differs, which is why the message-based check below never caught the double).
-    # Weather and goal nudges keep the 24h same-message check.
+    # Stale goals go through notify() with subject goal:<id> (kind 'goal', counts toward the daily cap).
+    # Weather nudges keep the 24h same-message check.
     inserted = []
     for nudge in nudges:
-        if nudge["nudge_type"] == "relationship_birthday":
-            result = notify.notify(user_id, "relationship_birthday", f"person:{nudge['person_id']}", nudge["message"], nudge["priority"],
-                                   person_id=nudge["person_id"], db=db, now=now)
+        if nudge["nudge_type"] in ("relationship_birthday", "goal"):
+            if nudge["nudge_type"] == "goal":
+                goal_id = nudge.pop("goal_id")
+                result = notify.notify(user_id, "goal", f"goal:{goal_id}", nudge["message"], nudge["priority"], db=db, now=now)
+            else:
+                result = notify.notify(user_id, "relationship_birthday", f"person:{nudge['person_id']}", nudge["message"], nudge["priority"],
+                                       person_id=nudge["person_id"], db=db, now=now)
             if result.status == "created":
                 inserted.append(nudge)
             continue

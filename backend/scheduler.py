@@ -348,11 +348,7 @@ async def morning_weather_briefing():
         except Exception as e:
             logger.error(f"[scheduler] morning_briefing goals error for {user_id}: {e}")
 
-        # ── ASSEMBLE & POLISH WITH GPT-4o-mini ──────────────────────────
-        if not sections:
-            logger.info(f"[scheduler] morning_briefing: nothing to report for {user_id}")
-            continue
-
+        # ── ASSEMBLE & POLISH ───────────────────────────────────────────
         # Determine correct greeting from user's local time
         user_tz_str = user.get("timezone") or "UTC"
         try:
@@ -367,39 +363,41 @@ async def morning_weather_briefing():
         else:
             greeting = "Good evening"
 
-        raw = " ".join(sections)
-        try:
-            res = await oai.chat.completions.create(
-                model=CHAT_MODEL,
-                messages=[
-                    {
-                        "role": "system",
-                        "content": (
-                            f"You are JARVIS. Rewrite this briefing in 2-4 short natural sentences. "
-                            f"Warm, direct, like a smart friend. No bullet points. No headers. "
-                            f"Keep all the facts. Start with '{greeting}.' (use exactly this greeting, not a different one)."
-                        ),
-                    },
-                    {"role": "user", "content": raw},
-                ],
-                **out_limit(CHAT_MODEL, 200),
-            )
-            final_message = res.choices[0].message.content.strip()
-        except Exception as e:
-            logger.error(f"[scheduler] morning_briefing GPT polish failed: {e}")
-            final_message = f"{greeting}. " + raw
+        # A quiet morning still gets a briefing: one keyed 'briefing' row every local day, so its absence means the job is broken.
+        if not sections:
+            final_message = f"{greeting}. Nothing needs your attention this morning."
+        else:
+            final_message = await _polish(oai, greeting, " ".join(sections))
 
-        try:
-            written_row(db.table("nudge_history").insert({
-                "user_id": user_id,
-                "nudge_type": "morning_briefing",
-                "message": final_message,
-                "priority": "high",
-                "delivered_at": now.isoformat(),
-            }).execute())
-            logger.info(f"[scheduler] Morning briefing sent to {user_id}: {final_message[:100]}")
-        except Exception as e:
-            logger.error(f"[scheduler] morning_briefing insert error for {user_id}: {e}")
+        result = notify.notify(user_id, "morning_briefing", "briefing", final_message, "high", nudge_type="morning_briefing", db=db, now=now)
+        if result.status == "created":
+            logger.info(f"[scheduler] Morning briefing written for {user_id}")
+        elif result.status == "failed":
+            logger.error(f"[scheduler] morning_briefing not written for {user_id}")
+
+
+async def _polish(oai, greeting: str, raw: str) -> str:
+    """The morning briefing in natural words (prompt unchanged); the plain sections if the model call fails."""
+    try:
+        res = await oai.chat.completions.create(
+            model=CHAT_MODEL,
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        f"You are JARVIS. Rewrite this briefing in 2-4 short natural sentences. "
+                        f"Warm, direct, like a smart friend. No bullet points. No headers. "
+                        f"Keep all the facts. Start with '{greeting}.' (use exactly this greeting, not a different one)."
+                    ),
+                },
+                {"role": "user", "content": raw},
+            ],
+            **out_limit(CHAT_MODEL, 200),
+        )
+        return res.choices[0].message.content.strip()
+    except Exception as e:
+        logger.error(f"[scheduler] morning_briefing polish failed ({type(e).__name__})")
+        return f"{greeting}. " + raw
 
 
 def start_scheduler():
