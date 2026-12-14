@@ -57,7 +57,13 @@ async function setup(page, { messages = MESSAGES } = {}) {
     if (p === '/nudges') return json(NUDGES)
     if (p === '/reminders') return json([])
     if (p === '/briefing/morning') return json({})
-    if (p === '/connections') return json({ google_gmail: { status: 'connected', email: 'owner@example.invalid' }, google_calendar: { status: 'connected', email: 'owner@example.invalid' }, google_drive: { status: 'needs_reconnect' } })
+    if (p === '/connections') return json({ google: { configured: true }, services: [
+      { provider: 'google_gmail', label: 'Gmail', can: 'Read and search your email.', status: 'connected', account_email: 'owner@example.invalid', last_error: null },
+      { provider: 'google_calendar', label: 'Calendar', can: 'See and add events.', status: 'connected', account_email: 'owner@example.invalid', last_error: null },
+      { provider: 'google_drive', label: 'Drive', can: 'Find your files.', status: 'needs_reconnect', account_email: null, last_error: 'revoked' }] })
+    if (p === '/portfolio/status') return json({ enabled: true, connected: true, last_version: 129, last_synced_at: '2026-12-03T01:00:00Z', last_error: null, chunks: 7 })
+    if (p === '/context/latest') return json({ location: { area: 'Lekki', city: 'Lagos', country: 'Nigeria' }, _meta: { fix_source: 'gps', fix_time_ms: Date.now() - 7 * 60000, fix_accuracy_m: 18 } })
+    if (p === '/telegram/link') return json({ linked: true, linked_at: '2026-12-14T09:26:20Z', bot_username: 'jarvis_test_bot' })
     if (p === '/telegram/link') return json({ linked: true, linked_at: '2026-12-14T09:26:20Z', bot_username: 'jarvis_test_bot' })
     return json({})
   })
@@ -136,6 +142,12 @@ for (const [vp, size] of [['phone', { width: 390, height: 844 }], ['desktop', { 
       await page.goto('/settings')
       await page.waitForTimeout(1200)
       await shot(page, `${vp}-settings`)
+      // Sectioned Settings (UI pass D). Before D these addresses did not exist and showed the 404 page.
+      for (const [path, name] of [['/settings/connections', 'connections'], ['/settings/notifications', 'notifications'], ['/settings/connections/google_gmail', 'gmail']]) {
+        await page.goto(path)
+        await page.waitForTimeout(1000)
+        await shot(page, `${vp}-settings-${name}`)
+      }
     })
   })
 }

@@ -1,7 +1,8 @@
 import { test, expect } from '@playwright/test'
 
-// Settings: four quiet groups (Name, Connections, Dictation, Location), with the API mocked. A row is hidden only when the server says the feature is
-// not offered (404); every control is 44px; nothing is changed by the difference check.
+// Settings (UI pass D): five sections (Profile, Connections, Notifications, Voice & dictation, About), with the API mocked. A feature is hidden
+// only when the server says it is not offered (404); every control is 44px; nothing is changed by looking or by the difference check.
+// Desktop (the default 1280x720 viewport) shows the section list beside a pane; the phone tests at the end cover the list -> screen flow.
 const A = '00000000-0000-4000-8000-000000000001'
 const authKey = 'sb-phase1-auth-token'
 
@@ -13,11 +14,15 @@ function session(userId) {
 }
 
 const profileSaved = []
-async function open(page, { status, connections, portfolioFails = false, profileName = 'Clifford', accuracy, source = 'gps', onCall = () => {} }) {
-  await page.addInitScript(({ key, initial }) => localStorage.setItem(key, JSON.stringify(initial)), { key: authKey, initial: session(A) })
+async function open(page, { status, connections, portfolioFails = false, profileName = 'Clifford', accuracy, source = 'gps', onCall = () => {}, path = '/settings', logout = 'ok' }) {
+  await page.addInitScript(({ key, initial }) => { if (!sessionStorage.getItem('signed-out')) localStorage.setItem(key, JSON.stringify(initial)) }, { key: authKey, initial: session(A) })
   await page.route('**/*', async (route) => {
     const req = route.request(); const url = new URL(req.url())
     if (url.origin === 'http://127.0.0.1:3107') return route.continue()
+    if (url.origin === 'https://phase1.supabase.invalid' && url.pathname === '/auth/v1/logout') {
+      onCall(req.method(), url.pathname)
+      return logout === 'ok' ? route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*' } }) : route.abort()
+    }
     if (url.origin !== 'https://phase1-api.invalid') return route.abort()
     const h = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' }
     const json = (d, s = 200) => route.fulfill({ status: s, headers: h, json: d })
@@ -33,83 +38,101 @@ async function open(page, { status, connections, portfolioFails = false, profile
     if (url.pathname === '/portfolio/sync') return json({ status: 'synced', version: 130, chunks: 7 })
     return json({})
   })
-  await page.goto('/settings')
+  await page.goto(path)
 }
 
 const connected = { enabled: true, connected: true, last_version: 129, last_synced_at: '2026-12-03T01:00:00+00:00', last_error: null, chunks: 7 }
 const google = (services) => ({ google: { configured: true }, services })
 const svc = (provider, label, status = 'not_connected', account_email = null) => ({ provider, label, can: 'x', status, account_email, last_error: null })
+const sections = (page) => page.getByRole('navigation', { name: 'Settings sections' })
+
+async function size(locator, name) {
+  const box = await locator.boundingBox()
+  expect(box.height, name).toBeGreaterThanOrEqual(44)
+  expect(box.width, name).toBeGreaterThanOrEqual(44)
+}
 
 test.describe('settings', () => {
-  test('hidden rows: no LivePortfolio and no Connections when the server offers neither', async ({ page }) => {
+  test('hidden: no Connections section and no LivePortfolio when the server offers neither', async ({ page }) => {
     await open(page, { status: null })
     await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible()
-    await expect(page.getByRole('heading', { name: 'Connections' })).toHaveCount(0)
+    await expect(sections(page).getByRole('link', { name: 'Profile' })).toBeVisible()
+    await expect(sections(page).getByRole('link', { name: 'Connections' })).toHaveCount(0)
     await expect(page.getByText('LivePortfolio', { exact: true })).toHaveCount(0)
   })
 
-  test('four groups, no helper paragraphs except the one under Connections', async ({ page }) => {
+  test('five sections; /settings opens Profile beside the list; Back to chat; no placeholder text', async ({ page }) => {
     await open(page, { status: connected, connections: google([svc('google_gmail', 'Gmail', 'connected', 'me@gmail.com')]) })
-    for (const name of ['Name', 'Connections', 'Dictation', 'Location']) await expect(page.getByRole('heading', { name, level: 2 })).toBeVisible()
-    await expect(page.getByText('Personal Google accounts only')).toBeVisible()
+    await expect(sections(page).getByRole('link')).toHaveText(['Profile', 'Connections', 'Notifications', 'Voice & dictation', 'About'])
+    await expect(sections(page).getByRole('link', { name: 'Profile' })).toHaveAttribute('aria-current', 'page')
+    for (const name of ['Name', 'Location']) await expect(page.getByRole('heading', { name, level: 3 })).toBeVisible()
     await expect(page.getByText(/Coming in Phase 2/)).toHaveCount(0)
     await expect(page.getByRole('link', { name: /Back to chat/ })).toHaveAttribute('href', '/')
+    await sections(page).getByRole('link', { name: 'Connections' }).click()
+    await expect(page).toHaveURL(/\/settings\/connections$/)
+    await expect(page.getByText('Personal Google accounts only.')).toBeVisible()
+    const pane = (await page.getByTestId('settings-scroll').boundingBox()).width
+    expect(pane).toBeGreaterThan(600)
   })
 
-  test('connections: one row per service with a status dot, the account in small text and one button', async ({ page }) => {
+  test('connections: one row per service with a status dot and the account; each opens its own screen with one action', async ({ page }) => {
     const calls = []
     const services = [svc('google_gmail', 'Gmail', 'connected', 'me@gmail.com'), svc('google_calendar', 'Calendar'), { ...svc('google_drive', 'Drive', 'needs_reconnect'), last_error: 'revoked' }]
-    await open(page, { status: connected, connections: google(services), onCall: (m, p) => calls.push(`${m} ${p}`) })
+    await open(page, { status: connected, connections: google(services), onCall: (m, p) => calls.push(`${m} ${p}`), path: '/settings/connections' })
     await expect(page.getByText('me@gmail.com')).toBeVisible()
     await expect(page.getByText('Reconnect needed').first()).toBeVisible()
     await expect(page.getByRole('img', { name: 'Connected', exact: true })).toHaveCount(2)                 // Gmail and LivePortfolio
-    for (const name of ['Disconnect Gmail', 'Connect Calendar', 'Reconnect Drive', 'Sync LivePortfolio', 'Disconnect LivePortfolio']) {
-      const box = await page.getByRole('button', { name, exact: true }).boundingBox()
-      expect(box.height, name).toBeGreaterThanOrEqual(44)
-      expect(box.width, name).toBeGreaterThanOrEqual(44)
-    }
     await expect(page.getByText(/Version 129/)).toBeVisible()
+    for (const [row, action] of [['Gmail', 'Disconnect Gmail'], ['Calendar', 'Connect Calendar'], ['Drive', 'Reconnect Drive'], ['LivePortfolio', 'Sync LivePortfolio']]) {
+      await page.getByTestId('settings-scroll').getByRole('link', { name: new RegExp(`\\b${row}\\b`) }).click()     // "Connected Gmail me@gmail.com"
+      await size(page.getByRole('button', { name: action, exact: true }), action)
+      await page.getByRole('link', { name: 'Connections', exact: true }).last().click()
+    }
+    await page.goto('/settings/connections/portfolio')
+    await size(page.getByRole('button', { name: 'Disconnect LivePortfolio', exact: true }), 'Disconnect LivePortfolio')
     expect(calls.filter((c) => c.startsWith('POST') || c.startsWith('DELETE'))).toEqual([])    // looking changes nothing
   })
 
   test('LivePortfolio not connected offers only Connect', async ({ page }) => {
-    await open(page, { status: { ...connected, connected: false, last_version: null, last_synced_at: null, chunks: 0 } })
+    await open(page, { status: { ...connected, connected: false, last_version: null, last_synced_at: null, chunks: 0 }, path: '/settings/connections/portfolio' })
     await expect(page.getByRole('button', { name: 'Connect LivePortfolio' })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Disconnect LivePortfolio' })).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'Sync LivePortfolio' })).toHaveCount(0)
   })
 
   test('a failing status call is shown with a Retry, never hidden', async ({ page }) => {
-    await open(page, { status: null, portfolioFails: true, connections: 'fail' })
+    await open(page, { status: null, portfolioFails: true, connections: 'fail', path: '/settings/connections' })
     await expect(page.getByText("LivePortfolio: couldn't check.")).toBeVisible()
     await expect(page.getByText("Google connections: couldn't check.")).toBeVisible()
     await expect(page.getByRole('button', { name: 'Retry' })).toHaveCount(2)
   })
 
   test('a failed sync says "Sync failed, tap to retry" and nothing technical', async ({ page }) => {
-    await open(page, { status: { ...connected, last_error: 'ImportError: No module named mcp' } })
+    await open(page, { status: { ...connected, last_error: 'ImportError: No module named mcp' }, path: '/settings/connections' })
     await expect(page.getByText('Sync failed, tap to retry')).toBeVisible()
     await expect(page.getByText(/ImportError|No module/)).toHaveCount(0)
+    await page.goto('/settings/connections/portfolio')
     await expect(page.getByRole('button', { name: 'Sync LivePortfolio' })).toHaveText('Retry')
+    await expect(page.getByText(/ImportError|No module/)).toHaveCount(0)
   })
 
-  test('the difference check lives under Advanced and changes nothing', async ({ page }) => {
+  test('the difference check lives on the LivePortfolio screen and changes nothing', async ({ page }) => {
     const calls = []
-    await open(page, { status: connected, onCall: (m, p) => calls.push(`${m} ${p}`) })
-    await expect(page.getByRole('button', { name: 'Check for differences' })).toBeHidden()      // not in the main view
-    await page.getByText('Advanced').click()
+    await open(page, { status: connected, onCall: (m, p) => calls.push(`${m} ${p}`), path: '/settings/connections' })
+    await expect(page.getByRole('button', { name: 'Check for differences' })).toHaveCount(0)      // not in the list
+    await page.goto('/settings/connections/portfolio')
     const check = page.getByRole('button', { name: 'Check for differences' })
     expect((await check.boundingBox()).height).toBeGreaterThanOrEqual(44)
     await check.click()
     await expect(page.getByText('Still at Acme')).toBeVisible()
-    await expect(page.getByText(/Nothing was changed/)).toBeVisible()
+    await expect(page.getByText(/Nothing was changed/).first()).toBeVisible()
     expect(calls.filter((c) => c.startsWith('POST') || c.startsWith('DELETE') || c.startsWith('PATCH'))).toEqual([])
   })
 
   test('connections are hidden while the server has no Google credentials', async ({ page }) => {
     await open(page, { status: null, connections: { google: { configured: false }, services: [] } })
     await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible()
-    await expect(page.getByRole('heading', { name: 'Connections' })).toHaveCount(0)
+    await expect(sections(page).getByRole('link', { name: 'Connections' })).toHaveCount(0)
   })
 
   test('location is one line: place, how long ago, accuracy', async ({ page }) => {
@@ -130,19 +153,17 @@ test.describe('settings', () => {
     await expect(page.getByText(/Lekki/)).toHaveCount(0)
   })
 
-  test('Settings scrolls: the last section is reachable on a 360x640 phone and on a desktop', async ({ browser }) => {
+  test('a section scrolls inside its pane and its last control is reachable, on a 360x640 phone and on a desktop', async ({ browser }) => {
     for (const viewport of [{ width: 360, height: 640 }, { width: 1280, height: 720 }]) {
       const context = await browser.newContext({ viewport })
       const page = await context.newPage()
-      const services = [svc('google_gmail', 'Gmail'), svc('google_calendar', 'Calendar'), svc('google_drive', 'Drive')]
-      await open(page, { status: connected, connections: google(services), accuracy: 20 })
-      const box = page.getByTestId('settings-scroll')
-      await expect(page.getByRole('heading', { name: 'Location', level: 2 })).toBeAttached()
-      if (viewport.width < 500) expect(await box.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)     // it really needs to scroll here
-      await page.getByText('Advanced').scrollIntoViewIfNeeded()
-      await page.getByText('Advanced').click()
-      await page.getByRole('button', { name: 'Check for differences' }).click()                                       // clickable at the bottom of the page
-      await expect(page.getByText(/Nothing was changed/)).toBeVisible()
+      await open(page, { status: connected, accuracy: 20, path: '/settings/connections/portfolio' })
+      const pane = page.getByTestId('settings-scroll')
+      expect(await pane.evaluate((el) => getComputedStyle(el).overflowY)).toBe('auto')
+      await page.getByRole('button', { name: 'Check for differences' }).click()
+      await expect(page.getByText(/Nothing was changed/).first()).toBeVisible()
+      await page.getByRole('button', { name: 'Disconnect LivePortfolio' }).scrollIntoViewIfNeeded()
+      await expect(page.getByRole('button', { name: 'Disconnect LivePortfolio' })).toBeInViewport()
       await context.close()
     }
   })
@@ -173,14 +194,71 @@ test.describe('settings', () => {
     expect(profileSaved[0]).toEqual({ display_name: 'Clifford N.' })
   })
 
-  test('Dictation: one toggle row, remembered after a reload', async ({ page }) => {
-    await open(page, { status: null })
-    const box = page.getByLabel('Send dictated messages immediately')
-    await expect(box).not.toBeChecked()
-    expect((await page.locator('label', { hasText: 'Send dictated messages immediately' }).boundingBox()).height).toBeGreaterThanOrEqual(44)
-    await box.check()
+  test('Dictation: one switch row, remembered after a reload', async ({ page }) => {
+    await open(page, { status: null, path: '/settings/voice' })
+    const sw = page.getByRole('switch', { name: 'Send dictated messages immediately' })
+    await expect(sw).not.toBeChecked()
+    expect((await sw.boundingBox()).height).toBeGreaterThanOrEqual(44)
+    await sw.click()
+    await expect(sw).toBeChecked()
     expect(await page.evaluate(() => localStorage.getItem('jarvis_dictation_send'))).toBe('1')
     await page.reload()
-    await expect(page.getByLabel('Send dictated messages immediately')).toBeChecked()
+    await expect(page.getByRole('switch', { name: 'Send dictated messages immediately' })).toBeChecked()
+  })
+
+  test('Notifications shows quiet hours, the daily limit and when the briefing arrives, all read-only', async ({ page }) => {
+    await open(page, { status: null, path: '/settings/notifications' })
+    for (const text of ['22:00 – 06:30', '8 messages a day', 'Arrives at 06:30, when quiet hours end']) await expect(page.getByText(text)).toBeVisible()
+    await expect(page.getByTestId('settings-scroll').getByRole('textbox')).toHaveCount(0)
+  })
+
+  test('About shows the version, and Sign out ends the session and goes to /login', async ({ page }) => {
+    const calls = []
+    await open(page, { status: null, path: '/settings/about', onCall: (m, p) => calls.push(`${m} ${p}`) })
+    await expect(page.getByText('development build')).toBeVisible()
+    const out = page.getByRole('button', { name: 'Sign out' })
+    await size(out, 'Sign out')
+    await page.evaluate(() => sessionStorage.setItem('signed-out', '1'))
+    await out.click()
+    await expect(page).toHaveURL(/\/login$/)
+    expect(calls).toContain('POST /auth/v1/logout')
+    expect(await page.evaluate(() => Object.keys(localStorage).filter(k => /^sb-.+-auth-token$/.test(k)))).toEqual([])
+  })
+
+  test('Sign out still signs out on this device when the server cannot be reached', async ({ page }) => {
+    await open(page, { status: null, path: '/settings/about', logout: 'unreachable' })
+    await page.evaluate(() => sessionStorage.setItem('signed-out', '1'))
+    await page.getByRole('button', { name: 'Sign out' }).click()
+    await expect(page).toHaveURL(/\/login$/)
+    expect(await page.evaluate(() => Object.keys(localStorage).filter(k => /^sb-.+-auth-token$/.test(k)))).toEqual([])
+  })
+})
+
+test.describe('settings on a phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+
+  test('/settings is the list; a section is its own screen with a back button; a deep link to a connection works', async ({ page }) => {
+    const services = [svc('google_gmail', 'Gmail', 'connected', 'me@gmail.com')]
+    await open(page, { status: connected, connections: google(services) })
+    await expect(page.getByTestId('settings-scroll')).toBeHidden()                            // no pane on the list screen
+    for (const name of ['Profile', 'Connections', 'Notifications', 'Voice & dictation', 'About']) {
+      await size(sections(page).getByRole('link', { name }), name)
+    }
+    await sections(page).getByRole('link', { name: 'Notifications' }).click()
+    await expect(page).toHaveURL(/\/settings\/notifications$/)
+    await expect(sections(page)).toBeHidden()
+    await expect(page.getByText('8 messages a day')).toBeVisible()
+    await page.getByRole('link', { name: 'Back to Settings' }).click()
+    await expect(page).toHaveURL(/\/settings$/)
+    await page.goto('/settings/connections/google_gmail')
+    await expect(page.getByRole('button', { name: 'Disconnect Gmail' })).toBeVisible()
+    await page.getByRole('link', { name: 'Back to Connections' }).click()
+    await expect(page).toHaveURL(/\/settings\/connections$/)
+    await expect(page.getByText('me@gmail.com')).toBeVisible()
+  })
+
+  test('an unknown settings address shows the list, never a blank screen', async ({ page }) => {
+    await open(page, { status: null, path: '/settings/nope/really' })
+    await expect(sections(page).getByRole('link', { name: 'Profile' })).toBeVisible()
   })
 })

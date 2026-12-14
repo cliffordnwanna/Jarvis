@@ -31,7 +31,7 @@ async function open(page, telegram) {
     if (url.pathname === '/context/latest') return json({ location: {}, _meta: {} })
     return json({ detail: 'Not found' }, 404)
   })
-  await page.goto('/settings')
+  await page.goto('/settings/notifications')
   return calls
 }
 
@@ -47,18 +47,19 @@ async function size(page, name) {
 }
 
 test.describe('settings: telegram', () => {
-  test('hidden when the server does not offer Telegram', async ({ page }) => {
+  test('hidden when the server does not offer Telegram (the rest of Notifications stays)', async ({ page }) => {
     const calls = await open(page, () => [404, { detail: 'Not found' }])
     await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible()
     await expect.poll(() => calls.length).toBeGreaterThan(0)                                    // the status was asked for and answered 404
-    await expect(page.locator('#display-name')).toHaveValue('Clifford')
-    await expect(page.getByRole('heading', { name: 'Notifications' })).toHaveCount(0)
+    await expect(page.getByText('22:00 – 06:30')).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Telegram' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Link Telegram' })).toHaveCount(0)
   })
 
   test('link: shows the code, the bot and a countdown, then Linked once the bot has the code', async ({ page }) => {
     let linked = false
     const calls = await open(page, (method) => method === 'POST' ? [200, code()] : [200, linked ? on : off])
-    await expect(page.getByRole('heading', { name: 'Notifications' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Telegram' })).toBeVisible()
     await expect(page.getByRole('img', { name: 'Not connected' })).toBeVisible()
     await size(page, 'Link Telegram')
     await page.getByRole('button', { name: 'Link Telegram', exact: true }).click()
