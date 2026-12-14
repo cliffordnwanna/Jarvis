@@ -33,6 +33,13 @@ class SetupTelegramScriptTests(unittest.TestCase):
         self.assertNotRegex(CODE, r"Arguments = \"[^\"]*\$value")
         self.assertEqual(CODE.count("-Verbose:$false"), 2)                     # Invoke-RestMethod -Verbose would echo the URL with the token
 
+    def test_from_env_file_refuses_an_unignored_or_tracked_env(self):
+        self.assertIn("[switch]$FromEnvFile", CODE)
+        self.assertIn("git check-ignore -q -- $EnvFile", CODE)
+        self.assertIn("git ls-files --error-unmatch -- $EnvFile", CODE)
+        self.assertLess(CODE.index("git check-ignore"), CODE.index("Read-EnvValue $envPath 'TELEGRAM_BOT_TOKEN'"))
+        self.assertIn("Read-EnvValue $envPath 'TELEGRAM_BOT_USERNAME'", CODE)
+
     def test_vercel_variables_and_webhook_settings(self):
         self.assertIn("Set-VercelVariable 'TELEGRAM_BOT_TOKEN' $token $true", CODE)
         self.assertIn("Set-VercelVariable 'TELEGRAM_WEBHOOK_SECRET' $secret $true", CODE)

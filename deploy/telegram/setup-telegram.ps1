@@ -15,13 +15,20 @@
   It does NOT redeploy and does NOT set TELEGRAM_ENABLED: the API reads the new variables only after the next deployment, and stays
   off until TELEGRAM_ENABLED=1. Until then the webhook route answers 200 and does nothing.
 
+  -FromEnvFile reads TELEGRAM_BOT_TOKEN and TELEGRAM_BOT_USERNAME from the repo's .env instead of prompting. It refuses unless .env is
+  gitignored and not tracked. The token is never printed; remove the two lines from .env afterwards (the values then live in Vercel).
+
 .EXAMPLE
   .\deploy\telegram\setup-telegram.ps1
+.EXAMPLE
+  .\deploy\telegram\setup-telegram.ps1 -FromEnvFile
 #>
 [CmdletBinding()]
 param(
   [string]$Project = 'jarvis-api',
-  [string]$ApiUrl = 'https://jarvis-api-sooty.vercel.app'
+  [string]$ApiUrl = 'https://jarvis-api-sooty.vercel.app',
+  [switch]$FromEnvFile,
+  [string]$EnvFile = '.env'
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
@@ -37,6 +44,16 @@ function Read-Plain([string]$prompt) {
   $secure = Read-Host -Prompt $prompt -AsSecureString
   $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
   try { return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+}
+
+function Read-EnvValue([string]$path, [string]$name) {
+  # The last NAME=value line wins, as in python-dotenv; surrounding quotes are removed. The value is returned, never printed.
+  $value = $null
+  foreach ($line in [IO.File]::ReadAllLines($path)) {
+    if ($line -match "^\s*(export\s+)?$([regex]::Escape($name))\s*=(.*)$") { $value = $Matches[2].Trim().Trim('"', "'") }
+  }
+  if (-not $value) { throw "$name is missing or empty in $path" }
+  return $value
 }
 
 function Invoke-Telegram([string]$token, [string]$method, $body) {
@@ -77,10 +94,25 @@ function Set-VercelVariable([string]$name, [string]$value, [bool]$sensitive) {
 
 $token = $null; $secret = $null; $bytes = $null
 try {
-  # 1. token (hidden) and username
-  $token = (Read-Plain 'Bot token from @BotFather (input hidden)').Trim()
+  # 1. token and username: from .env (gitignored, untracked) or typed (token hidden)
+  if ($FromEnvFile) {
+    $envPath = Join-Path $repo $EnvFile
+    if (-not (Test-Path $envPath)) { throw "$EnvFile not found in the repo root" }
+    Push-Location $repo
+    try {
+      & git check-ignore -q -- $EnvFile 2>$null
+      if ($LASTEXITCODE -ne 0) { throw "$EnvFile is not gitignored: refusing to read secrets from it" }
+      & git ls-files --error-unmatch -- $EnvFile 2>$null | Out-Null
+      if ($LASTEXITCODE -eq 0) { throw "$EnvFile is tracked by git: refusing to read secrets from it" }
+    } finally { Pop-Location }
+    $token = (Read-EnvValue $envPath 'TELEGRAM_BOT_TOKEN').Trim()
+    $username = (Read-EnvValue $envPath 'TELEGRAM_BOT_USERNAME').Trim().TrimStart('@')
+    Write-Host "Read TELEGRAM_BOT_TOKEN and TELEGRAM_BOT_USERNAME from $EnvFile (gitignored, untracked)."
+  } else {
+    $token = (Read-Plain 'Bot token from @BotFather (input hidden)').Trim()
+    $username = (Read-Host -Prompt 'Bot username (ends in "bot", without @)').Trim().TrimStart('@')
+  }
   if ($token -notmatch '^\d{5,15}:[A-Za-z0-9_-]{30,}$') { throw 'That does not look like a bot token (digits, a colon, then 30+ letters/digits/_/-).' }
-  $username = (Read-Host -Prompt 'Bot username (ends in "bot", without @)').Trim().TrimStart('@')
   if ($username -notmatch '^[A-Za-z][A-Za-z0-9_]{2,30}bot$') { throw "'$username' is not a bot username (5-32 chars, ends in 'bot')." }
   $me = Invoke-Telegram $token 'getMe' $null
   if (-not $me.ok -or $me.result.username -ne $username) {
