@@ -108,6 +108,47 @@ test.describe('phone viewport', () => {
     await expect(sheet).toHaveCount(0)
   })
 
+  test('the message box grows with its text up to about 8 lines, then scrolls; it shrinks back after sending', async ({ page }) => {
+    await setup(page)
+    const box = page.getByLabel('Message JARVIS')
+    const h0 = (await box.boundingBox()).height
+    await box.fill('one\ntwo\nthree')
+    const h3 = (await box.boundingBox()).height
+    expect(h3).toBeGreaterThan(h0 + 30)
+    await box.fill(Array.from({ length: 20 }, (_, i) => `line ${i}`).join('\n'))
+    const hMax = (await box.boundingBox()).height
+    expect(hMax).toBeLessThanOrEqual(201)
+    expect(await box.evaluate(el => getComputedStyle(el).overflowY)).toBe('auto')
+    await page.getByRole('button', { name: 'Send message' }).click()
+    await expect(page.getByText('Hello', { exact: true })).toBeVisible()
+    expect(Math.abs((await box.boundingBox()).height - h0)).toBeLessThan(2)
+  })
+
+  test('a new chat offers three suggestions; tapping one sends it', async ({ page }) => {
+    const seen = await setup(page, { messages: [{ role: 'assistant', content: 'Welcome back.' }] })
+    await page.getByRole('button', { name: 'New chat' }).click()
+    const suggestions = page.getByLabel('Suggestions').getByRole('button')
+    await expect(suggestions).toHaveCount(3)
+    await suggestions.first().click()
+    await expect.poll(() => seen.agent).toBe(1)
+    await expect(page.locator('div.rounded-2xl', { hasText: "What's on my calendar today?" })).toBeVisible()
+    await expect(page.getByLabel('Suggestions')).toHaveCount(0)
+  })
+
+  test('reading further up a long chat shows Jump to latest, which returns to the end', async ({ page }) => {
+    const messages = Array.from({ length: 30 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `Message number ${i} with enough words to wrap on a phone screen.` }))
+    messages.push({ role: 'assistant', content: 'The very last reply.' })
+    await setup(page, { messages })
+    const jump = page.getByRole('button', { name: 'Jump to latest message' })
+    await page.waitForTimeout(800)
+    await expect(jump).toHaveCount(0)                                                   // at the end: no button
+    await page.getByText('Message number 2 with').scrollIntoViewIfNeeded()
+    await expect(jump).toBeVisible()
+    await jump.click()
+    await expect(page.getByText('The very last reply.')).toBeInViewport()
+    await expect(jump).toHaveCount(0)
+  })
+
   test('pinch-zoom is allowed (no user-scalable=no / maximum-scale)', async ({ page }) => {
     await setup(page)
     const tags = await page.locator('meta[name="viewport"]').evaluateAll(els => els.map(e => e.getAttribute('content')))

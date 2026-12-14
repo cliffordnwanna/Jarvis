@@ -20,7 +20,7 @@ import { nextDue, viewportBox } from '@/lib/home-ui'
 import { ReadAloudButton } from '@/components/ReadAloudButton'
 import { flagOn } from '@/lib/dictation'
 import { parseDeepAnswer } from '@/lib/deep'
-import { AlarmClock, BellRing, MapPinOff, Telescope } from 'lucide-react'
+import { AlarmClock, ArrowDown, BellRing, MapPinOff, Telescope } from 'lucide-react'
 import { Sidebar } from '@/components/Sidebar'
 import type { ConversationSummary } from '@/lib/conversation-list'
 import { LazyMarkdown as Markdown } from '@/components/LazyMarkdown'
@@ -34,6 +34,8 @@ const READ_ALOUD = flagOn(process.env.NEXT_PUBLIC_READ_ALOUD)
 const DEEP = flagOn(process.env.NEXT_PUBLIC_DEEP)
 
 const SIDEBAR_PREF = 'jarvis_sidebar'          // desktop only: '0' = the owner collapsed the conversation column
+// Shown under the greeting of a new chat; a tap sends it, like ChatGPT's starter prompts.
+const SUGGESTIONS = ["What's on my calendar today?", "What's the weather this afternoon?", 'Remind me in an hour to take a break']
 
 export default function HomePage() {
   const router = useRouter()
@@ -464,6 +466,7 @@ export default function HomePage() {
   const shownCount = useRef(0)
   const listRef = useRef<HTMLDivElement>(null)
   const stickToBottom = useRef(true)        // false once the user scrolls up to read; true again when they return to the end
+  const [showJump, setShowJump] = useState(false)
   useEffect(() => {
     const last = messages[messages.length - 1]
     const jump = Math.abs(messages.length - shownCount.current) > 1
@@ -838,14 +841,27 @@ export default function HomePage() {
             {/* Messages */}
             <div
               ref={listRef}
-              onScroll={e => { const el = e.currentTarget; stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120 }}
+              onScroll={e => {
+                const el = e.currentTarget
+                const fromEnd = el.scrollHeight - el.scrollTop - el.clientHeight
+                stickToBottom.current = fromEnd < 120
+                setShowJump(fromEnd > 400)
+              }}
               className="flex-1 overflow-y-auto px-3 py-4"
             >
               <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col space-y-3">
               {messages.length === 0 && (
-                <div className="flex flex-1 flex-col items-center justify-center text-center gap-3 px-4">
+                <div className="flex flex-1 flex-col items-center justify-center gap-3 px-4 text-center">
                   <p className="text-lg font-semibold text-jarvis-text">Good {getTimeOfDay(userTz)}, {userName || 'there'}.</p>
-                  <p className="text-jarvis-muted text-sm">What's on your mind?</p>
+                  <p className="text-sm text-jarvis-muted">What's on your mind?</p>
+                  <div className="mt-4 flex w-full max-w-md flex-col gap-2" aria-label="Suggestions">
+                    {SUGGESTIONS.map(s => (
+                      <button key={s} onClick={() => void sendMessage(s)} disabled={!userToken || !threadId || streaming}
+                        className="flex min-h-11 items-center rounded-xl border border-jarvis-border bg-jarvis-surface px-4 text-left text-sm text-jarvis-text transition-colors hover:border-jarvis-border-strong hover:bg-jarvis-raised disabled:opacity-50">
+                        {s}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
               {messages.map((msg, i) => {
@@ -922,6 +938,19 @@ export default function HomePage() {
               })}
               <div ref={messagesEndRef} />
               </div>
+            </div>
+
+            {/* Jump to latest: shown while the owner reads further up a long chat */}
+            <div className="relative h-0">
+              {showJump && (
+                <button
+                  onClick={() => { stickToBottom.current = true; setShowJump(false); messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }) }}
+                  aria-label="Jump to latest message" title="Jump to latest"
+                  className="absolute bottom-3 left-1/2 z-10 flex h-11 w-11 -translate-x-1/2 items-center justify-center rounded-full border border-jarvis-border-strong bg-jarvis-raised text-jarvis-text shadow-lg transition-colors hover:bg-jarvis-border"
+                >
+                  <ArrowDown size={18} aria-hidden="true" />
+                </button>
+              )}
             </div>
 
             {/* Input */}

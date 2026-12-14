@@ -1,5 +1,6 @@
 'use client'
 
+import { useLayoutEffect, useRef } from 'react'
 import { AudioLines, Send, Square } from 'lucide-react'
 import { DictationButton } from '@/components/DictationButton'
 import { composerAction } from '@/lib/home-ui'
@@ -27,13 +28,25 @@ const ACTION = 'flex h-11 min-w-[44px] shrink-0 items-center justify-center roun
 // Message box with dictation inside it, and ONE action button on the right: Stop while a reply streams, Send once there is
 // text, Live voice when the box is empty. (It used to be three buttons side by side: dictate, Live, Send.)
 // The bottom padding is the iOS home-indicator inset (at least 8px) and nothing else stacks on top of it.
+const MAX_BOX_PX = 200          // about 8 lines, then the box scrolls
+
 export function Composer(p: Props) {
   const action = composerAction({ streaming: p.streaming, hasText: p.input.trim().length > 0, signedIn: p.signedIn })
+  // The box grows with its text (ChatGPT / Claude), up to MAX_BOX_PX; it shrinks back when the text is sent or cleared.
+  const box = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(() => {
+    const el = box.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(el.scrollHeight + 2, MAX_BOX_PX)}px`
+    el.style.overflowY = el.scrollHeight + 2 > MAX_BOX_PX ? 'auto' : 'hidden'
+  }, [p.input])
   return (
     <div className="shrink-0 border-t border-jarvis-border bg-jarvis-surface px-3 pt-2 pb-[max(8px,env(safe-area-inset-bottom))] pl-[max(12px,env(safe-area-inset-left))] pr-[max(12px,env(safe-area-inset-right))]">
       <div className="mx-auto flex w-full max-w-3xl items-end gap-2">
         <div className="relative min-w-0 flex-1">
           <textarea
+            ref={box}
             value={p.input}
             onChange={e => p.onInputChange(e.target.value)}
             onKeyDown={p.onKeyDown}
@@ -43,7 +56,7 @@ export function Composer(p: Props) {
             className={`block w-full min-h-[44px] resize-none rounded-xl border border-jarvis-border bg-jarvis-bg px-3 py-3 text-sm text-jarvis-text placeholder:text-jarvis-muted transition-colors focus:border-jarvis-accent focus:outline-none ${
               p.signedIn && p.dictation ? 'pr-12' : ''
             }`}
-            style={{ maxHeight: '100px' }}
+            style={{ maxHeight: `${MAX_BOX_PX}px` }}
           />
           {p.signedIn && p.dictation && (
             <div className="absolute bottom-0 right-0">
