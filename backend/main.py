@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.routers import context, nudges, people, goals, memory, llm, briefing, voice, reminders, users, conversations, internal, eval_api, transcribe
-from backend.routers import research as research_api, portfolio as portfolio_api, connections as connections_api
+from backend.routers import research as research_api, portfolio as portfolio_api, connections as connections_api, telegram as telegram_api
 from backend.scheduler import start_scheduler
 from backend.auth import get_current_user, require_development_access
 from backend.db.cache import cache_get, cache_get_or_recent
@@ -57,6 +57,7 @@ app.include_router(eval_api.router, prefix="/internal/eval", tags=["eval"])
 app.include_router(research_api.router, tags=["research"])   # POST /agent/deep (404 unless JARVIS_RESEARCH=1)
 app.include_router(connections_api.router, prefix="/connections", tags=["connections"])   # Google (Gmail, Calendar, Drive); callback is the one public route
 app.include_router(portfolio_api.router, prefix="/portfolio", tags=["portfolio"])   # all 404 unless JARVIS_PORTFOLIO=1
+app.include_router(telegram_api.router, prefix="/telegram", tags=["telegram"])   # 404 / inert unless TELEGRAM_ENABLED=1; webhook = secret header
 
 
 from fastapi import Request
