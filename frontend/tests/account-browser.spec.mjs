@@ -115,7 +115,8 @@ test('late history from the previous account cannot repopulate the current chat'
     await responseGate
     await route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { messages: [{ role: 'assistant', content: 'Late private A history' }] } })
   })
-  await page.getByTitle('Conversations', { exact: true }).click()
+  // On desktop the conversation list is a column that is open by default; on a phone it is a drawer opened from the header.
+  if (!(await page.getByRole('button', { name: /Thread A/ }).isVisible())) await page.getByTitle('Conversations', { exact: true }).click()
   await page.getByRole('button', { name: /Thread A/ }).click()
   await pending
   await changeSession(page, session(B))

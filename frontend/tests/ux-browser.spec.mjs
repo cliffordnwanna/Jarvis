@@ -85,6 +85,28 @@ test.describe('phone viewport', () => {
     expect(Math.abs(g.y - c.y)).toBeLessThan(2)
   })
 
+  test('the conversation drawer groups chats by day, closes after a choice and on Escape; Today opens as a bottom sheet', async ({ page }) => {
+    await setup(page)
+    const drawer = page.getByRole('dialog', { name: 'Conversations' })
+    await expect(drawer).toHaveCount(0)                                                 // closed by default on a phone
+    await page.getByRole('button', { name: 'Conversations', exact: true }).click()
+    await expect(drawer.getByRole('heading', { name: 'Earlier' })).toBeVisible()        // the mocked chat is from 1 Dec 2026
+    await expect(drawer.getByRole('button', { name: /Thread A/ })).toHaveAttribute('aria-current', 'page')
+    await drawer.getByRole('button', { name: /Thread A/ }).click()
+    await expect(drawer).toHaveCount(0)
+    await page.getByRole('button', { name: 'Conversations', exact: true }).click()
+    await page.keyboard.press('Escape')
+    await expect(drawer).toHaveCount(0)
+    await page.getByRole('button', { name: 'Today', exact: true }).click()
+    const sheet = page.getByRole('dialog', { name: 'Today' })
+    await expect(sheet).toBeVisible()
+    const box = await sheet.locator('aside').boundingBox()
+    expect(Math.round(box.y + box.height)).toBeGreaterThanOrEqual(830)                  // anchored to the bottom of the 844px screen
+    expect(Math.round(box.width)).toBe(390)                                             // full width
+    await sheet.getByRole('button', { name: 'Close Today' }).click()
+    await expect(sheet).toHaveCount(0)
+  })
+
   test('pinch-zoom is allowed (no user-scalable=no / maximum-scale)', async ({ page }) => {
     await setup(page)
     const tags = await page.locator('meta[name="viewport"]').evaluateAll(els => els.map(e => e.getAttribute('content')))
@@ -266,6 +288,28 @@ test.describe('desktop viewport', () => {
     const width = await page.locator('.max-w-3xl').first().evaluate(el => Math.round(el.getBoundingClientRect().width))
     expect(width).toBeLessThanOrEqual(768)
     expect(width).toBeGreaterThan(400)
+  })
+
+  test('the conversation list, the chat and Today sit side by side, never stacked; collapsing the list is remembered', async ({ page }) => {
+    await setup(page)
+    const nav = page.getByRole('navigation', { name: 'Conversations' })
+    await expect(nav).toBeVisible()                                                     // open by default on desktop
+    await page.getByRole('button', { name: 'Today', exact: true }).click()
+    const today = page.getByRole('complementary', { name: 'Today' })
+    await expect(today).toBeVisible()
+    const [n, chat, t] = await Promise.all([nav.boundingBox(), page.locator('.max-w-3xl').first().boundingBox(), today.boundingBox()])
+    expect(n.x + n.width).toBeLessThanOrEqual(chat.x + 1)                               // list | chat | Today, left to right
+    expect(chat.x + chat.width).toBeLessThanOrEqual(t.x + 1)
+    for (const box of [n, t]) { expect(box.y).toBeLessThan(80); expect(box.height).toBeGreaterThan(600) }   // full-height columns, not below the chat
+    const composer = await page.getByLabel('Message JARVIS').boundingBox()
+    expect(composer.y + composer.height).toBeGreaterThan(700)                          // the composer is still at the bottom of the window
+    await page.getByRole('button', { name: 'Hide conversations' }).click()
+    await expect(nav).toHaveCount(0)
+    await page.reload()
+    await expect(page.getByLabel('Message JARVIS')).toBeVisible()
+    await expect(nav).toHaveCount(0)
+    await page.getByRole('button', { name: 'Conversations', exact: true }).click()
+    await expect(nav).toBeVisible()
   })
 
   test('the status row has no clock (the phone shows the time); with nothing due it shows no countdown either', async ({ page }) => {

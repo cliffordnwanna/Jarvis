@@ -81,12 +81,13 @@ export function NudgePanel({ token, onPersonClick, onGoalTouch, onClose }: Nudge
   }, [token])
 
   return (
-    <aside className="w-80 flex flex-col h-full border-l border-jarvis-border bg-jarvis-surface">
-      <div className="flex items-center justify-between px-4 py-3 border-b border-jarvis-border">
-        <span className="text-sm font-medium text-jarvis-text">Nudges</span>
+    <aside aria-label="Today" className="flex h-full w-full flex-col bg-jarvis-surface">
+      <div className="flex shrink-0 items-center justify-between border-b border-jarvis-border py-1 pl-4 pr-1">
+        <h2 className="text-sm font-semibold text-jarvis-text">Today</h2>
         {onClose && (
-          <button onClick={onClose} className="text-jarvis-muted hover:text-jarvis-text transition-colors">
-            <X size={16} />
+          <button onClick={onClose} aria-label="Close Today" title="Close"
+            className="flex h-11 w-11 items-center justify-center rounded-lg text-jarvis-muted transition-colors hover:bg-jarvis-raised hover:text-jarvis-text">
+            <X size={18} />
           </button>
         )}
       </div>

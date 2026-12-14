@@ -21,6 +21,8 @@ import { ReadAloudButton } from '@/components/ReadAloudButton'
 import { flagOn } from '@/lib/dictation'
 import { parseDeepAnswer } from '@/lib/deep'
 import { AlarmClock, BellRing, MapPinOff, Telescope } from 'lucide-react'
+import { Sidebar } from '@/components/Sidebar'
+import type { ConversationSummary } from '@/lib/conversation-list'
 
 const JARVIS_URL = process.env.NEXT_PUBLIC_JARVIS_URL || 'http://localhost:8000'
 // Off unless set to 1 at build time. Off = the composer mic still opens live voice, exactly as before.
@@ -29,12 +31,7 @@ const READ_ALOUD = flagOn(process.env.NEXT_PUBLIC_READ_ALOUD)
 // Deep research (needs JARVIS_RESEARCH=1 on the API too). Off = no toggle, /agent only.
 const DEEP = flagOn(process.env.NEXT_PUBLIC_DEEP)
 
-interface ConversationSummary {
-  id: string
-  title: string | null
-  created_at: string
-  last_message_at: string
-}
+const SIDEBAR_PREF = 'jarvis_sidebar'          // desktop only: '0' = the owner collapsed the conversation column
 
 export default function HomePage() {
   const router = useRouter()
@@ -76,6 +73,28 @@ export default function HomePage() {
   const [threadId, setThreadId] = useState<string | null>(null)
   const [conversations, setConversations] = useState<ConversationSummary[]>([])
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  // md and up (768px): the conversation list is a column beside the chat (open unless the owner collapsed it) and Today a column on the
+  // right; below that both are overlays (a drawer and a bottom sheet) that close after use.
+  const [desktop, setDesktop] = useState(false)
+  const desktopRef = useRef(false)
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 768px)')
+    const apply = () => {
+      desktopRef.current = mq.matches
+      setDesktop(mq.matches)
+      let pref: string | null = null
+      try { pref = localStorage.getItem(SIDEBAR_PREF) } catch {}
+      setSidebarOpen(mq.matches && pref !== '0')
+    }
+    apply()
+    mq.addEventListener('change', apply)
+    return () => mq.removeEventListener('change', apply)
+  }, [])
+  const closeSidebarOnPhone = () => { if (!desktopRef.current) setSidebarOpen(false) }
+  const toggleSidebar = () => setSidebarOpen(open => {
+    if (desktopRef.current) { try { localStorage.setItem(SIDEBAR_PREF, open ? '0' : '1') } catch {} }
+    return !open
+  })
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const accountScope = useRef(new AccountScope())
   const threadRef = useRef<string | null>(null)
@@ -144,7 +163,7 @@ export default function HomePage() {
         setContextReady(false)
         setRequestError(null)
         setPanelOpen(false)
-        setSidebarOpen(false)
+        if (!desktopRef.current) setSidebarOpen(false)
         setAccountId(userId)
       }
       const owner = accountScope.current.snapshot()
@@ -235,7 +254,7 @@ export default function HomePage() {
     setActiveTimer(null)
     setActiveMap(null)
     setRequestError(null)
-    setSidebarOpen(false)
+    if (!desktopRef.current) setSidebarOpen(false)
     refreshConversations()
   }, [accountId, refreshConversations])
 
@@ -252,7 +271,7 @@ export default function HomePage() {
     setActiveTimer(null)
     setActiveMap(null)
     loadConversationMessages(id)
-    setSidebarOpen(false)
+    if (!desktopRef.current) setSidebarOpen(false)
   }, [accountId, loadConversationMessages])
 
   useEffect(() => {
@@ -707,20 +726,62 @@ export default function HomePage() {
     return () => { vv.removeEventListener('resize', update); vv.removeEventListener('scroll', update) }
   }, [])
 
+  // Escape closes a phone overlay (the drawer or the Today sheet). On desktop both are columns and stay put.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || desktopRef.current) return
+      setSidebarOpen(false)
+      setPanelOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  const sidebarElement = (
+    <Sidebar
+      conversations={conversations}
+      activeId={threadId}
+      timeZone={userTz}
+      now={nowMs}
+      userName={userName}
+      desktop={desktop}
+      onSelect={switchConversation}
+      onNew={startNewConversation}
+      onClose={() => (desktop ? toggleSidebar() : setSidebarOpen(false))}
+    />
+  )
+  const todayElement = userToken ? (
+    <NudgePanel
+      token={userToken}
+      onClose={() => setPanelOpen(false)}
+      onPersonClick={(personId) => { window.location.href = `/people/${personId}` }}
+    />
+  ) : null
+
   return (
     <div
-      className="flex flex-col bg-jarvis-bg text-jarvis-text overflow-hidden"
+      className="flex flex-row bg-jarvis-bg text-jarvis-text overflow-hidden"
       style={vvBox
         ? { position: 'fixed', top: vvBox.top, left: 0, right: 0, height: vvBox.height }
         : { position: 'fixed', top: 0, left: 0, right: 0, bottom: 0 }}
     >
 
+      {/* Desktop: the conversation list is a column on the left (ChatGPT / Claude layout). Phone: a drawer, rendered at the end. */}
+      {desktop && sidebarOpen && userToken && (
+        <div className="hidden h-full shrink-0 md:block">{sidebarElement}</div>
+      )}
+
+      <div className="flex min-w-0 flex-1 flex-col">
+
       {/* Header */}
       <AppHeader
-        onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
+        onToggleSidebar={toggleSidebar}
         onNewChat={startNewConversation}
         onToggleNudges={() => setPanelOpen(!panelOpen)}
         nudgeCount={nudges.length}
+        title={conversations.find(c => c.id === threadId)?.title || 'JARVIS'}
+        sidebarOpen={sidebarOpen}
+        todayOpen={panelOpen}
       />
 
       {!online && (
@@ -886,50 +947,27 @@ export default function HomePage() {
           </>
         )}
       </div>
+      </div>
 
-      {/* Conversation sidebar — minimal: titles + timestamps, clickable */}
-      {sidebarOpen && userToken && (
-        <div className="fixed inset-0 z-50 md:relative md:inset-auto md:w-72">
-          <div className="absolute inset-0 bg-jarvis-scrim md:hidden" onClick={() => setSidebarOpen(false)} />
-          <div className="absolute left-0 top-0 bottom-0 w-72 md:relative md:w-full bg-jarvis-surface border-r border-jarvis-border flex flex-col">
-            <div className="flex items-center justify-between px-3 py-2 border-b border-jarvis-border shrink-0">
-              <span className="text-sm font-medium">Conversations</span>
-              <button onClick={() => setSidebarOpen(false)} className="min-h-[44px] min-w-[44px] text-jarvis-muted text-sm md:hidden">Close</button>
-            </div>
-            <div className="flex-1 overflow-y-auto">
-              {conversations.length === 0 && (
-                <p className="text-xs text-jarvis-muted px-3 py-4">No conversations yet.</p>
-              )}
-              {conversations.map(c => (
-                <button
-                  key={c.id}
-                  onClick={() => switchConversation(c.id)}
-                  className={`w-full min-h-[44px] text-left px-3 py-2 border-b border-jarvis-border/50 hover:bg-jarvis-accent/10 transition-colors ${
-                    c.id === threadId ? 'bg-jarvis-accent/15' : ''
-                  }`}
-                >
-                  <div className="text-sm truncate">{c.title || 'New conversation'}</div>
-                  <div className="text-xs text-jarvis-muted">
-                    {new Date(c.last_message_at).toLocaleString()}
-                  </div>
-                </button>
-              ))}
-            </div>
+      {/* Today (nudges, briefing): a column on the right on desktop; a bottom sheet on a phone. */}
+      {panelOpen && userToken && desktop && (
+        <div className="hidden h-full w-80 shrink-0 border-l border-jarvis-border md:block">{todayElement}</div>
+      )}
+      {panelOpen && userToken && !desktop && (
+        <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label="Today">
+          <div className="absolute inset-0 bg-jarvis-scrim" onClick={() => setPanelOpen(false)} />
+          <div className="absolute inset-x-0 bottom-0 flex max-h-[85%] flex-col overflow-hidden rounded-t-2xl border-t border-jarvis-border bg-jarvis-surface pb-[env(safe-area-inset-bottom)]">
+            <div aria-hidden="true" className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-jarvis-border-strong" />
+            <div className="min-h-0 flex-1">{todayElement}</div>
           </div>
         </div>
       )}
 
-      {/* Nudge panel */}
-      {panelOpen && userToken && (
-        <div className="fixed inset-0 z-50 md:relative md:inset-auto md:w-80">
-          <div className="absolute inset-0 bg-jarvis-scrim md:hidden" onClick={() => setPanelOpen(false)} />
-          <div className="absolute right-0 top-0 bottom-0 w-80 md:relative md:w-full">
-            <NudgePanel
-              token={userToken}
-              onClose={() => setPanelOpen(false)}
-              onPersonClick={(personId) => { window.location.href = `/people/${personId}` }}
-            />
-          </div>
+      {/* Phone: the conversation list as a drawer over the chat. */}
+      {sidebarOpen && userToken && !desktop && (
+        <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label="Conversations">
+          <div className="absolute inset-0 bg-jarvis-scrim" onClick={() => setSidebarOpen(false)} />
+          <div className="absolute inset-y-0 left-0 max-w-[85%]">{sidebarElement}</div>
         </div>
       )}
     </div>

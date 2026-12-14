@@ -119,7 +119,9 @@ for (const [vp, size] of [['phone', { width: 390, height: 844 }], ['desktop', { 
       await page.goto('/')
       await expect(page.getByText('Stand-up with the platform team').first()).toBeVisible()
       await shot(page, `${vp}-chat-conversation`)
-      await page.getByRole('button', { name: /^Conversations|Open sidebar|Show conversations/ }).first().click()
+      // Desktop: the conversation list is a column open by default (B1); before B1 it had to be opened. Phone: a drawer.
+      const toggle = page.getByRole('button', { name: 'Conversations', exact: true })
+      if (vp === 'phone' || (await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click()
       await shot(page, `${vp}-chat-drawer`)
       await page.keyboard.press('Escape')
       await page.goto('/')
