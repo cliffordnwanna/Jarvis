@@ -35,6 +35,28 @@ the stored Gmail token (2026-12-09 and 2026-12-13). Fix: a refusal now clears a 
 2026-12-13); Gmail reconnected. Check: "What's my latest email?" by voice called gmail_search and gmail_read and answered with the newest
 message; the worker log for that session has no `refresh refused` line, no `[connections]` line and no ERROR line.
 
+## Programme approved 2026-12-14 (batches 0-7)
+One commit per batch, tests first, every feature behind a flag that is off by default. **Hard gate:** nothing from Batches 1-6 merges
+to `main` until the frozen eval (owed since wip95), the router eval and the tool-task eval all pass (run from a phone hotspot: this
+network blocks `*.vercel.app`). Branch `agent-v2`. No migration, secret or worker deploy without asking.
+
+| Batch | Scope | Flag | Status |
+|---|---|---|---|
+| 0 | UI pass A-E merged to `main` (fast-forward `da3ba1a`) | `JARVIS_GENUI` / `NEXT_PUBLIC_GENUI` (cards, off) | Done 2026-12-14: CI green, frontend and API production deployments Ready |
+| 1 | Consistency: agent output cap through `out_limit()`; TOOLS.md generated from the registry | none (no behaviour change) | Built on `agent-v2`, not merged |
+| 2 | Google Drive v2: folder/recent/content search/read incl. Slides; create Doc/Sheet in a "JARVIS" folder (`drive.file`) | `DRIVE_V2` | Not started |
+| 3 | Notes on Notion ("JARVIS Notes" database) in chat, Telegram and voice | `NOTES_ENABLED` | Not started |
+| 4 | Briefing v2 at the owner's local time, gathered before writing, missed-briefing alarm | `BRIEFING_V2` | Not started |
+| 5 | Calendar, Goals and People pages | none (frontend) | Not started |
+| 6 | Voice writes with spoken read-back and an explicit yes | worker deploy needs OK | Not started |
+| 7 | Email and event alerts (after Briefing v2 has run live for 3 days) | - | Not started |
+
+Batch 1 finding (2026-12-14): `build_graph()` passed `max_tokens=2048` to `ChatOpenAI`, but nothing was broken. langchain-openai 1.6.7
+renames it before sending (`ChatOpenAI._default_params` and `_get_request_payload`, `langchain_openai/chat_models/base.py` lines
+3812-3832), so OpenAI received `max_completion_tokens=2048`. Mem0 2.2.1 does the same for `gpt-5*` (`mem0/llms/base.py`
+`_uses_max_completion_tokens`, lines 77-94 and 162-165). The agent now calls `out_limit()` itself, and `test_model_output_limits`
+checks the payload actually built for each model. It also scans `backend/` for any `max_tokens` passed to a model client.
+
 ## Decided since 2026-11-30
 - CI: runs on every push and pull request to main again since 2026-12-14 (public repo: standard runners are free); the full suites still run locally before each push.
 - No `source='worker'` migration for `voice_events` for now.

@@ -1,4 +1,4 @@
-from backend.models import CHAT_MODEL
+from backend.models import CHAT_MODEL, out_limit
 import os
 from langgraph.prebuilt import create_react_agent
 from langgraph.prebuilt.chat_agent_executor import AgentState
@@ -24,9 +24,10 @@ from backend.memory.file_tools import (
     create_memory_file_tool,
 )
 
-# Single source of truth for chat and voice. The voice adapter imports this
-# list and wraps each LangChain tool for the LiveKit Agents SDK.
-ALL_TOOLS = [
+# Single source of truth for chat and voice. The voice adapter imports ALL_TOOLS
+# and wraps each LangChain tool for the LiveKit Agents SDK. BASE_TOOLS are always
+# registered; the groups below are added when their condition holds.
+BASE_TOOLS = [
     get_world_state,
     send_nudge,
     get_goals,
@@ -54,6 +55,7 @@ ALL_TOOLS = [
     append_to_memory_file_tool,
     create_memory_file_tool,
 ]
+ALL_TOOLS = list(BASE_TOOLS)
 
 # LivePortfolio (read-only). Present only when JARVIS_PORTFOLIO=1 at start-up, so the flag off leaves the tool list (and its token cost) unchanged.
 # Shared with voice; the adapter only changes the calling convention.
@@ -69,6 +71,19 @@ from backend.connections import google as _google  # noqa: E402
 if _google.configured():
     from backend.tools.google_tools import GOOGLE_TOOLS
     ALL_TOOLS.extend(GOOGLE_TOOLS)
+
+
+def tool_groups() -> list[tuple[str, list]]:
+    """Every tool JARVIS can register, grouped by the condition that registers it, whatever this process's env says.
+    TOOLS.md is generated from this (scripts/gen_tools_md.py) and a test fails if it goes stale. Keep it in step with the
+    conditional registrations above: test_tools_md checks that ALL_TOOLS is always a subset of these groups."""
+    from backend.tools.portfolio_tools import portfolio_read
+    from backend.tools.google_tools import GOOGLE_TOOLS
+    return [
+        ("Always", list(BASE_TOOLS)),
+        ("JARVIS_PORTFOLIO=1", [portfolio_read]),
+        ("Google credentials configured (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)", list(GOOGLE_TOOLS)),
+    ]
 
 
 def render_tool_list() -> str:
@@ -181,15 +196,25 @@ def _dynamic_prompt(state: JarvisState) -> list:
     return [SystemMessage(content=prompt_text)] + state["messages"]
 
 
-def build_graph(checkpointer=None, tools=None):
-    llm = ChatOpenAI(
+AGENT_MAX_OUTPUT = 2048
+
+
+def make_chat_llm(api_key: str | None = None) -> ChatOpenAI:
+    """The agent's chat model. The output cap goes through out_limit(): GPT-5 models reject `max_tokens`.
+    (langchain-openai also renames max_tokens to max_completion_tokens in _get_request_payload, but we
+    don't rely on that; test_model_output_limits checks the payload actually sent.)"""
+    return ChatOpenAI(
         model=CHAT_MODEL,
-        api_key=os.getenv("OPENAI_API_KEY"),
+        api_key=api_key or os.getenv("OPENAI_API_KEY"),
         streaming=True,
-        max_tokens=2048,
         timeout=60,
         max_retries=1,
+        **out_limit(CHAT_MODEL, AGENT_MAX_OUTPUT),
     )
+
+
+def build_graph(checkpointer=None, tools=None):
+    llm = make_chat_llm()
 
     # Default = the full production tool set. The eval endpoint passes a read-only subset.
     tools = ALL_TOOLS if tools is None else tools
