@@ -28,15 +28,21 @@ server-side routing. Dictation and read-aloud (Deepgram). Google connections (Gm
 LivePortfolio read path (migration 007; first successful sync 2026-12-13, version 130). Voice: per-turn numbers-only record (`voice_events`,
 migration 009), 20 s tool cap with a spoken filler, LiveKit session recording off, OpenAI speech-to-text backup for Deepgram.
 
+**Voice Google access fixed (2026-12-14).** Cause: the voice worker held a different Google OAuth client from the API; a refresh token only
+works with the client that issued it, so every voice Google call was refused, and the old code treated each refusal as "revoked" and deleted
+the stored Gmail token (2026-12-09 and 2026-12-13). Fix: a refusal now clears a token only on Google's `invalid_grant` (1964de0, worker
+`voice-wip92` = version oWusnQEVQqKy); the API's client pair applied to the worker with `sync-google-secrets.ps1 -FromEnvFile` (23:58 UTC
+2026-12-13); Gmail reconnected. Check: "What's my latest email?" by voice called gmail_search and gmail_read and answered with the newest
+message; the worker log for that session has no `refresh refused` line, no `[connections]` line and no ERROR line.
+
 ## Decided since 2026-11-30
-- CI: manual-only for now; full backend and frontend suites run locally before each push. (Re-enabling on push/PR to main is proposed: public repo, standard runners are free.)
+- CI: runs on every push and pull request to main again since 2026-12-14 (public repo: standard runners are free); the full suites still run locally before each push.
 - No `source='worker'` migration for `voice_events` for now.
 - Gemini Live (speech-to-speech): not now; it would bypass the claim checks and tool selection. Gemini as a model backup stays off until it passes the eval.
 - Skipping Vercel builds by changed folder: tried with `git diff` in `ignoreCommand`, broke every deploy (`.vercelignore` drops `.git`), reverted. Needs another mechanism.
 - Direction: proactive JARVIS (Telegram channel, quiet hours 22:00-06:30 Lagos, cap 8 proactive messages a day, Langfuse Cloud EU with message text masked). See `PROACTIVE_PLAN.md`.
 
 ## Open problems
-- Voice Google access: the worker's Google client appears not to match the API's; its refusals cleared the stored Gmail token (2026-12-09 and 2026-12-13). Code fix ready (wrong client no longer clears a token); worker secrets need re-applying.
 - Idle-wake: the worker sometimes does not take a dispatch after a long idle; cause unproven.
 - Approved, not done: silence-wait / turn-detector A/B; research on a Gemini Flash model backup (cost, retention) and a TTS backup (no OpenAI TTS after 2027-01-06).
 - Deferred: spoken confirmation for writes; camera (M5-M8); the worker holding the master encryption key.
