@@ -94,9 +94,71 @@ class TelegramClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(ch.receive({"update_id": 4, "message": {"chat": {"id": 1, "type": "private"}}}))   # no text (voice notes: Stage 2)
 
 
+class CheckedDatabase(Database):
+    """The in-memory store plus migration 010's CHECK constraints on telegram_links, enforced per statement like Postgres does, and a
+    record of every write (operation, values, filters) so tests can show the exact statement the code sends."""
+
+    def __init__(self):
+        super().__init__()
+        self.statements = []
+        self.before_update = None          # one-shot hook: another instance writing between our read and our update
+
+    def table(self, name):
+        return CheckedQuery(self, name)
+
+
+def violates_010(row):
+    attempts = row.get("code_attempts", 0)
+    if not 0 <= attempts <= 5:
+        return "code_attempts between 0 and 5"
+    if (row.get("code_hash") is None) != (row.get("code_expires_at") is None):
+        return "telegram_links_code_pair"
+    if row.get("code_hash") is not None and attempts >= 5:
+        return "telegram_links_code_spent"
+    if (row.get("chat_id") is None) != (row.get("linked_at") is None):
+        return "telegram_links_linked_pair"
+    return None
+
+
+class CheckedQuery(__import__("backend.tests.support", fromlist=["Query"]).Query):
+    def __init__(self, db, table):
+        super().__init__(db, table)
+        self.where = []
+
+    def eq(self, key, value):
+        self.where.append(f"{key} = {value!r}")
+        return super().eq(key, value)
+
+    @property
+    def not_(self):
+        query = self
+
+        class Not:
+            def is_(self, key, value):
+                query.where.append(f"{key} is not null")
+                query.filters.append(lambda row: row.get(key) is not None)
+                return query
+        return Not()
+
+    def execute(self):
+        if self.table == "telegram_links" and self.operation in ("insert", "update"):
+            if self.operation == "update" and self.db.before_update:
+                hook, self.db.before_update = self.db.before_update, None
+                hook()
+            rows = self.db.rows.setdefault(self.table, [])
+            targets = [{**r, **self.payload} for r in rows if all(f(r) for f in self.filters)] if self.operation == "update" else [self.payload]
+            for target in targets:
+                broken = violates_010(target)
+                if broken:
+                    from postgrest.exceptions import APIError
+                    raise APIError({"code": "23514", "message": f"violates check constraint {broken}"})
+            self.db.statements.append((self.operation, dict(self.payload), list(self.where)))
+        return super().execute()
+
+
 class LinkingTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.db = Database()
+        self.db = CheckedDatabase()
         self.db.rows["telegram_links"] = []
         self.limits = linking.Limits()
         self.channel = fake.FakeChannel()
@@ -190,6 +252,54 @@ class LinkingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.inbound(4242, code)).outcome, "ignored")    # the right code no longer works
         self.issue()
         self.assertEqual(self.db.rows["telegram_links"][0]["code_attempts"], 0)  # a new code starts again at 0
+
+    async def test_a_wrong_attempt_is_one_conditional_update_and_the_fifth_voids_the_code_in_it(self):
+        self.issue()
+        for _ in range(5):
+            self.db.statements.clear()
+            await self.inbound(9999, "AAAAAAAA", now=NOW)
+            self.limits = linking.Limits()                               # keep the in-process limiter out of the way
+        [(operation, values, where)] = self.db.statements                # exactly one write for the 5th wrong attempt
+        self.assertEqual(operation, "update")
+        self.assertEqual({k: values[k] for k in ("code_attempts", "code_hash", "code_expires_at")}, {"code_attempts": 5, "code_hash": None, "code_expires_at": None})
+        self.assertEqual(where, [f"user_id = {A!r}", "code_attempts = 4", "code_hash is not null"])
+
+    async def test_attempts_below_five_leave_the_code_pending(self):
+        self.issue()
+        await self.inbound(9999, "AAAAAAAA")
+        [(operation, values, where)] = [s for s in self.db.statements if s[0] == "update"]
+        self.assertEqual(values["code_attempts"], 1)
+        self.assertNotIn("code_hash", values)                            # the hash is not touched until the 5th
+        self.assertEqual(where, [f"user_id = {A!r}", "code_attempts = 0", "code_hash is not null"])
+
+    def test_issuing_writes_attempts_zero_with_the_new_hash(self):
+        self.issue()
+        insert = self.db.statements[-1]
+        self.assertEqual((insert[0], insert[1]["code_attempts"]), ("insert", 0))
+        self.db.rows["telegram_links"][0]["code_attempts"] = 4
+        self.issue()
+        update = self.db.statements[-1]
+        self.assertEqual((update[0], update[1]["code_attempts"], update[2]), ("update", 0, [f"user_id = {A!r}"]))
+        self.assertRegex(update[1]["code_hash"], r"^[0-9a-f]{64}$")
+
+    async def test_a_concurrent_wrong_attempt_is_not_lost(self):
+        # Another instance counts a wrong attempt between our read (attempts=3) and our write: our "where attempts = 3" matches nothing,
+        # we re-read 4 and write 5 in one statement, voiding the code. Never a lost increment, never a CHECK violation.
+        self.issue()
+        self.db.rows["telegram_links"][0]["code_attempts"] = 3
+
+        def other_instance():
+            self.db.rows["telegram_links"][0]["code_attempts"] = 4
+        self.db.before_update = other_instance
+        await self.inbound(9999, "AAAAAAAA")
+        [row] = self.db.rows["telegram_links"]
+        self.assertEqual((row["code_attempts"], row["code_hash"]), (5, None))
+
+    def test_the_fake_enforces_the_010_checks(self):
+        from postgrest.exceptions import APIError
+        self.issue()
+        with self.assertRaises(APIError):
+            self.db.table("telegram_links").update({"code_attempts": 5}).eq("user_id", A).execute()   # hash still set at 5
 
     async def test_codes_are_compared_in_constant_time(self):
         code = self.issue()

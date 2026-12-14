@@ -116,13 +116,25 @@ def _redeem(code: str, *, db, table: str, now: datetime) -> str | None:
 
 def _count_wrong_attempt(rows: list[dict], *, db, table: str, now: datetime) -> None:
     """A wrong code counts against every pending code (one owner in practice: a wrong code cannot say whose it was). The database caps
-    code_attempts at 5 and refuses a pending code at 5, so the fifth wrong attempt voids the code on every instance, not just this one."""
+    code_attempts at 5 and refuses a pending code at 5, so the fifth wrong attempt voids the code on every instance, not just this one.
+    Each count is ONE conditional statement (compare-and-set, no read-modify-write window):
+        UPDATE <link table> SET code_attempts = n+1, updated_at = now [, code_hash = NULL, code_expires_at = NULL when n+1 = 5]
+        WHERE user_id = $owner AND code_attempts = n AND code_hash IS NOT NULL
+    so telegram_links_code_spent can never be violated. If another instance counted first, nothing matches; we re-read and try again."""
     for row in rows:
-        attempts = min(int(row.get("code_attempts") or 0) + 1, MAX_CODE_ATTEMPTS)
-        change = {"code_attempts": attempts, "updated_at": now.isoformat()}
-        if attempts >= MAX_CODE_ATTEMPTS:
-            change.update({"code_hash": None, "code_expires_at": None})
-        db.table(table).update(change).eq("user_id", row["user_id"]).execute()
+        seen = int(row.get("code_attempts") or 0)
+        for _ in range(4):
+            attempts = min(seen + 1, MAX_CODE_ATTEMPTS)
+            change = {"code_attempts": attempts, "updated_at": now.isoformat()}
+            if attempts >= MAX_CODE_ATTEMPTS:
+                change.update({"code_hash": None, "code_expires_at": None})
+            done = db.table(table).update(change).eq("user_id", row["user_id"]).eq("code_attempts", seen).not_.is_("code_hash", "null").execute()
+            if done.data:
+                break
+            fresh = db.table(table).select("code_attempts, code_hash").eq("user_id", row["user_id"]).execute().data or []
+            if not fresh or fresh[0].get("code_hash") is None:
+                break                                  # redeemed, replaced or already voided meanwhile
+            seen = int(fresh[0].get("code_attempts") or 0)
 
 
 def store_link(user_id: str, address: str, *, db, table: str, now: datetime | None = None) -> None:
