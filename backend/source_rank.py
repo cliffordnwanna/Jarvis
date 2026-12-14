@@ -20,7 +20,21 @@ PRIMARY_HOSTS = (
 PRODUCT_HOSTS = (
     "nodejs.org", "nextjs.org", "react.dev", "postgresql.org", "rust-lang.org", "djangoproject.com", "fastapi.tiangolo.com", "openai.com",
     "anthropic.com", "ubuntu.com", "debian.org", "mozilla.org", "typescriptlang.org", "npmjs.com", "pypi.org",
+    # vendor docs and blogs of the agent frameworks the owner asks about
+    "langchain.com", "langchain.dev", "langchain-ai.github.io", "mem0.ai", "letta.com", "getzep.com", "crewai.com", "microsoft.github.io", "livekit.io",
 )
+# Release aggregators and changelog mirrors: below everything, for every question (2026-12-14: Releasebot and Patchwire were cited for LangGraph).
+AGGREGATOR_HOSTS = (
+    "releasebot", "patchwire", "newreleases.io", "libraries.io", "piwheels.org", "pypistats.org", "snyk.io", "socket.dev", "deps.dev", "openbase.com",
+    "pkgstats", "versio.io", "releasealert", "changelogs.md", "releases.io", "allreleases", "githubhelp", "awesomeopensource.com", "opensourcelibs",
+)
+# Canonical GitHub organisations: a repository under any other owner is a fork or a third party, never the primary source.
+CANONICAL_ORGS = {
+    "langgraph": ("langchain-ai",), "langchain": ("langchain-ai",), "langsmith": ("langchain-ai",), "fastapi": ("fastapi", "tiangolo"),
+    "openai": ("openai",), "anthropic": ("anthropics",), "mem0": ("mem0ai",), "letta": ("letta-ai", "cpacker"), "zep": ("getzep",),
+    "graphiti": ("getzep",), "crewai": ("crewaiinc", "joaomdmoura"), "autogen": ("microsoft",), "react": ("facebook",), "next.js": ("vercel",),
+    "nextjs": ("vercel",), "typescript": ("microsoft",), "pydantic": ("pydantic",), "livekit": ("livekit",), "langmem": ("langchain-ai",),
+}
 
 # Product word in the question -> its official domain, for one extra, domain-restricted search.
 OFFICIAL_DOMAIN = {
@@ -43,10 +57,29 @@ def host(url: str) -> str:
     return (urlsplit(url or "").hostname or "").removeprefix("www.")
 
 
-def authority(url: str, latest: bool = False) -> int:
-    """2 = government / education / intergovernmental / known primary host, 1 = .org, else 0. Orders candidates only.
-    `latest`: the question is about the latest/current version, so official product sites count as primary too."""
+def canonical_orgs(query: str) -> set[str]:
+    """GitHub owners that are canonical for the products the question names (lower case)."""
+    q = (query or "").lower()
+    return {org for word, orgs in CANONICAL_ORGS.items() if re.search(rf"(?<![\w.]){re.escape(word)}(?![\w])", q) for org in orgs}
+
+
+def is_aggregator(url: str) -> bool:
     h = host(url)
+    return any(a in h for a in AGGREGATOR_HOSTS)
+
+
+def authority(url: str, latest: bool = False, query: str = "") -> int:
+    """2 = government / education / intergovernmental / known primary host, 1 = .org, else 0, -1 = aggregator or changelog mirror. Orders
+    candidates only. `latest`: official product sites count as primary too. `query`: on github.com, a repository whose owner is not the
+    canonical organisation for a product the question names is a fork or a third party (0, not 2)."""
+    h = host(url)
+    if is_aggregator(url):
+        return -1
+    if h == "github.com" or h.endswith(".github.com"):
+        orgs = canonical_orgs(query)
+        if orgs:
+            owner = (urlsplit(url).path.strip("/").split("/") or [""])[0].lower()
+            return 2 if owner in orgs else 0
     labels = h.split(".")
     hosts = PRIMARY_HOSTS + PRODUCT_HOSTS if latest else PRIMARY_HOSTS
     if any(h == p or h.endswith("." + p) for p in hosts) or labels[-1] in ("gov", "edu", "int", "mil") or (len(labels) > 2 and labels[-2] in ("gov", "edu", "ac")):

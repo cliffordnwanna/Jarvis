@@ -36,6 +36,7 @@ HINTS = {
     "manage_goal": "add, update, complete or drop a goal",
     "web_search": "look it up online, search the web, latest news, who is, what is, current price",
     "get_exchange_rate": "convert currency, dollars to naira, exchange rate",
+    "package_version": "latest version of a library or package, newest release, current version on pypi or npm",
     "calculate": "calculate, maths, percent, how much is, add up",
     "time_math": "in 90 minutes, tomorrow at 9, next Friday, how long until, add or subtract minutes from a time, time arithmetic",
     "plan_departure": "what time to leave, be there by, arrive by, get to work on time with a buffer, when should I set off",
@@ -76,6 +77,14 @@ HINTS = {
     "append_to_memory_file_tool": "add a new fact to an existing topic file",
 }
 
+# An explicit request to use the internet. Always offers web_search (a miss made the agent say "I can't check the internet", 2026-12-14),
+# and faithfulness.dispute_tool reads it as a request, never as a dispute about the user's own location.
+SEARCH_INTENT = re.compile(
+    r"\b(?:search|check|look|browse|ask)\b.{0,20}\b(?:the\s+)?(?:internet|web|online|google)\b"
+    r"|\b(?:look\s+(?:it|that|this|them|him|her)?\s*up|find\b.{0,60}\bonline|on\s+the\s+(?:internet|web)|search\s+online|web\s+search)\b"
+    r"|\bgoogle\b(?!\s+(?:drive|calendar|docs?|sheets?|slides|account|maps|photos))",
+    re.I)
+
 # Exact-word triggers: if the message matches, the tool is offered regardless of ranking. Kept to cases where a miss would be a visible defect.
 TRIGGERS = {
     "create_timer": re.compile(r"\b(timer|countdown|stopwatch)\b|\b(in|for)\s+\d+\s*(sec|second|min|minute|hour|hr)s?\b", re.I),
@@ -103,7 +112,8 @@ TRIGGERS = {
     "drive_list_folder": re.compile(r"\b(folder)\b", re.I),
     "drive_create_doc": re.compile(r"\b(google doc|(make|create|write)\b.{0,30}\b(doc|document))\b", re.I),
     "drive_create_sheet": re.compile(r"\b(google sheet|(make|create|start)\b.{0,30}\b(sheet|spreadsheet))\b", re.I),
-    "web_search": re.compile(r"\b(search (the )?(web|online|internet)|look (it )?up online|google)\b", re.I),
+    "web_search": SEARCH_INTENT,
+    "package_version": re.compile(r"\b(?:latest|newest|current|most\s+recent)\b.{0,40}\b(?:version|release)s?\b|\b(?:version|release)\s+of\b", re.I),
 }
 
 _vectors: dict[str, list[float]] | None = None

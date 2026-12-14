@@ -1,0 +1,10 @@
+{"id": "R1", "question": "Compare Mem0, Letta and Zep in a table", "kind": "stable", "must_all": ["mem0", "letta", "zep"], "table": true}
+{"id": "R2", "question": "What is the latest LangGraph version?", "kind": "volatile", "pypi": "langgraph", "bad_hosts": ["releasebot", "patchwire"]}
+{"id": "R3", "question": "Research the latest LangGraph release", "kind": "volatile", "pypi": "langgraph", "bad_hosts": ["releasebot", "patchwire"]}
+{"id": "R4", "question": "What are the best open-source agent memory frameworks?", "kind": "stable", "must_all": ["mem0", "letta", "langmem"], "must_any": ["zep", "graphiti"]}
+{"id": "R5", "question": "What is the latest version of FastAPI?", "kind": "volatile", "pypi": "fastapi", "bad_hosts": ["releasebot", "patchwire"]}
+{"id": "R6", "question": "What is the latest version of the react npm package?", "kind": "volatile", "npm": "react", "bad_hosts": ["releasebot", "patchwire"]}
+{"id": "R7", "question": "Explain the difference between RAG and fine-tuning", "kind": "stable", "must_all": ["retriev", "fine-tun"]}
+{"id": "R8", "question": "Compare LangGraph, CrewAI and AutoGen in a table", "kind": "stable", "must_all": ["langgraph", "crewai", "autogen"], "table": true}
+{"id": "R9", "question": "What is the latest version of the openai Python package?", "kind": "volatile", "pypi": "openai", "bad_hosts": ["releasebot", "patchwire"]}
+{"id": "R10", "question": "Who is the current CEO of OpenAI?", "kind": "volatile", "must_any": ["altman"]}

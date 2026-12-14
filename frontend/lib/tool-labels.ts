@@ -7,6 +7,7 @@ const LABELS: Record<string, [doing: string, noun: string]> = {
   get_goals: ['Checking your goals', 'Goals'],
   manage_goal: ['Updating a goal', 'Goals'],
   web_search: ['Searching the web', 'Web'],
+  package_version: ['Checking the package registries', 'Package registries'],
   get_exchange_rate: ['Checking the exchange rate', 'Exchange rate'],
   calculate: ['Calculating', 'Calculator'],
   time_math: ['Working out the time', 'Time'],

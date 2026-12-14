@@ -48,6 +48,17 @@ def has_claim(text: str) -> bool:
     return bool(claim_sentences(text))
 
 
+# --- capability denials (logged with a reason code by main.text_turn_events) -----------------------------------------
+_DENIAL = re.compile(r"\b(?:can'?t|cannot|can\s+not|unable\s+to|(?:don'?t|do\s+not)\s+have\s+(?:access|a\s+way|the\s+ability))\b.{0,40}?"
+                     r"\b(?:internet|web|online|search(?:ing)?|look\s+(?:it\s+)?up|browse)\b", re.IGNORECASE)
+
+
+def capability_denial(reply: str) -> str:
+    """The tool a reply claims not to have ("I can't check the internet" -> web_search), or ""."""
+    text = (reply or "").replace("’", "'")
+    return "web_search" if _DENIAL.search(text) else ""
+
+
 # --- disputes -------------------------------------------------------------------------------------------------------
 _DISPUTE = re.compile(
     r"\b(?:wrong|incorrect|not\s+right|not\s+correct|not\s+true|are\s+you\s+sure|you\s+have\s+tools|look\s+(?:it|that)\s+up|"
@@ -92,6 +103,11 @@ def dispute_tool(text: str, previous_reply: str = "") -> str:
     time forces get_world_state. A short dispute with no topic of its own takes its topic from the previous assistant reply.
     Any other topic forces nothing (forcing an arbitrary tool could trigger a write)."""
     if not enabled():
+        return ""
+    # "Check the internet and find the location of X" is a request to search, about another place: never a dispute about where the user is
+    # (it forced get_world_state on 2026-12-14 and the reply then refused to search).
+    from backend.tools.registry import SEARCH_INTENT
+    if SEARCH_INTENT.search(text or "") or re.search(r"\blocation\s+of\b", text or "", re.I):
         return ""
     if is_dispute(text) and _LOCATION.search(text or ""):
         return "get_world_state"

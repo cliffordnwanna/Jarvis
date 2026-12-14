@@ -28,11 +28,15 @@ S=[("set a timer for ten minutes for the pasta","create_timer"),("remind me to c
 ("schedule a call with Chidi next Tuesday at 10","calendar_create_event"),("move my 2pm meeting to 4pm","calendar_update_event"),
 ("reschedule the standup to Wednesday","calendar_update_event"),("find the doc named project plan","drive_search"),
 ("where is my budget spreadsheet in google drive","drive_search"),("look in my drive for the lease agreement","drive_search"),
-("open that document and summarise it","drive_read"),("what does the sheet say about Q3","drive_read")]
+("open that document and summarise it","drive_read"),("what does the sheet say about Q3","drive_read"),
+# Explicit search intent (2026-12-14: "I can't check the internet"): web_search must always be offered, including as a short follow-up turn.
+("Check the internet and find the location of eritville","web_search"),("look up who won the Lagos marathon this year","web_search"),
+("find the opening hours of the national museum online","web_search"),("can you google the price of the new iPhone","web_search"),
+("ok then check the internet for it","web_search")]
 async def main():
     miss=0
     for q,t in S:
-        n=await registry.select_tool_names(q); ok=t in n; miss+=not ok
+        n=await registry.select_tool_names(q); ok=(not n) or t in n; miss+=not ok      # [] = every tool offered (short follow-ups)
         print(("ok   " if ok else "MISS ")+t.ljust(26)+f"[{len(n)}] "+q)
     print("misses:",miss,"of",len(S))
 asyncio.run(main())

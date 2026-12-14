@@ -27,6 +27,37 @@ from backend.research.deps import Deps
 logger = logging.getLogger(__name__)
 
 NOT_RECORDED = "That isn't recorded in your memory."
+GENERAL_LABEL = "From general knowledge, not checked against sources today:"
+# Topics whose answer changes or must be current: never answered from general knowledge (owner's rule, 2026-12-14).
+_VOLATILE = re.compile(
+    r"\b(?:latest|newest|current(?:ly)?|today|now|this\s+(?:week|month|year)|recent(?:ly)?|version|release[sd]?|price[sd]?|cost[s]?|how\s+much|"
+    r"fee[s]?|salary|rate[s]?|stock|shares?|law[s]?|legal|illegal|regulation[s]?|act\b|bill\b|tax(?:es)?|election[s]?|news|score[s]?|weather|"
+    r"ceo|cto|cfo|founder|president|prime\s+minister|minister|governor|chair(?:man|woman)?|head\s+of|who\s+(?:is|runs|leads|heads|owns)|works?\s+(?:at|for)|"
+    r"20\d\d)\b|\$|€|£|₦", re.I)
+_WANTS_TABLE = re.compile(r"\b(?:table|tabular|compare|comparison|versus|vs\.?)\b", re.I)
+
+
+# STABLE = a concept, an explanation, a comparison or a list of well-known tools. A specific fact about one entity ("When was X founded?",
+# "Where is Y?") is never stable here: that is exactly what research must not guess.
+_STABLE_SHAPE = re.compile(
+    r"\b(?:explain|difference\s+between|differences?|compare|comparison|versus|vs\.?|pros\s+and\s+cons|trade-?offs?|alternatives?\s+to|overview\s+of|"
+    r"best\s+(?:open[- ]source\s+)?\w+|top\s+\d*\s*\w+\s+(?:tools|frameworks|libraries)|in\s+a\s+table|how\s+does\s+.{1,60}\s+work|what\s+(?:is|are)\s+(?:a|an)\s+)\b",
+    re.I)
+_FACT_SHAPE = re.compile(r"^\s*(?:when|where|who|whom|whose|how\s+(?:many|much|old|tall|long|far)|what\s+(?:year|date|day|time))\b", re.I)
+
+
+def is_volatile(goal: str) -> bool:
+    return bool(_VOLATILE.search(goal or ""))
+
+
+def is_stable(goal: str) -> bool:
+    """May this question fall back to labelled general knowledge? Only a concept / comparison / list shape, and nothing volatile."""
+    g = goal or ""
+    return bool(_STABLE_SHAPE.search(g)) and not _FACT_SHAPE.search(g) and not is_volatile(g)
+
+
+def wants_table(goal: str) -> bool:
+    return bool(_WANTS_TABLE.search(goal or ""))
 _SKIP_URL = re.compile(r"\.(pdf|zip|mp4|mp3|png|jpe?g|gif|docx?|xlsx?|pptx?)(\?|$)|(youtube\.com|youtu\.be|facebook\.com|instagram\.com|tiktok\.com|x\.com|twitter\.com)/", re.I)
 _WEB_WORDS = re.compile(r"\b(look (it |that )?up|search (the )?(web|online|internet)|on the (web|internet)|online|google it)\b", re.I)
 
@@ -35,7 +66,7 @@ class ResearchState(TypedDict, total=False):
     user_id: str
     goal: str
     prior_goal: str
-    route: str                 # memory | web | continue
+    route: str                 # memory | web | continue | registry (a package version answered from PyPI / npm / GitHub)
     memory_facts: list
     plan: list                 # [{"query": str}] already searched, in order
     queries: list              # this round's queries
@@ -90,11 +121,11 @@ def _host(url: str) -> str:
     return (urlsplit(url).hostname or "").removeprefix("www.")
 
 
-def _authority(url: str, latest: bool = False) -> int:
+def _authority(url: str, latest: bool = False, query: str = "") -> int:
     """A small, openly heuristic preference for primary and encyclopedic sources when the search engine returns a mix (scraped mirrors and
     aggregators otherwise sit beside the official page); the shared list lives in backend/source_rank.py.
     It orders candidates only; every claim still has to pass the same quote and verifier checks."""
-    return source_rank.authority(url, latest)
+    return source_rank.authority(url, latest, query)
 
 
 def _norm_claim(text: str) -> str:
@@ -114,6 +145,18 @@ def build_research_graph(deps: Deps, checkpointer=None):
     # ---- gate: memory before web ------------------------------------------------------------------------------------------------
     async def gate(state: ResearchState):
         goal = state["goal"]
+        # A latest-version question about a package is answered from the registries (PyPI / npm) and the canonical GitHub repo: no web
+        # search, so aggregators and forks never get a chance. Nothing found there -> the normal path below.
+        try:
+            found = await asyncio.wait_for(deps.versions(goal), config.CALL_TIMEOUT["fetch"] * 2)
+        except Exception:
+            found = None
+        if found:
+            text, lk = found
+            log = list(state.get("log", [])) + [{"tool": "fetch", "url": s.url, "ok": True, "registry": True} for s in lk.sources]
+            _say("Checked the package registries")
+            return {"route": "registry", "answer": text, "status": "answered", "log": log,
+                    "fetched": [s.url for s in lk.sources], "ledger": [{"claim": s.claim, "quote": s.quote, "url": s.url, "title": s.title} for s in lk.sources]}
         facts = await deps.memory(goal, state["user_id"])
         prior = state.get("prior_goal") if state.get("ledger") else ""
         system = ("Route a question for a personal assistant. Reply JSON {\"route\": \"memory\"|\"web\"|\"continue\"}.\n"
@@ -133,6 +176,8 @@ def build_research_graph(deps: Deps, checkpointer=None):
         return update
 
     def after_gate(state: ResearchState):
+        if state["route"] == "registry":
+            return END
         return "memory_answer" if state["route"] == "memory" else "plan"
 
     async def memory_answer(state: ResearchState):
@@ -197,10 +242,12 @@ def build_research_graph(deps: Deps, checkpointer=None):
             log.append({"tool": "search", "query": query, "ok": True, "results": len(results)})
             picked = []
             latest = source_rank.is_latest_query(state["goal"])
-            for r in sorted(results, key=lambda r: -_authority(r.get("url", ""), latest)):          # stable: ties keep the search engine's order
+            for r in sorted(results, key=lambda r: -_authority(r.get("url", ""), latest, state["goal"])):   # stable: ties keep the engine's order
                 if not r.get("url"):
                     continue
                 url = r.get("url", "")
+                if source_rank.is_aggregator(url):        # release aggregators / changelog mirrors are never read (Releasebot, Patchwire)
+                    continue
                 if url and url not in seen and not _SKIP_URL.search(url) and url.startswith(("http://", "https://")):
                     picked.append({**r, "query": query})
                     seen.add(url)
@@ -376,6 +423,21 @@ def build_research_graph(deps: Deps, checkpointer=None):
             return {"answer": "Web search isn't available right now, so I can't check that.", "status": "unavailable", "notes": notes}
         if not ledger:
             searched = "; ".join(p["query"] for p in state.get("plan", [])) or "nothing"
+            if is_stable(state["goal"]) and not _exceeded(state):
+                # Too few readable sources, but a STABLE topic (a concept, a comparison of well-known tools): answer from general knowledge,
+                # visibly labelled. Never for versions, prices, laws, current events or people's current roles (is_volatile).
+                system = ("Answer the question from your general knowledge, accurately and concisely. "
+                          + ("Use a markdown table for the comparison, then one or two sentences. " if wants_table(state["goal"]) else "Use 2 to 6 sentences or a short list. ")
+                          + "Do NOT state version numbers, release dates, prices, rankings or anything that changes over time, and include no links. "
+                          "If you do not know the subject, reply with an empty answer. Reply JSON {\"answer\": \"...\"}.")
+                try:
+                    data, bd = await llm(state, config.ANSWER_MODEL, system, f"Question: {state['goal']}", 900)
+                    general = str(data.get("answer") or "").strip()
+                except Exception:
+                    general, bd = "", state["budget"]
+                if general:
+                    return {"answer": f"{GENERAL_LABEL}\n\n{general}\n\n(I searched for: {searched}, but found too few readable sources to check this.)",
+                            "status": "general", "notes": notes, "budget": bd}
             text = ("I couldn't find that in sources I could read and check. " f"I searched for: {searched}."
                     + (f" ({'; '.join(dict.fromkeys(notes))})" if notes else ""))
             return {"answer": text, "status": "not_found", "notes": notes}
@@ -391,7 +453,10 @@ def build_research_graph(deps: Deps, checkpointer=None):
             _say("Writing the answer from the checked evidence")
             evidence = "\n".join(f"[{n}] {s['title']}: " + " / ".join(f"{c} (quote: \"{q}\")" for c, q in zip(s["claims"], s["quotes"]))
                                  for n, s in enumerate(sources, 1))
-            system = ("Answer the question using ONLY the numbered evidence. Rules: 2 to 5 sentences. Put [n] right after each statement it supports. "
+            shape = ("If the question asks for a table or a comparison, answer with a markdown table (put [n] in each cell it supports; write "
+                     "'not in the sources' in a cell the evidence does not cover), then one or two sentences. " if wants_table(state["goal"])
+                     else "2 to 5 sentences. ")
+            system = ("Answer the question using ONLY the numbered evidence. Rules: " + shape + "Put [n] right after each statement it supports. "
                       "Never state a number, date or name that is not in the evidence. If evidence conflicts, say so and cite both. If it only partly answers, "
                       "say what is missing. For a latest/current version or release, prefer the official source's evidence; if sources disagree, say which is "
                       "newest by the date in its quote and show that date. Reply JSON {\"answer\": \"...\"}.")
@@ -433,7 +498,7 @@ def build_research_graph(deps: Deps, checkpointer=None):
     for name, fn in (("gate", gate), ("memory_answer", memory_answer), ("plan", plan), ("search", search), ("read", read), ("verify", verify), ("answer", answer)):
         g.add_node(name, timed(name, fn))
     g.add_edge(START, "gate")
-    g.add_conditional_edges("gate", after_gate, {"memory_answer": "memory_answer", "plan": "plan"})
+    g.add_conditional_edges("gate", after_gate, {"memory_answer": "memory_answer", "plan": "plan", END: END})
     g.add_edge("memory_answer", END)
     g.add_conditional_edges("plan", after_plan, {"search": "search", "answer": "answer"})
     g.add_edge("search", "read")

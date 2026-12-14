@@ -17,12 +17,18 @@ from backend.models import out_limit
 from backend.research import config, fetch
 
 
+async def _no_versions(goal: str):
+    return None
+
+
 @dataclass
 class Deps:
     llm_json: Callable[..., Awaitable[tuple[dict, float]]]
     search: Callable[[str], Awaitable[list[dict]]]
     fetch: Callable[[str], Awaitable[fetch.Page]]
     memory: Callable[[str, str], Awaitable[list[str]]]
+    # versions(goal) -> (answer text, versions.Lookup) | None: a latest-version question answered from PyPI / npm / GitHub, before any search
+    versions: Callable[[str], Awaitable[Any]] = _no_versions
 
 
 _client: Any = None
@@ -72,4 +78,5 @@ async def _memory(goal: str, user_id: str) -> list[str]:
 
 
 def live() -> Deps:
-    return Deps(llm_json=_llm_json, search=_search, fetch=fetch.fetch_page, memory=_memory)
+    from backend.research.versions import latest_answer
+    return Deps(llm_json=_llm_json, search=_search, fetch=fetch.fetch_page, memory=_memory, versions=latest_answer)

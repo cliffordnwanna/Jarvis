@@ -56,14 +56,21 @@ def capabilities_text(tool_names) -> str:
     return text
 
 
-def session_section(tool_names) -> str:
-    """The prompt section that replaces the fixed capability paragraph for voice."""
+def session_section(tool_names, channel: str = "voice") -> str:
+    """The prompt section that replaces the fixed capability paragraph. `tool_names` must be EVERY tool registered for the session, never the
+    per-turn subset the selector offered (a subset made chat say "I can't check the internet" on 2026-12-14). Chat passes channel="chat"."""
     names = set(tool_names or ())
+    if channel == "voice":
+        rule = ("When asked what you can do, or whether you can check something, answer from this section only, in plain spoken language and without tool names. "
+                "Never say you can do something that is not listed here; if it is not listed, say in one sentence that you cannot do it from voice right now.")
+    else:
+        rule = ("When asked what you can do, or whether you can check something, answer from this section only. Never say you cannot do something "
+                "listed here (search the web, read email, check the calendar...): if the tool for it is not among the tools you can call this turn, "
+                "call request_more_tools first, then do it. Only something NOT listed here is unavailable; say so in one sentence.")
     lines = [
         "## What you can do (this session)",
         capabilities_text(names),
-        "When asked what you can do, or whether you can check something, answer from this section only, in plain spoken language and without tool names. "
-        "Never say you can do something that is not listed here; if it is not listed, say in one sentence that you cannot do it from voice right now.",
+        rule,
         "Never use web_search in place of the owner's own data (portfolio, Drive, Gmail, Calendar). If you have no tool for it, say it is unavailable; do not search the web and "
         "report that the results did not confirm a connection. Never say you checked, looked up or searched unless you called a tool in this turn.",
     ]
@@ -77,11 +84,11 @@ def session_section(tool_names) -> str:
     return "\n".join(lines)
 
 
-def with_session_capabilities(base_prompt: str, tool_names) -> str:
+def with_session_capabilities(base_prompt: str, tool_names, channel: str = "voice") -> str:
     """base_prompt with the fixed 'Capabilities question' paragraph removed (it lists a fixed set of abilities that omits the connectors) and
     the generated section appended at the end, so it is the last thing the model reads about what it can do."""
     stripped = _CAPABILITIES_BLOCK.sub("", base_prompt)
-    return stripped.rstrip() + "\n\n" + session_section(tool_names)
+    return stripped.rstrip() + "\n\n" + session_section(tool_names, channel)
 
 
 def unavailable_notice(user_text: str, tool_names) -> str:

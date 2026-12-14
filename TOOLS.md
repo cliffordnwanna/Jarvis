@@ -47,6 +47,7 @@ How tools are wired, how identity is enforced, and the current inventory. The in
 | `get_goals` | Retrieve all active goals for the user from the database. | yes | yes | hint |
 | `manage_goal` | Create, complete, or update a goal. | yes | yes | hint |
 | `web_search` | Search the web for current, real-time information. | no | yes | trigger, hint |
+| `package_version` | Latest released version of a software package or library, from PyPI / npm and its official GitHub releases (not a web search). | no | yes | trigger, hint |
 | `get_exchange_rate` | Get the current exchange rate between two currencies. | no | yes | trigger, hint |
 | `calculate` | Perform mathematical calculations safely. | no | yes | trigger, hint |
 | `time_math` | The ONLY way to get a clock time or date that involves arithmetic. NEVER add or subtract minutes, hours or days in your head. | yes | yes | trigger, hint |
@@ -122,4 +123,4 @@ How tools are wired, how identity is enforced, and the current inventory. The in
 | `notion-create-comment` | Add a comment to a page or specific content. | from config | no | - |
 | `notion-get-self` | Get the current Notion connection's workspace and authenticated user. Call with {}. Returns the workspace ID and name, and the user's ID, name, type, and email when available. Use this tool to identify the connected account. | from config | yes | - |
 
-54 tools in all, plus `request_more_tools` (the selector's rescue tool, added only when per-turn selection is on).
+55 tools in all, plus `request_more_tools` (the selector's rescue tool, added only when per-turn selection is on).

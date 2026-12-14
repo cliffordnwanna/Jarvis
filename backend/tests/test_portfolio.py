@@ -471,7 +471,7 @@ class FlagOffTests(unittest.TestCase):
         import os
         if os.getenv("JARVIS_PORTFOLIO") != "1":
             self.assertNotIn("portfolio_read", [t.name for t in ALL_TOOLS])
-            self.assertEqual(len(ALL_TOOLS), 26)
+            self.assertEqual(len(ALL_TOOLS), 27)          # 26 + package_version (2026-12-14)
 
 
 if __name__ == "__main__":

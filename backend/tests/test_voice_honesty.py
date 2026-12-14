@@ -46,7 +46,8 @@ class CapabilityTextTests(unittest.TestCase):
 
 
 class ChatCapabilityTests(unittest.TestCase):
-    def test_chat_prompt_uses_the_tools_selected_for_this_turn(self):
+    def test_chat_prompt_lists_every_registered_tool_not_the_turn_subset(self):
+        # Changed 2026-12-14: the per-turn subset made a tool that was not ranked in read as "not available" ("I can't check the internet").
         from backend import main
 
         tools = [SimpleNamespace(name=name) for name in ("get_world_state", "drive_search", "gmail_search")]
@@ -56,9 +57,9 @@ class ChatCapabilityTests(unittest.TestCase):
 
         available = prompt.split("Not available in this session")[0]
         self.assertIn("Google Drive", available)
-        self.assertNotIn("Gmail", available)
+        self.assertIn("Gmail", available, "registered but not offered this turn: still available (request_more_tools)")
         self.assertNotIn("I know your location, weather, and time", prompt)
-        self.assertIn("Gmail", fallback.split("Not available in this session")[0])
+        self.assertEqual(prompt, fallback)
 
     def test_web_search_is_never_a_substitute_for_the_owners_own_data(self):
         out = honesty.session_section(CHAT_ONLY)

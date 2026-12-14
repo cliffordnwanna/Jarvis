@@ -13,6 +13,7 @@ from backend.tools.maps_tools import (
 )
 from backend.tools.goal_tools import get_goals, manage_goal
 from backend.tools.search_tools import web_search, get_exchange_rate, calculate
+from backend.tools.version_tools import package_version
 from backend.tools.time_tools import time_math
 from backend.tools.plan_tools import plan_departure
 from backend.tools.relationship_tools import hybrid_search_notes_tool, create_reminder, add_person, add_note_for_person, update_person_tool
@@ -33,6 +34,7 @@ BASE_TOOLS = [
     get_goals,
     manage_goal,
     web_search,
+    package_version,
     get_exchange_rate,
     calculate,
     time_math,

@@ -318,11 +318,13 @@ async def build_turn_system_prompt(user_id: str, thread_id: str, user_turn_conte
 
 
 def _session_capabilities(system_prompt: str, tool_names: list[str]) -> str:
+    """What the model is told it can do: EVERY registered tool, not the per-turn subset in tool_names. With the subset, a tool that was not
+    ranked into this turn read as "not available" and the model refused ("I can't check the internet", 2026-12-14); the rescue tool
+    (request_more_tools) brings any registered tool into the turn."""
     from backend.agent import ALL_TOOLS
     from backend.voice.honesty import with_session_capabilities
 
-    available = tool_names or [tool.name for tool in ALL_TOOLS]
-    return with_session_capabilities(system_prompt, available)
+    return with_session_capabilities(system_prompt, [tool.name for tool in ALL_TOOLS], channel="chat")
 
 
 @app.post("/agent")
@@ -540,6 +542,14 @@ async def text_turn_events(turn: TextTurn):
         logger.error("Agent stream failed (%s)", type(exc).__name__)
         yield ("error", TURN_INTERRUPTED)
         return
+    denied = faithfulness.capability_denial(turn.content)
+    if denied:
+        # A reply said a capability is missing. Reason code, tool names only: was the tool registered, offered this turn, and was a tool forced?
+        from backend.agent import ALL_TOOLS
+        registered = denied in {t.name for t in ALL_TOOLS}
+        offered = (not turn.tool_names) or denied in turn.tool_names
+        reason = "not_registered" if not registered else ("offered_but_refused" if offered else "registered_not_offered")
+        logger.warning("[capability] denial tool=%s reason=%s forced=%s", denied, reason, turn.forced_tool or "-")
     yield ("web", run["web"])
     try:
         if turn.source == "text" and not turn.extra_meta:
