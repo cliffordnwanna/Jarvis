@@ -32,6 +32,7 @@ export default defineConfig({
       NEXT_PUBLIC_DICTATION: '1',
       NEXT_PUBLIC_READ_ALOUD: '1',
       NEXT_PUBLIC_DEEP: '1',
+      NEXT_PUBLIC_GENUI: '1',
     },
   },
 })

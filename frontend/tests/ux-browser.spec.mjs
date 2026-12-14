@@ -195,6 +195,30 @@ test.describe('phone viewport', () => {
     await expect(steps.getByText('Reading 2 pages')).toBeVisible()
   })
 
+  test('cards: a calendar card renders from the stream; hostile text stays text; a malformed card is dropped and the answer still shows', async ({ page }) => {
+    const fetched = []
+    page.on('request', r => { if (r.url().includes('tracker.invalid')) fetched.push(r.url()) })
+    const hostile = '<img src="https://tracker.invalid/x.png" onerror="alert(1)"> **bold** [click](javascript:alert(1))'
+    const card = { type: 'calendar_day', version: 1, props: { range: 'today', day: '2026-12-14', events: [
+      { title: 'Design review', start: '2026-12-14T10:00:00+01:00', end: '2026-12-14T11:00:00+01:00', all_day: false, location: 'Lekki' },
+      { title: hostile, start: '2026-12-14T15:00:00+01:00', end: null, all_day: false, location: null }] } }
+    const events = [{ tool: { name: 'calendar_list', status: 'done' } }, { ui: card }, { ui: { type: 'calendar_day', version: 9, props: {} } },
+      { ui: { type: 'script', version: 1, props: { html: '<b>x</b>' } } }, { content: 'Two things today.' }]
+    const body = events.map(e => `data: ${JSON.stringify(e)}\n\n`).join('') + 'data: [DONE]\n\n'
+    await setup(page, { agent: (route, h) => route.fulfill({ headers: h, contentType: 'text/event-stream', body }) })
+    const box = page.getByLabel('Message JARVIS')
+    await box.fill("what's on today?"); await box.press('Enter')
+    await expect(page.getByText('Two things today.')).toBeVisible()
+    const cal = page.getByRole('region', { name: 'Calendar: Today' })
+    await expect(cal).toHaveCount(1)                                                    // the valid card only; the two bad ones are dropped
+    await expect(cal.getByText('Design review')).toBeVisible()
+    await expect(cal.getByText('10:00 – 11:00')).toBeVisible()
+    await expect(cal.getByText('Lekki')).toBeVisible()
+    await expect(cal.getByText(hostile)).toBeVisible()                                 // shown as the literal text...
+    await expect(cal.locator('img, a, strong, script')).toHaveCount(0)                 // ...never as an element
+    expect(fetched).toEqual([])
+  })
+
   test('pinch-zoom is allowed (no user-scalable=no / maximum-scale)', async ({ page }) => {
     await setup(page)
     const tags = await page.locator('meta[name="viewport"]').evaluateAll(els => els.map(e => e.getAttribute('content')))

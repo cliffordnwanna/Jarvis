@@ -137,6 +137,28 @@ for (const [vp, size] of [['phone', { width: 390, height: 844 }], ['desktop', { 
       await shot(page, `${vp}-chat-today`)
     })
 
+    test(`${vp}: cards in chat (NEXT_PUBLIC_GENUI=1)`, async ({ page }) => {
+      const cards = [
+        { type: 'weather', version: 1, props: { place: 'Lekki', temp_c: 31, condition: 'Clouds', rain_chance: 0.7, raining_now: false } },
+        { type: 'calendar_day', version: 1, props: { range: 'today', day: '2026-12-14', events: [
+          { title: 'Stand-up with the platform team', start: '2026-12-14T09:00:00+01:00', end: '2026-12-14T09:15:00+01:00', all_day: false, location: null },
+          { title: 'Dentist', start: '2026-12-14T14:30:00+01:00', end: '2026-12-14T15:15:00+01:00', all_day: false, location: 'Lekki Phase 1' }] } },
+        { type: 'email_list', version: 1, props: { messages: [
+          { from: 'GitHub <noreply@github.com>', subject: 'CI passed on main', date: 'Mon', ms: Date.now() - 3600e3 },
+          { from: 'Bank <alerts@bank.example>', subject: 'Your statement is ready', date: 'Mon', ms: Date.now() - 7200e3 }] } },
+      ]
+      await setup(page, { messages: [] })
+      const body = [{ tool: { name: 'get_world_state', status: 'done' } }, { ui: cards[0] }, { tool: { name: 'calendar_list', status: 'done' } }, { ui: cards[1] },
+        { tool: { name: 'gmail_search', status: 'done' } }, { ui: cards[2] }, { content: 'Warm and likely to rain this afternoon. Two things on the calendar, and two new emails.' }]
+        .map(e => `data: ${JSON.stringify(e)}\n\n`).join('') + 'data: [DONE]\n\n'
+      await page.route('https://phase1-api.invalid/agent', route => route.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'text/event-stream', body }))
+      await page.goto('/')
+      const box = page.getByLabel('Message JARVIS')
+      await box.fill("What's my day like?"); await box.press('Enter')
+      await expect(page.getByText('Two things on the calendar', { exact: false })).toBeVisible()
+      await shot(page, `${vp}-chat-cards`)
+    })
+
     test(`${vp}: settings`, async ({ page }) => {
       await setup(page)
       await page.goto('/settings')

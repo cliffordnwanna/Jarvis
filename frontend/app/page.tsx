@@ -26,6 +26,8 @@ import type { ConversationSummary } from '@/lib/conversation-list'
 import { LazyMarkdown as Markdown } from '@/components/LazyMarkdown'
 import { plainText } from '@/lib/markdown-text'
 import { toolLabel, usedLine } from '@/lib/tool-labels'
+import { parseCard } from '@/lib/genui-schema'
+import { GenuiCard } from '@/components/genui/Cards'
 
 const JARVIS_URL = process.env.NEXT_PUBLIC_JARVIS_URL || 'http://localhost:8000'
 // Off unless set to 1 at build time. Off = the composer mic still opens live voice, exactly as before.
@@ -33,6 +35,8 @@ const DICTATION = flagOn(process.env.NEXT_PUBLIC_DICTATION)
 const READ_ALOUD = flagOn(process.env.NEXT_PUBLIC_READ_ALOUD)
 // Deep research (needs JARVIS_RESEARCH=1 on the API too). Off = no toggle, /agent only.
 const DEEP = flagOn(process.env.NEXT_PUBLIC_DEEP)
+// Cards in chat (UI pass E; needs JARVIS_GENUI=1 on the API too). Off = the stream's cards are ignored and replies are text only.
+const GENUI = flagOn(process.env.NEXT_PUBLIC_GENUI)
 
 const SIDEBAR_PREF = 'jarvis_sidebar'          // desktop only: '0' = the owner collapsed the conversation column
 // Shown under the greeting of a new chat; a tap sends it, like ChatGPT's starter prompts.
@@ -635,6 +639,16 @@ export default function HomePage() {
                 return updated
               })
             }
+            // A card (calendar, email, weather): checked against the contract; anything unknown or malformed is dropped and the text stands.
+            if (GENUI && data.ui) {
+              const card = parseCard(data.ui)
+              if (card) setMessages(prev => {
+                const updated = [...prev]
+                const last = updated[updated.length - 1]
+                if (last && last.role === 'assistant') updated[updated.length - 1] = { ...last, cards: [...(last.cards || []), card] }
+                return updated
+              })
+            }
             // A tool started / finished (name only): the activity line says what JARVIS is doing; finished tools go on the reply's "Used" line.
             if (data.tool && typeof data.tool.name === 'string') {
               const { name, status } = data.tool as { name: string; status: string }
@@ -924,6 +938,11 @@ export default function HomePage() {
                           <ol className="mb-2 ml-6 list-decimal space-y-1">{msg.steps.map((s, k) => <li key={k}>{s}</li>)}</ol>
                         </details>
                       )
+                    )}
+                    {GENUI && isAssistant && !!msg.cards?.length && (
+                      <div className="mb-2 flex w-full max-w-[85%] flex-col gap-2">
+                        {msg.cards.map((card, k) => <GenuiCard key={k} card={card} timeZone={userTz} />)}
+                      </div>
                     )}
                     {(working || used) && (
                       <p aria-live="polite" data-testid="tool-activity" className="mb-1 flex items-center gap-2 px-1 text-xs text-jarvis-muted">

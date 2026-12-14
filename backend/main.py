@@ -64,6 +64,7 @@ from fastapi import Request
 from fastapi.responses import StreamingResponse
 from backend.agent import build_graph
 from backend import faithfulness
+from backend import genui
 from backend.db.checkpointer import get_checkpointer, close_checkpointer, owned_graph_config
 from backend.ownership import ensure_conversation, persist_turn, require_owned_record, written_row
 from backend.context.builder import build_context, _count_tokens
@@ -372,6 +373,9 @@ async def agent_endpoint(request: Request, body: AgentInput, background_tasks: B
             elif kind == "tool":
                 # {"name", "status": "start" | "done"}: the app's activity line. Names only, never arguments or results.
                 yield f"data: {json.dumps({'tool': {'name': value['name'], 'status': value['status']}})}\n\n"
+            elif kind == "ui":
+                # A card (backend/genui.py, JARVIS_GENUI=1 only): validated, clipped fields; the app renders them as plain text.
+                yield f"data: {json.dumps({'ui': value})}\n\n"
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(stream(), media_type="text/event-stream")
@@ -473,6 +477,10 @@ async def text_turn_events(turn: TextTurn):
                     if name:
                         turn.tools_used.append(name)
                         yield ("tool", {"name": name, "status": "done"})
+                        if genui.enabled():
+                            card = genui.card_for(name, msg)          # from the tool's artifact: a side channel the model never sees
+                            if card:
+                                yield ("ui", card)
                     if name == "web_search":
                         run["web"] = True
                     continue  # never yield raw tool results
@@ -500,7 +508,7 @@ async def text_turn_events(turn: TextTurn):
             yield tail
 
     def _released(item):
-        if isinstance(item, tuple):          # ("tool", {...}): passed on as it is
+        if isinstance(item, tuple):          # ("tool", {...}) or ("ui", card): passed on as it is
             return item
         turn.content += item
         return ("text", item)
