@@ -1,11 +1,12 @@
 'use client'
-// Settings (the gear in the header): four quiet groups. Name, Connections (Gmail, Calendar, Drive, LivePortfolio), Dictation, Location.
+// Settings (the gear in the header): quiet groups. Name, Connections (Gmail, Calendar, Drive, LivePortfolio), Notifications (Telegram), Dictation, Location.
 // A row is hidden only when the server says the feature is not offered (404 / not configured). Any other failure shows
 // "couldn't check" with a Retry, so a broken call is never mistaken for a missing feature. Technical detail stays in the server logs.
 import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { locationLine } from '../../lib/location-text'
+import { countdown, parseLinkCode, parseLinkStatus, secondsLeft, type LinkCode, type LinkStatus } from '../../lib/telegram-link'
 
 const JARVIS_URL = process.env.NEXT_PUBLIC_JARVIS_URL || 'http://localhost:8000'
 const DICTATION = ['1', 'true', 'on', 'yes'].includes((process.env.NEXT_PUBLIC_DICTATION || '').toLowerCase())
@@ -96,10 +97,77 @@ function Failed({ what, retry }: { what: string; retry: () => void }) {
   )
 }
 
+// Notifications > Telegram. Link asks the server for a one-time code (10 minutes) and shows it with the bot's name and an "Open Telegram"
+// link that sends "/start <code>"; while the code shows, the status is re-read every 3 s so the row turns to Linked by itself.
+function TelegramRow({ status, reload, say }: { status: LinkStatus; reload: () => Promise<LinkStatus | null>; say: (m: string) => void }) {
+  const [code, setCode] = useState<LinkCode | null>(null)
+  const [left, setLeft] = useState(0)
+  const [expired, setExpired] = useState(false)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    if (!code) return
+    const tick = () => {
+      const s = secondsLeft(code.expiresAt)
+      setLeft(s)
+      if (s === 0) { setCode(null); setExpired(true) }
+    }
+    tick()
+    const t = window.setInterval(tick, 1000)
+    const p = window.setInterval(async () => {
+      const next = await reload()
+      if (next?.linked) { setCode(null); say('Linked. JARVIS can message you on Telegram.') }
+    }, 3000)
+    return () => { window.clearInterval(t); window.clearInterval(p) }
+  }, [code, reload, say])
+
+  const link = async () => {
+    setBusy(true); setExpired(false); say('')
+    try {
+      const res = await call('/telegram/link', { method: 'POST' })
+      const body = await res.json().catch(() => ({}))
+      const parsed = res.ok ? parseLinkCode(body) : null
+      if (parsed) setCode(parsed)
+      else say(!res.ok && typeof body.detail === 'string' ? body.detail : 'Could not create a code. Try again.')
+    } catch { say('Could not reach JARVIS.') }
+    setBusy(false)
+  }
+  const unlink = async () => {
+    setBusy(true); say('')
+    try {
+      const res = await call('/telegram/link', { method: 'DELETE' })
+      say(res.ok ? 'Unlinked. JARVIS will not message you on Telegram.' : 'Could not unlink. Try again.')
+    } catch { say('Could not reach JARVIS.') }
+    await reload()
+    setBusy(false)
+  }
+
+  if (status.linked) {
+    return <Row label="Telegram" dotKind="connected" detail={`Linked${status.linkedAt ? ` ${new Date(status.linkedAt).toLocaleDateString()}` : ''}`}
+      action={<button className={rowButton} disabled={busy} aria-label="Unlink Telegram" onClick={unlink}>Unlink</button>} />
+  }
+  return (
+    <Row label="Telegram" dotKind="not_connected" detail={code ? undefined : expired ? 'That code expired.' : 'Not linked'}
+      action={!code && <button className={rowButton} disabled={busy} aria-label={expired ? 'Get a new code' : 'Link Telegram'} onClick={link}>{expired ? 'New code' : 'Link'}</button>}>
+      {code && (
+        <div className="mt-2 pb-1">
+          <p className="text-sm">Send this code to {code.bot ? <span className="text-jarvis-text">@{code.bot}</span> : 'the JARVIS bot'} on Telegram:</p>
+          <p data-testid="telegram-code" className="mt-1 select-all font-mono text-2xl tracking-[0.2em] text-jarvis-text">{code.code}</p>
+          <div className="mt-2 flex flex-wrap items-center gap-3">
+            {code.deepLink && <a href={code.deepLink} target="_blank" rel="noopener noreferrer" className={`${rowButton} inline-flex items-center`}>Open Telegram</a>}
+            <span data-testid="telegram-countdown" className="text-xs tabular-nums" aria-live="off">Expires in {countdown(left)}</span>
+          </div>
+        </div>
+      )}
+    </Row>
+  )
+}
+
 export default function SettingsPage() {
   const [portfolio, setPortfolio] = useState<Load<PortfolioStatus>>({ state: 'loading' })
   const [connections, setConnections] = useState<Load<Connections>>({ state: 'loading' })
   const [where, setWhere] = useState<Load<Where>>({ state: 'loading' })
+  const [telegram, setTelegram] = useState<Load<LinkStatus>>({ state: 'loading' })
   const [name, setName] = useState('')
   const [savedName, setSavedName] = useState<string | null>(null)       // null = not loaded yet
   const [profileFailed, setProfileFailed] = useState(false)
@@ -114,6 +182,13 @@ export default function SettingsPage() {
     setConnections(r.state === 'ok' && (!r.data.google?.configured || !Array.isArray(r.data.services)) ? { state: 'hidden' } : r)     // credentials not set on the server: nothing to offer yet
   }, [])
   const loadWhereNow = useCallback(async () => setWhere(await loadWhere()), [])
+  const loadTelegram = useCallback(async (): Promise<LinkStatus | null> => {
+    const r = await load<unknown>('/telegram/link')
+    const parsed = r.state === 'ok' ? parseLinkStatus(r.data) : null
+    setTelegram(r.state === 'ok' ? (parsed ? { state: 'ok', data: parsed } : { state: 'hidden' }) : r)
+    return parsed
+  }, [])
+  const say = useCallback((m: string) => setMessage(m), [])
   const loadProfile = useCallback(async () => {
     try {
       const res = await call('/users/profile')
@@ -151,6 +226,7 @@ export default function SettingsPage() {
     try { setSendDictated(window.localStorage.getItem(DICTATION_KEY) === '1') } catch {}
     loadPortfolio()
     loadConnections()
+    loadTelegram()
     const q = new URLSearchParams(window.location.search)
     const outcome = q.get('portfolio')
     if (outcome === 'connected') setMessage('Connected. The first sync is running; refresh in a moment.')
@@ -160,7 +236,7 @@ export default function SettingsPage() {
     if (conn === 'connected') setMessage('Connected.')
     if (conn === 'declined') setMessage('You did not approve the connection, so nothing changed.')
     if (conn === 'error') setMessage(`The connection could not be completed${q.get('reason') ? `: ${q.get('reason')}` : '. Try again.'}`)
-  }, [loadPortfolio, loadConnections, loadWhereNow, loadProfile])
+  }, [loadPortfolio, loadConnections, loadWhereNow, loadProfile, loadTelegram])
 
   const run = async (path: string, init?: RequestInit, done?: (body: any) => void, after: () => void = loadPortfolio) => {
     setBusy(true)
@@ -247,6 +323,13 @@ export default function SettingsPage() {
                 </div>
               } />
           )}
+        </Group>
+      )}
+
+      {(telegram.state === 'ok' || telegram.state === 'failed') && (
+        <Group title="Notifications">
+          {telegram.state === 'failed' && <Failed what="Telegram" retry={() => void loadTelegram()} />}
+          {telegram.state === 'ok' && <TelegramRow status={telegram.data} reload={loadTelegram} say={say} />}
         </Group>
       )}
 
