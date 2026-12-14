@@ -31,7 +31,7 @@ async def portfolio_read(
     CALL THIS for questions about their career, CV, resume, projects, skills, employers, education or what is on their portfolio, and when
     drafting a CV or cover letter. Pass `query` for a topic or `sections` (profile, experience, project, skills, education, certification,
     award, testimonial). Returns quoted evidence with the portfolio version: cite it as "LivePortfolio (vN)". If something is not in the
-    result it is not on the portfolio: say so, do not infer it.
+    result it is not on the portfolio: say so, then check memory before saying it isn't recorded; do not infer it.
     """
     if not enabled():
         return "LivePortfolio is not enabled."
