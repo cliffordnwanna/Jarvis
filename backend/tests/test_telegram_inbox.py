@@ -29,10 +29,6 @@ class Runner:
         return self.reply, self.tools
 
 
-def never_sensitive():
-    return AsyncMock(return_value=False)
-
-
 class InboxCase(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.db = Database()
@@ -54,9 +50,8 @@ class InboxCase(unittest.IsolatedAsyncioTestCase):
     def row(self, update_id=1):
         return next(r for r in self.db.rows["telegram_inbox"] if r["update_id"] == update_id)
 
-    async def run_job(self, runner=None, sensitive=None, now=NOW):
-        return await inbox.process_inbox(db=self.db, channel=self.channel, now=now, runner=runner or Runner(),
-                                         classify=sensitive or never_sensitive())
+    async def run_job(self, runner=None, now=NOW):
+        return await inbox.process_inbox(db=self.db, channel=self.channel, now=now, runner=runner or Runner())
 
 
 class InboxJobTests(InboxCase):
@@ -151,143 +146,49 @@ class InboxJobTests(InboxCase):
         self.assertEqual(self.row()["error_code"], "empty_reply")
 
 
-class PrivacyRuleTests(InboxCase):
-    """TELEGRAM_PRIVACY=strict (the Stage 1 rule): replies about other people or money go out as a one-line pointer plus the app link."""
+class FullReplyTests(InboxCase):
+    """The owner chose no privacy filtering on Telegram (2026-12-14): every reply is the agent's answer in full, as plain text."""
 
-    def setUp(self):
-        super().setUp()
-        self.enterContext(patch.dict(os.environ, {"TELEGRAM_PRIVACY": "strict"}))
-
-    async def reply_for(self, reply, tools=(), sensitive=None, people=None):
-        if people is not None:
-            self.db.rows["people"] = people
-        self.add()
-        await self.run_job(Runner(reply=reply, tools=tools), sensitive=sensitive)
-        return self.channel.sent[-1][1]
-
-    async def test_money_is_a_pointer(self):
-        sent = await self.reply_for("Your rent of ₦450,000 is due Friday.")
-        self.assertEqual(sent, inbox.pointer_text())
-        self.assertNotIn("450", sent)
-
-    async def test_a_name_from_the_people_store_is_a_pointer(self):
-        people = [{"id": PERSON, "user_id": A, "name": "Adaeze Okafor"}]
-        self.assertEqual(await self.reply_for("Adaeze's birthday is on Thursday.", people=people), inbox.pointer_text())
-
-    async def test_people_and_email_tools_make_it_a_pointer(self):
-        for tool in ("gmail_search", "gmail_read", "add_note_for_person", "update_person_tool", "add_person", "get_exchange_rate"):
-            with self.subTest(tool=tool):
-                self.channel.sent.clear()
-                self.db.rows["telegram_inbox"].clear()
-                self.assertEqual(await self.reply_for("Here is what I found.", tools=[tool]), inbox.pointer_text())
-
-    async def test_the_checker_decides_the_rest_and_a_failed_check_is_a_pointer(self):
-        self.assertEqual(await self.reply_for("You meet Tunde at 3.", sensitive=AsyncMock(return_value=True)), inbox.pointer_text())
-        self.channel.sent.clear(); self.db.rows["telegram_inbox"].clear()
-        self.assertEqual(await self.reply_for("Sunny, 31°C.", sensitive=AsyncMock(side_effect=RuntimeError("down"))), inbox.pointer_text())
-        self.channel.sent.clear(); self.db.rows["telegram_inbox"].clear()
-        self.assertEqual(await self.reply_for("Sunny, 31°C.", sensitive=AsyncMock(return_value=False)), "Sunny, 31°C.")
-
-    async def test_the_pointer_is_one_line_with_the_app_link(self):
-        text = inbox.pointer_text()
-        self.assertEqual(text.count("\n"), 0)
-        self.assertTrue(text.endswith("https://app.example.invalid"))
-
-    def test_the_checker_prompt_fails_closed(self):
-        self.assertTrue(inbox.parse_verdict("YES"))
-        self.assertTrue(inbox.parse_verdict("maybe"))
-        self.assertTrue(inbox.parse_verdict(""))
-        self.assertFalse(inbox.parse_verdict("NO"))
-        self.assertFalse(inbox.parse_verdict(" no. "))
-
-    async def test_strict_sends_a_money_word_without_an_amount_as_a_pointer(self):
-        self.assertEqual(await self.reply_for("Your rent is due on Friday."), inbox.pointer_text())
-
-    async def test_the_checker_is_told_the_mode(self):
-        check = AsyncMock(return_value=False)
-        await self.reply_for("Sunny, 31°C.", sensitive=check)
-        self.assertEqual(check.await_args.args, ("Sunny, 31°C.", "strict"))
-
-
-class BalancedPrivacyTests(InboxCase):
-    """TELEGRAM_PRIVACY=balanced (the default): the owner's own calendar, email senders and subjects, and reminders may be sent; money
-    amounts and personal facts about other people still become a pointer."""
-
-    def setUp(self):
-        super().setUp()
-        os.environ.pop("TELEGRAM_PRIVACY", None)                      # patch.dict restores it
-
-    async def reply_for(self, reply, tools=(), sensitive=None, people=None):
-        if people is not None:
-            self.db.rows["people"] = people
+    async def reply_for(self, reply, tools=()):
         self.channel.sent.clear()
         self.db.rows["telegram_inbox"].clear()
         self.add()
-        await self.run_job(Runner(reply=reply, tools=tools), sensitive=sensitive)
+        await self.run_job(Runner(reply=reply, tools=tools))
         return self.channel.sent[-1][1]
 
-    def test_balanced_is_the_default_and_an_unknown_value_falls_back_to_it(self):
-        self.assertEqual(inbox.privacy_mode(), "balanced")
-        for value, want in (("strict", "strict"), (" STRICT ", "strict"), ("﻿balanced", "balanced"), ("loose", "balanced"), ("", "balanced")):
-            with self.subTest(value=value), patch.dict(os.environ, {"TELEGRAM_PRIVACY": value}):
-                self.assertEqual(inbox.privacy_mode(), want)
+    async def test_names_amounts_and_email_subjects_are_sent_unchanged(self):
+        self.db.rows["people"] = [{"id": PERSON, "user_id": A, "name": "Adaeze Okafor"}]
+        reply = ("Adaeze's birthday is Thursday. Your rent of \u20a6450,000 is due Friday.\n"
+                 "3 new emails: Tunde (Q1 plan), Bank (statement ready: balance NGN 12,000).")
+        for tools in ([], ["gmail_read", "gmail_search"], ["add_note_for_person", "get_exchange_rate"]):
+            with self.subTest(tools=tools):
+                self.assertEqual(await self.reply_for(reply, tools=tools), reply)
 
-    async def test_own_calendar_with_attendee_names_is_sent_in_full(self):
-        people = [{"id": PERSON, "user_id": A, "name": "Adaeze Okafor"}]
-        reply = "Today: 10:00 Design review with Adaeze, 15:00 dentist."
-        self.assertEqual(await self.reply_for(reply, tools=["get_calendar_events"], people=people), reply)
-
-    async def test_email_senders_and_subjects_are_sent_but_an_email_body_is_a_pointer(self):
-        reply = "3 new emails: Tunde (Q1 plan), GitHub (CI passed), Bank (statement ready)."
-        self.assertEqual(await self.reply_for(reply, tools=["gmail_search"]), reply)
-        self.assertEqual(await self.reply_for("Tunde says the plan moved.", tools=["gmail_read"]), inbox.pointer_text())
-
-    async def test_reminders_are_sent_in_full(self):
-        reply = "Reminder set for 6pm: call the plumber."
-        self.assertEqual(await self.reply_for(reply, tools=["create_reminder"]), reply)
-
-    async def test_a_money_amount_is_a_pointer_but_a_money_word_alone_is_not(self):
-        for amount in ("Your rent of ₦450,000 is due Friday.", "That's about 300 dollars.", "Balance: NGN 12,000", "It costs $40."):
-            with self.subTest(amount=amount):
-                sent = await self.reply_for(amount)
-                self.assertEqual(sent, inbox.pointer_text())
-        self.assertEqual(await self.reply_for("Your rent is due on Friday."), "Your rent is due on Friday.")
-
-    async def test_people_and_money_tools_are_still_a_pointer(self):
-        for tool in ("gmail_read", "add_note_for_person", "update_person_tool", "add_person", "get_exchange_rate"):
-            with self.subTest(tool=tool):
-                self.assertEqual(await self.reply_for("Done.", tools=[tool]), inbox.pointer_text())
-
-    async def test_the_checker_decides_personal_facts_and_fails_closed(self):
-        self.assertEqual(await self.reply_for("Adaeze is in hospital.", sensitive=AsyncMock(return_value=True)), inbox.pointer_text())
-        self.assertEqual(await self.reply_for("Sunny, 31°C.", sensitive=AsyncMock(side_effect=RuntimeError("down"))), inbox.pointer_text())
-        check = AsyncMock(return_value=False)
-        self.assertEqual(await self.reply_for("Sunny, 31°C.", sensitive=check), "Sunny, 31°C.")
-        self.assertEqual(check.await_args.args, ("Sunny, 31°C.", "balanced"))
-
-    def test_each_mode_has_its_own_checker_prompt(self):
-        self.assertIn("calendar", inbox.CHECK_PROMPT_BALANCED)
-        self.assertNotEqual(inbox.CHECK_PROMPT_STRICT, inbox.CHECK_PROMPT_BALANCED)
+    def test_the_privacy_layer_is_gone(self):
+        for name in ("pointer_text", "is_sensitive", "privacy_mode", "classify_with_model", "parse_verdict", "CHECK_PROMPT",
+                     "STRICT_TOOLS", "BALANCED_TOOLS", "PERSONAL_TOOLS"):
+            self.assertFalse(hasattr(inbox, name), name)
 
 
 class ReplyCountTests(InboxCase):
-    """Each sent reply is recorded as 'full' or 'pointer'; the job logs the day's counts (counts only, never text)."""
+    """Each sent reply is recorded as reply_kind 'full'; the job logs the day's counts (counts only, never text)."""
 
-    async def test_reply_kind_is_recorded_and_the_daily_count_logged(self):
+    async def test_reply_kind_is_full_and_the_daily_count_logged(self):
         self.add(1)
         self.add(2, text="and my balance?")
-        replies = iter([("Sunny.", []), ("Your balance is ₦9,000.", [])])
+        replies = iter([("Sunny.", []), ("Your balance is \u20a69,000.", [])])
 
         async def runner(user_id, thread_id, text):
             return next(replies)
         with self.assertLogs("backend.telegram_inbox", level="INFO") as logs:
             out = await self.run_job(runner)
-        self.assertEqual((out["full"], out["pointer"]), (1, 1))
-        self.assertEqual((self.row(1)["reply_kind"], self.row(2)["reply_kind"]), ("full", "pointer"))
+        self.assertEqual(out["done"], 2)
+        self.assertEqual((self.row(1)["reply_kind"], self.row(2)["reply_kind"]), ("full", "full"))
+        self.assertEqual(self.channel.sent[-1], ("4242", "Your balance is \u20a69,000."))
         counts = [line for line in logs.output if "replies today" in line]
-        self.assertTrue(counts[-1].endswith("replies today full=1 pointer=1 mode=balanced"), counts)
+        self.assertTrue(counts[-1].endswith("replies today full=2 pointer=0"), counts)
         for line in logs.output:
-            self.assertNotIn("balance?", line)
+            self.assertNotIn("balance", line)
             self.assertNotIn("9,000", line)
             self.assertNotIn("4242", line)
 

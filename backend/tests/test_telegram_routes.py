@@ -215,6 +215,36 @@ class TelegramRouteTests(unittest.IsolatedAsyncioTestCase):
         for leak in ("private words", "4242", "9999"):
             self.assertNotIn(leak, joined)
 
+    async def test_a_voice_note_or_photo_from_the_linked_chat_gets_one_not_yet_reply(self):
+        from backend.telegram_inbox import MEDIA_TEXT
+        self.db.unique = {"telegram_inbox": "update_id"}
+        voice = {"update_id": 95, "message": {"chat": {"id": 4242, "type": "private"}, "voice": {"file_id": "synthetic", "duration": 3}}}
+        photo = {"update_id": 96, "message": {"chat": {"id": 4242, "type": "private"}, "photo": [{"file_id": "synthetic"}], "caption": "x"}}
+        with patch.dict(os.environ, {**ON, "TELEGRAM_INBOUND": "1"}), self.assertLogs("backend.routers.telegram", level="INFO") as logs:
+            await self._linked()
+            for body in (voice, photo):
+                r = await self.hook(body)
+                self.assertEqual((r.status_code, r.json()), (200, {"ok": True}))
+        self.assertEqual(self.channel.sent, [("4242", MEDIA_TEXT), ("4242", MEDIA_TEXT)])
+        self.assertEqual(self.db.rows.get("telegram_inbox", []), [])          # nothing stored, the file is never fetched
+        joined = "\n".join(logs.output)
+        self.assertIn("media reply kind=voice sent=1", joined)
+        self.assertIn("media reply kind=photo sent=1", joined)
+        self.assertNotIn("4242", joined)
+        self.assertEqual(MEDIA_TEXT, "I can't read voice notes or photos on Telegram yet; that's coming soon. Type it, or use the app.")
+
+    async def test_media_from_an_unknown_chat_or_with_inbound_off_gets_no_reply(self):
+        voice = lambda chat, uid: {"update_id": uid, "message": {"chat": {"id": chat, "type": "private"}, "voice": {"file_id": "synthetic"}}}
+        with patch.dict(os.environ, {**ON, "TELEGRAM_INBOUND": "1"}), self.assertLogs("backend.routers.telegram", level="INFO") as logs:
+            await self._linked()
+            await self.hook(voice(9999, 97))
+        self.assertEqual(self.channel.sent, [])
+        self.assertIn("reason=unlinked", "\n".join(logs.output))
+        with patch.dict(os.environ, ON), self.assertLogs("backend.routers.telegram", level="INFO") as logs:
+            await self.hook(voice(4242, 98))
+        self.assertEqual(self.channel.sent, [])
+        self.assertIn("reason=inbound_off", "\n".join(logs.output))
+
     async def test_inbound_off_drop_is_logged(self):
         with patch.dict(os.environ, ON), self.assertLogs("backend.routers.telegram", level="INFO") as logs:
             await self._linked()

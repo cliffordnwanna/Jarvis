@@ -7,7 +7,8 @@
                              X-Telegram-Bot-Api-Secret-Token header matching TELEGRAM_WEBHOOK_SECRET (>= 24 chars, constant-time compare).
                              Every text message goes to linking: the code (bare or "/start <code>") links, a bare "/start" gets one
                              hint per chat per hour. With TELEGRAM_INBOUND=1 (Stage 2, migration 012) a message from the LINKED chat is
-                             stored in telegram_inbox and answered by the job, never in this request. Everything else is dropped with a
+                             stored in telegram_inbox and answered by the job, never in this request; a voice note or photo from it gets
+                             one "not yet" reply (telegram_inbox.MEDIA_TEXT). Everything else is dropped with a
                              logged reason code. No message text or chat id is logged. Always 200 (so Telegram never retries into a loop),
                              except 503 when the inbox insert itself fails, so that message is retried rather than lost.
 """
@@ -115,9 +116,22 @@ async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None 
     if result.outcome == "start_hint":
         logger.info("[telegram] start hint sent")
         return OK
+    if result.outcome == "media":
+        return await _media_reply(channel, result)
     if result.outcome != "message":
         return _drop(result.reason or "ignored")
     return _store_inbound(result)
+
+
+async def _media_reply(channel, result) -> dict:
+    """A voice note or photo from the linked chat: one reply saying it isn't supported yet (Telegram does not resend an update we answered
+    200, so this is sent once per message). Nothing is stored; the file is never fetched."""
+    from backend.telegram_inbox import MEDIA_TEXT, inbound_enabled
+    if not inbound_enabled():
+        return _drop("inbound_off")
+    sent = await channel.send(result.inbound.address, MEDIA_TEXT)
+    logger.info("[telegram] media reply kind=%s sent=%s", result.inbound.kind, int(sent.ok))
+    return OK
 
 
 def _store_inbound(result) -> dict | JSONResponse:

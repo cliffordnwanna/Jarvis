@@ -1,7 +1,7 @@
 """Telegram Bot API implementation of the channel interface. Off unless TELEGRAM_ENABLED=1 and TELEGRAM_BOT_TOKEN is set (backend/channels/__init__).
 
-Bot messages pass through Telegram's servers and are not end-to-end encrypted: callers send short alerts only, and anything about other
-people or money as a pointer into the app (docs/PROACTIVE_PLAN.md). The bot token is part of every API URL, so a log filter removes it from
+Bot messages pass through Telegram's servers and are not end-to-end encrypted; the owner chose to receive full answers anyway
+(docs/PROACTIVE_PLAN.md, 2026-12-14). The bot token is part of every API URL, so a log filter removes it from
 httpx's request lines; failures are reported as Telegram's numeric error_code (or the exception class), never the response text.
 """
 from __future__ import annotations
@@ -95,7 +95,15 @@ class TelegramChannel(Channel):
         if not isinstance(message, dict):
             return None                                    # edits, channel posts, callbacks: not handled in Stage 1
         chat = message.get("chat") or {}
+        if chat.get("type") != "private" or not isinstance(chat.get("id"), int):
+            return None                                    # groups and channels never
+        address = str(chat["id"])
         text = message.get("text")
-        if chat.get("type") != "private" or not isinstance(chat.get("id"), int) or not isinstance(text, str):
-            return None                                    # groups never; voice notes arrive in Stage 2
-        return Inbound(payload["update_id"], str(chat["id"]), text)
+        if isinstance(text, str):
+            return Inbound(payload["update_id"], address, text)
+        if any(isinstance(message.get(k), dict) for k in ("voice", "audio", "video_note")):
+            return Inbound(payload["update_id"], address, "", "voice")
+        document = message.get("document")
+        if isinstance(message.get("photo"), list) or (isinstance(document, dict) and str(document.get("mime_type") or "").startswith("image/")):
+            return Inbound(payload["update_id"], address, "", "photo")
+        return None                                        # stickers, files, contacts...: not handled

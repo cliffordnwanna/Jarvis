@@ -85,13 +85,22 @@ class TelegramClientTests(unittest.IsolatedAsyncioTestCase):
             await self.channel(handler).send("1", "x")
         self.assertNotIn(TOKEN, "\n".join(logs.output))
 
-    def test_receive_reads_private_text_messages_only(self):
+    def test_receive_reads_private_text_voice_and_photo_messages_only(self):
         ch = telegram.TelegramChannel(token=TOKEN)
         self.assertEqual(ch.receive(update(4242, "hello", update_id=9)), base.Inbound(update_id=9, address="4242", text="hello"))
         self.assertIsNone(ch.receive(update(4242, "hello", chat_type="group")))
         self.assertIsNone(ch.receive({"update_id": 3, "edited_message": {}}))
         self.assertIsNone(ch.receive({"nonsense": True}))
-        self.assertIsNone(ch.receive({"update_id": 4, "message": {"chat": {"id": 1, "type": "private"}}}))   # no text (voice notes: Stage 2)
+        self.assertIsNone(ch.receive({"update_id": 4, "message": {"chat": {"id": 1, "type": "private"}}}))   # nothing we handle
+        private = lambda **m: {"update_id": 5, "message": {"chat": {"id": 1, "type": "private"}, **m}}
+        for msg in ({"voice": {"file_id": "f"}}, {"audio": {"file_id": "f"}}, {"video_note": {"file_id": "f"}}):
+            self.assertEqual(ch.receive(private(**msg)), base.Inbound(5, "1", "", "voice"), msg)
+        for msg in ({"photo": [{"file_id": "f"}], "caption": "look"}, {"document": {"file_id": "f", "mime_type": "image/png"}}):
+            self.assertEqual(ch.receive(private(**msg)), base.Inbound(5, "1", "", "photo"), msg)
+        for msg in ({"document": {"file_id": "f", "mime_type": "application/pdf"}}, {"sticker": {"file_id": "f"}}):
+            self.assertIsNone(ch.receive(private(**msg)), msg)
+        group_voice = {"update_id": 6, "message": {"chat": {"id": 1, "type": "group"}, "voice": {"file_id": "f"}}}
+        self.assertIsNone(ch.receive(group_voice))
 
 
 class CheckedDatabase(Database):

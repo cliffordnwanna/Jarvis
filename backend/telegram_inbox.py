@@ -10,15 +10,9 @@ Per row:
               question goes to the shared Deep turn (routers.research.deep_events), everything else to the shared text turn
               (main.prepare_text_turn + main.text_turn_events): same graph, tools, tool selection, memory write policy, honesty gate.
               The exchange is saved to the owner's conversation for that local day ("Telegram · Mon 14 Dec"), so the app shows it.
-  4. reply:   app-only markers (timers, maps) and markdown are removed. The privacy rule (bot messages are not end-to-end encrypted) turns
-              a reply into a one-line pointer plus the app link; TELEGRAM_PRIVACY picks the rule (default balanced):
-                balanced  the owner's own calendar items, email senders and subjects, and reminders may be sent; a pointer when a tool that
-                          reads email bodies or writes facts about people ran, a money AMOUNT appears, or the model check finds personal
-                          facts about another person or money.
-                strict    the Stage 1 rule: a pointer for any people/email tool, any money word, any name from the people store, or a
-                          model check that finds any other person or money.
-              Any failure of a check counts as sensitive (fail closed). Each reply is recorded as 'full' or 'pointer', and the count of
-              each since 00:00 UTC is logged after every reply (counts only).
+  4. reply:   the agent's answer in full, exactly as the app gets it (the owner chose no privacy filtering on Telegram, 2026-12-14),
+              converted to plain text: app-only markers (timers, maps) and markdown are removed. Each reply is recorded as reply_kind
+              'full' and the count since 00:00 UTC is logged after every reply (counts only).
   5. finish:  done / failed with an error CODE only; the stored text is cleared (the database requires it once a row is finished).
 Stuck = 'processing' with claimed_at older than STUCK_AFTER (the run died). It is marked failed 'unknown_outcome', never re-run (it may
 have replied already), and the owner is asked once to send it again. With inbound off, open rows are closed as 'inbound_off' so the
@@ -28,7 +22,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import re
 import time
 import uuid
@@ -48,39 +41,8 @@ TYPING_EVERY_SECONDS = 4                       # Telegram shows "typing…" for 
 FAILED_TEXT = "Sorry, I couldn't answer that one. Please try again in a moment."
 LOST_TEXT = "I couldn't finish replying to your last message. Please send it again."
 TIMER_NOTE = "(Timers run in the app.)"
+MEDIA_TEXT = "I can't read voice notes or photos on Telegram yet; that's coming soon. Type it, or use the app."
 NAMESPACE = uuid.UUID("6f0f3c1e-6d43-4f0e-9a51-6a7e1b1f2c90")     # fixed: the same owner and day always map to the same conversation
-
-# Tools whose results make a reply a pointer, per mode.
-STRICT_TOOLS = {"gmail_search", "gmail_read", "gmail_compose_link", "add_person", "add_note_for_person", "update_person_tool",
-                "get_exchange_rate"}
-BALANCED_TOOLS = {"gmail_read", "add_person", "add_note_for_person", "update_person_tool", "get_exchange_rate"}   # email bodies, people facts, money
-PERSONAL_TOOLS = STRICT_TOOLS                  # kept for callers of the Stage 1 name
-
-# A money AMOUNT (balanced mode): a currency sign or code next to a number, or a number followed by a currency word.
-_AMOUNT = re.compile(r"[₦$£€]\s?\d|\b(?:ngn|usd|gbp|eur)\s?\d|\b\d[\d,.]*\s?(?:k|m|bn)?\s?(?:ngn|usd|gbp|eur|naira|dollars?|pounds?|euros?)\b", re.I)
-
-CHECK_PROMPT_STRICT = (
-    "You check a reply before it is sent over a messenger that is not end-to-end encrypted. Answer with one word, YES or NO.\n"
-    "YES if the reply names or describes any specific person other than the reader (a name, an email sender, a meeting attendee, a "
-    "relative or colleague such as 'your mum' or 'your manager'), or mentions money in any way (amounts, prices, payments, balances, "
-    "salaries, debts, costs).\n"
-    "NO only if it does neither."
-)
-CHECK_PROMPT_BALANCED = (
-    "You check a reply before it is sent over a messenger that is not end-to-end encrypted. Answer with one word, YES or NO.\n"
-    "YES if the reply contains a money amount (a price, balance, payment, salary, debt or cost with a number), or personal facts about a "
-    "specific other person: their health, family or relationships, home address, phone number, birthday, money, private plans, or "
-    "anything said about them in confidence.\n"
-    "NO for the reader's own calendar items (titles, times, places, attendee names), email senders and subject lines, the reader's own "
-    "reminders and tasks, and anything else."
-)
-CHECK_PROMPT = CHECK_PROMPT_STRICT             # the Stage 1 name
-
-
-def privacy_mode() -> str:
-    mode = env_value("TELEGRAM_PRIVACY", "balanced").lower()
-    return mode if mode in ("strict", "balanced") else "balanced"
-
 
 class TurnFailed(Exception):
     pass
@@ -133,28 +95,6 @@ async def run_deep_turn(user_id: str, thread_id: str, text: str) -> tuple[str, l
     return answer, [DEEP_TOOL]
 
 
-def parse_verdict(answer: str | None) -> bool:
-    """True = sensitive. Only a plain NO lets the reply through."""
-    return (answer or "").strip().strip(".").upper() != "NO"
-
-
-async def classify_with_model(text: str, mode: str = "balanced") -> bool:
-    from openai import AsyncOpenAI
-    from backend.models import BACKGROUND_MODEL, out_limit
-    client = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-    prompt = CHECK_PROMPT_STRICT if mode == "strict" else CHECK_PROMPT_BALANCED
-    res = await client.chat.completions.create(
-        model=BACKGROUND_MODEL,
-        messages=[{"role": "system", "content": prompt}, {"role": "user", "content": text[:4000]}],
-        **out_limit(BACKGROUND_MODEL, 16),
-    )
-    return parse_verdict(res.choices[0].message.content)
-
-
-def pointer_text() -> str:
-    return f"That answer involves other people or money, so it's in the app: {delivery.app_url()}"
-
-
 def telegram_text(reply: str) -> str:
     """The reply as plain text for Telegram: no app-only markers (the app renders timers and maps itself), no markdown emphasis or headings."""
     timer = "__TIMER__:" in reply
@@ -167,32 +107,6 @@ def telegram_text(reply: str) -> str:
     if text and timer:
         text += f"\n\n{TIMER_NOTE}"
     return text
-
-
-def _names_in(db, user_id: str, text: str) -> bool:
-    rows = db.table("people").select("name").eq("user_id", user_id).execute().data or []
-    for row in rows:
-        name = (row.get("name") or "").strip()
-        for token in {name, *name.split()[:1]}:
-            if len(token) >= 3 and re.search(rf"(?<!\w){re.escape(token)}(?!\w)", text, re.I):
-                return True
-    return False
-
-
-async def is_sensitive(db, user_id: str, text: str, tools: list[str], classify, mode: str | None = None) -> bool:
-    mode = mode or privacy_mode()
-    strict = mode == "strict"
-    if (STRICT_TOOLS if strict else BALANCED_TOOLS).intersection(tools):
-        return True
-    if (delivery._MONEY if strict else _AMOUNT).search(text):
-        return True
-    try:
-        if strict and await asyncio.to_thread(_names_in, db, user_id, text):
-            return True
-        return bool(await classify(text, mode))
-    except Exception as exc:
-        logger.warning("[telegram] privacy check failed, sending a pointer (%s)", type(exc).__name__)
-        return True
 
 
 def _close(db, update_id, claimed_at: str, now: datetime | None, status: str, code: str | None = None, conversation_id: str | None = None,
@@ -234,7 +148,7 @@ async def _keep_typing(channel, address: str) -> None:
         await channel.show_typing(address)
 
 
-async def _process_one(db, channel, row: dict, fixed: datetime | None, runner, classify, out: dict) -> None:
+async def _process_one(db, channel, row: dict, fixed: datetime | None, runner, out: dict) -> None:
     """fixed = the time tests pass in; a real run stamps the claim and the finish with the clock at that moment."""
     update_id, user_id = row["update_id"], row["user_id"]
     now = fixed or datetime.now(timezone.utc)
@@ -275,26 +189,21 @@ async def _process_one(db, channel, row: dict, fixed: datetime | None, runner, c
         await channel.send(address, FAILED_TEXT)
         out["failed"] += 1
         return
-    pointer = await is_sensitive(db, user_id, outgoing, tools, classify)
-    if pointer:
-        outgoing = pointer_text()
     result = await channel.send(address, outgoing)
-    kind = "pointer" if pointer else "full"
     if result.ok:
-        _close(db, update_id, claimed_at, fixed, "done", None, thread_id, kind)
+        _close(db, update_id, claimed_at, fixed, "done", None, thread_id, "full")
         out["done"] += 1
-        out[kind] += 1
     else:
         _close(db, update_id, claimed_at, fixed, "failed", f"send_{result.error_code}"[:40], thread_id)
         out["failed"] += 1
-    logger.info("[telegram] reply %s pointer=%s tools=%d ms=%d", "sent" if result.ok else "failed", int(pointer), len(tools),
-                int((time.perf_counter() - started) * 1000))
+    logger.info("[telegram] reply %s tools=%d ms=%d", "sent" if result.ok else "failed", len(tools), int((time.perf_counter() - started) * 1000))
     if result.ok:
         _log_daily_counts(db, now)
 
 
 def daily_counts(db, now: datetime) -> dict:
-    """Replies sent since 00:00 UTC, by kind. Counts only: no text, no ids."""
+    """Replies sent since 00:00 UTC, by kind. Counts only: no text, no ids. New replies are always 'full'; 'pointer' rows come only from
+    before the privacy filter was removed (2026-12-14)."""
     start = now.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
     rows = db.table(TABLE).select("reply_kind").eq("status", "done").gte("processed_at", start).execute().data or []
     counts = {"full": 0, "pointer": 0}
@@ -310,28 +219,27 @@ def _log_daily_counts(db, now: datetime) -> None:
     except Exception as exc:
         logger.warning("[telegram] daily count failed (%s)", type(exc).__name__)
         return
-    logger.info("[telegram] replies today full=%d pointer=%d mode=%s", c["full"], c["pointer"], privacy_mode())
+    logger.info("[telegram] replies today full=%d pointer=%d", c["full"], c["pointer"])
 
 
-async def process_inbox(db=None, channel=None, now: datetime | None = None, runner=None, classify=None) -> dict:
+async def process_inbox(db=None, channel=None, now: datetime | None = None, runner=None) -> dict:
     if db is None:
         from backend.db.postgres import get_supabase
         db = get_supabase()
     fixed, now = now, now or datetime.now(timezone.utc)
     channel = channel if channel is not None else get_channel()
-    out = {"done": 0, "failed": 0, "stuck": 0, "claimed_elsewhere": 0, "off": 0, "full": 0, "pointer": 0}
+    out = {"done": 0, "failed": 0, "stuck": 0, "claimed_elsewhere": 0, "off": 0}
     if channel is None or not inbound_enabled():
         out["off"] = _close_open(db, now, "inbound_off")
         return out
     await _settle_stuck(db, channel, now, out)
     runner = runner or run_shared_turn
-    classify = classify or classify_with_model
     deadline = time.monotonic() + BUDGET_SECONDS
     rows = db.table(TABLE).select("update_id, user_id, text, attempts").eq("status", "pending").order("received_at").limit(BATCH).execute().data or []
     for row in rows:
         if time.monotonic() > deadline:
             break
-        await _process_one(db, channel, row, fixed, runner, classify, out)
+        await _process_one(db, channel, row, fixed, runner, out)
     logger.info("[telegram] inbox run %s", " ".join(f"{k}={v}" for k, v in sorted(out.items())))
     return out
 

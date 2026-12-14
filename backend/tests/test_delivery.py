@@ -2,7 +2,7 @@
 
 Claims with a conditional update (pending -> sending WHERE status = 'pending' AND attempts = n) so two runs never send one row; applies the
 same quiet hours, daily cap and bypass kinds as notify(); retries with backoff and gives up after 3 attempts, storing the error code only;
-messages about people or money go out as a pointer to the app. Offline: in-memory tables, the fake channel, fixed clocks.
+every message goes out in full (no privacy filtering, the owner's choice). Offline: in-memory tables, the fake channel, fixed clocks.
 """
 import os
 import unittest
@@ -121,23 +121,27 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         d = db.rows["notification_deliveries"][0]
         self.assertEqual((ch.sent, d["status"], d["last_error_code"]), ([], "failed", "not_linked"))
 
-    async def test_people_and_money_go_out_as_a_pointer_to_the_app(self):
+    async def test_every_kind_goes_out_in_full_including_people_money_and_the_briefing(self):
+        """The owner chose no privacy filtering on Telegram (2026-12-14): the nudge's text is sent as written."""
+        briefing = "Good morning. 31°C, rain likely after 3pm.\nMeetings: 09:00 Design review with Ada.\nEmail: Bank (statement ready)."
         cases = [
             ({"nudge_type": "relationship_birthday", "person_id": "p1", "message": "Ada's birthday is today."}, "relationship_birthday"),
             ({"nudge_type": "relationship_reminder", "person_id": None, "message": "Pay the ₦250,000 rent to the landlord."}, "owner_reminder"),
             ({"nudge_type": "relationship_reminder", "person_id": None, "message": "Check the bank transfer from work."}, "owner_reminder"),
-            ({"nudge_type": "morning_briefing", "person_id": None, "message": "Good morning. Ada's birthday is in 2 days."}, "morning_briefing"),
+            ({"nudge_type": "morning_briefing", "person_id": None, "message": briefing}, "morning_briefing"),
         ]
         for nudge, kind in cases:
             db = world(row(kind=kind), nudges=[{"id": "n1", "user_id": A, **nudge}])
             ch = fake.FakeChannel()
-            with patch.dict(os.environ, {"JARVIS_APP_URL": "https://app.example.invalid"}):
-                await run(db, ch)
-            [(address, text)] = ch.sent
-            self.assertNotIn(nudge["message"], text, kind)
-            self.assertIn("https://app.example.invalid", text, kind)
-            for word in ("Ada", "250,000", "bank", "landlord"):
-                self.assertNotIn(word, text, kind)
+            await run(db, ch)
+            self.assertEqual(ch.sent, [("4242", nudge["message"])], kind)
+
+    async def test_an_empty_nudge_falls_back_to_the_app_link(self):
+        nudges = [{"id": "n1", "user_id": A, "message": "  ", "nudge_type": "goal", "person_id": None}]
+        db, ch = world(row(), nudges=nudges), fake.FakeChannel()
+        with patch.dict(os.environ, {"JARVIS_APP_URL": "https://app.example.invalid"}):
+            await run(db, ch)
+        self.assertEqual(ch.sent, [("4242", "Something from JARVIS is waiting in the app: https://app.example.invalid")])
 
     async def test_the_claim_stamps_claimed_at_and_keeps_send_after(self):
         due = (NOON - timedelta(minutes=1)).isoformat()

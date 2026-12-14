@@ -1,7 +1,8 @@
 """The messaging-channel interface. Nothing here knows which messenger is behind it; each implementation lives in its own module.
 
   send(address, text)       -> SendResult       never raises; a failure carries a short error code, never the message text
-  receive(payload)          -> Inbound | None   parse one raw inbound update; None for anything that is not a plain private text message
+  receive(payload)          -> Inbound | None   parse one raw inbound update from a private chat: kind "text" (with its text), "voice" or
+                                                "photo" (no text); None for anything else
   link_user(user_id, address)                   remember which address belongs to the owner and confirm on that address
   start_hint_text                               the one reply to a bare "/start" (no code), or None for none
   show_typing(address)                          best effort "typing…" indicator; never raises
@@ -24,6 +25,7 @@ class Inbound:
     update_id: int
     address: str
     text: str
+    kind: str = "text"          # text | voice | photo
 
 
 class Channel(ABC):

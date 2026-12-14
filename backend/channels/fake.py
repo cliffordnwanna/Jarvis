@@ -26,6 +26,13 @@ class FakeChannel(Channel):
     def receive(self, payload: dict) -> Inbound | None:
         message = payload.get("message") or {}
         chat = message.get("chat") or {}
-        if chat.get("type") != "private" or not isinstance(message.get("text"), str) or "id" not in chat:
+        if chat.get("type") != "private" or "id" not in chat:
             return None
-        return Inbound(int(payload.get("update_id", 0)), str(chat["id"]), message["text"])
+        update_id, address = int(payload.get("update_id", 0)), str(chat["id"])
+        if isinstance(message.get("text"), str):
+            return Inbound(update_id, address, message["text"])
+        if "voice" in message:
+            return Inbound(update_id, address, "", "voice")
+        if "photo" in message:
+            return Inbound(update_id, address, "", "photo")
+        return None

@@ -5,15 +5,14 @@ Called by migration 011's pg_net trigger (on insert) and its 1-minute pg_cron sw
               (two runs never send one row; send_after keeps the due time, claimed_at says when this attempt started)
   2. rules:   the same quiet hours, daily cap and bypass kinds as notify(): a non-bypass row that comes due inside quiet hours goes back
               to pending until 06:30 local; one over the day's cap (counted on rows already sent that local day) is suppressed
-  3. send:    to the owner's linked address; text about other people or money goes out as a one-line pointer into the app, never the detail
-              (bot messages are not end-to-end encrypted)
+  3. send:    to the owner's linked address, the nudge's text in full (the owner chose no privacy filtering on Telegram, 2026-12-14)
   4. result:  sent (sent_at) / pending again after a backoff (1 min, then 5) / failed after MAX_ATTEMPTS; only the error CODE is stored
 Stuck = status 'sending' and claimed_at older than STUCK_AFTER (the process died mid-send); never judged by send_after, which is only the
 due time. One run reclaims it, with a conditional update on the old claimed_at. Ordinary kinds are then marked failed 'unknown_outcome'
 and never re-sent (the message may already have arrived). Owner reminders and failure alerts (notify.BYPASS) are re-sent ONCE, prefixed
 "(may be a repeat) ", because a reminder that never arrives is worse than one seen twice: the reclaim itself records last_error_code
 'resent', so a re-send that gets stuck is settled as unknown and one that fails is final ('resent_failed'), never a third send.
-Morning briefings go out as briefing_summary's line of counts and times plus the app link. Off unless NOTIFY_DB_KEYS=1 (migration 010).
+Morning briefings go out in full, like every other kind. Off unless NOTIFY_DB_KEYS=1 (migration 010).
 With the channel off (TELEGRAM_ENABLED != 1 or no
 token) due pending rows are marked suppressed 'channel_off', so migration 011's sweep stops calling the job.
 """
@@ -21,7 +20,6 @@ from __future__ import annotations
 
 import logging
 import os
-import re
 from datetime import datetime, timedelta, timezone
 
 from backend import notify
@@ -34,20 +32,14 @@ STUCK_AFTER = timedelta(minutes=10)
 BATCH = 20
 DEFAULT_APP_URL = "https://jarvis-eta-self.vercel.app"
 
-# Kinds whose text may be sent as written (still checked for money words). Everything else, and anything tied to a person, is a pointer.
-PLAIN_KINDS = {"owner_reminder", "system_failure", "goal", "weather"}
-_MONEY = re.compile(r"[₦$£€]|\b(ngn|usd|naira|dollars?|pounds?|bank|account|payment|pay|paid|transfer|salary|invoice|loan|debt|rent|card|"
-                    r"balance|budget|price|cost|fee|refund)\b", re.I)
-
-
 def app_url() -> str:
     return (os.getenv("JARVIS_APP_URL") or DEFAULT_APP_URL).rstrip("/")
 
 
 def outbound_text(kind: str, nudge: dict) -> str:
+    """The nudge's own text, as written. Only an empty message falls back to a line with the app link."""
     message = (nudge.get("message") or "").strip()
-    about_a_person = bool(nudge.get("person_id")) or (nudge.get("nudge_type") or "").startswith("relationship_") and kind != "owner_reminder"
-    if kind in PLAIN_KINDS and not about_a_person and not _MONEY.search(message):
+    if message:
         return message
     label = "A reminder" if kind == "owner_reminder" else "Your morning briefing" if kind == "morning_briefing" else "Something"
     return f"{label} from JARVIS is waiting in the app: {app_url()}"
@@ -108,9 +100,6 @@ async def _send_once(db, channel, row: dict, now: datetime, prefix: str = "") ->
 
 
 async def _text_for(db, row: dict, nudge: dict, now: datetime) -> str:
-    if (row.get("kind") or "") == "morning_briefing":
-        from backend import briefing_summary
-        return await briefing_summary.summary_text(db, row["user_id"], now)
     return outbound_text(row.get("kind") or "", nudge)
 
 

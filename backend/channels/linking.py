@@ -4,7 +4,7 @@ own link table.
   issue_code   Settings asks for a code: 8 characters from a 32-letter alphabet (40 bits), valid 10 minutes, one per owner (a new code
                replaces the old). Only a SHA-256 hash is stored. Rate-limited per owner and per IP.
   handle_inbound
-               an address that is already linked -> "message" (Stage 2 answers it); an unlinked address that sends a valid code (with or
+               an address that is already linked -> "message" (Stage 2 answers it), or "media" for a voice note or photo; an unlinked address that sends a valid code (with or
                without "/start ") -> linked, code cleared (single use), one confirmation sent; a bare "/start" (the Start button) ->
                "start_hint", one pointer to Settings at most once per chat per hour, nothing written; anything else -> "ignored", no reply,
                no write (a wrong 8-character code counts an attempt).
@@ -71,7 +71,7 @@ LIMITS = Limits()
 
 @dataclass(frozen=True)
 class InboundResult:
-    outcome: str                    # ignored | linked | message | start_hint
+    outcome: str                    # ignored | linked | message | media (a voice note or photo from the linked address) | start_hint
     user_id: str | None = None
     inbound: Inbound | None = None
     reason: str | None = None       # why it was ignored (a code for the logs, never the text): not_text | unlinked | hint_limited |
@@ -164,6 +164,8 @@ async def handle_inbound(channel, payload: dict, *, db, now: datetime | None = N
     if inbound is None:
         return InboundResult("ignored", reason="not_text")
     owner = linked_user(inbound.address, db=db, table=channel.link_table)
+    if inbound.kind != "text":
+        return InboundResult("media", owner, inbound) if owner else InboundResult("ignored", reason="unlinked")
     if owner:
         return InboundResult("message", owner, inbound)
     text = inbound.text.strip()

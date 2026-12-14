@@ -16,8 +16,10 @@ Stop and ask before any deploy, migration or secret change (CLAUDE.md).
 - Gmail, Calendar and Drive work in chat. Voice's Google calls are refused, and before the Stage 0 fix each refusal deleted the stored token.
 
 ## Decisions (owner, 2026-12-13)
-- **Channel: Telegram.** Short alerts only. Anything about other people or money is a one-line pointer with a link into the app, never the
-  detail itself (bot messages pass through Telegram's servers and are not end-to-end encrypted).
+- **Channel: Telegram.** **No privacy filtering (owner's decision, 2026-12-14; replaces the earlier "short alerts only / pointer" rule):**
+  every Telegram message is sent in full, exactly as the app would show it: chat replies, reminders, proactive nudges and the whole
+  morning briefing, including names, amounts and email subjects. The owner accepts that bot messages pass through Telegram's servers and
+  are not end-to-end encrypted. Replies are converted to plain text only (app-only timer/map markers removed).
 - **Quiet hours 22:00-06:30 Lagos; at most 8 proactive messages a day.** Only reminders the owner set himself and system-failure alerts bypass
   both. Everything else waits for the morning or is dropped.
 - **Traces: Langfuse Cloud, EU region.** Message text masked by default; tool names, timings, cost and errors unmasked. An env flag unmasks
@@ -105,22 +107,21 @@ table_name in ('nudge_history', 'users') and column_name in ('subject_key', 'loc
   through the SAME agent as chat (same tools, memory, honesty rules, tool selection, Deep-research router) and replies. A pg_cron sweep every
   minute picks up anything the trigger missed. Each row records processed_at and an error code; a row is never processed twice.
 - **Voice notes** are transcribed with the existing Deepgram path, then handled as text.
-- **History:** each exchange is saved to the owner's conversation, so the app shows it. Replies follow the Stage 1 privacy rule.
+- **History:** each exchange is saved to the owner's conversation, so the app shows it. Replies are sent in full (no privacy filtering).
 - **Verify:** duplicate `update_id` ignored; unknown chat ignored; the frozen eval still applies because the agent is the same; a real
   round trip under 10 s.
-- **Built (2026-12-14, not pushed; migration 012 applied 2026-12-14 without `reply_kind`, which 012b adds (not applied yet);
-  `TELEGRAM_INBOUND` off by default):** the app's `/agent` turn moved into
+- **Live (2026-12-14):** migrations 012 + 012b applied, `TELEGRAM_INBOUND=1`. The app's `/agent` turn moved into
   `main.prepare_text_turn` + `main.text_turn_events`, which `/agent` and `backend/telegram_inbox.py` both use (no prompt change). Webhook
   stores the linked chat's text messages (503 only when that insert fails, so Telegram retries); every drop logs a reason code. The job
-  claims once (`attempts` capped at 1), shows "typing…", saves to "Telegram · <day>" (one conversation per local day), replies as plain text,
-  and applies the privacy rule `TELEGRAM_PRIVACY` (fail closed either way):
-  - `balanced` (default): the owner's own calendar items, email senders and subjects, and reminders are sent; a pointer + app link when an
-    email body was read, a people fact was written, an exchange rate ran, a money amount appears, or the nano check finds personal facts
-    about another person.
-  - `strict`: the Stage 1 rule (any people/email tool, any money word, any people-store name, or the nano check).
-  Each reply is recorded as `reply_kind` full/pointer and the day's counts are logged (counts only). Turns go through the Deep-research
-  auto-router exactly like `/agent` (same flags; the shared `routers.research.deep_events`). Stuck rows are failed `unknown_outcome` and
-  the owner is asked to resend. Not included yet: voice notes, photos, a conversation deep link in the app (the pointer opens the app home).
+  claims once (`attempts` capped at 1), shows "typing…", saves to "Telegram · <day>" (one conversation per local day), and replies with the
+  agent's answer in full as plain text. (A `TELEGRAM_PRIVACY` strict/balanced pointer filter was built and removed the same day by the
+  owner's decision above.) Each reply is recorded as `reply_kind` 'full' and the day's counts are logged (counts only). Turns go through the
+  Deep-research auto-router exactly like `/agent` (same flags; the shared `routers.research.deep_events`). Stuck rows are failed
+  `unknown_outcome` and the owner is asked to resend. A voice note or photo from the linked chat gets one reply, "I can't read voice notes or
+  photos on Telegram yet; that's coming soon. Type it, or use the app." (nothing stored, the file never fetched). Not included yet:
+  voice-note transcription, photo understanding, a conversation deep link in the app.
+- **Proactive messages (Stage 1 delivery) follow the same decision:** reminders, nudges about people or money, and the morning briefing go
+  out with their full text (the counts-only `briefing_summary` was removed).
 
 ## Stage 3: JARVIS decides what is worth saying
 - **Morning briefing v2:** today's calendar, important unread email (sender in the people store, or interview/offer/payment), reminders due

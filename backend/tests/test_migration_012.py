@@ -101,8 +101,8 @@ class Migration012bTests(unittest.TestCase):
     def test_the_check_allows_exactly_what_the_job_writes(self):
         from backend import telegram_inbox
         source = open(telegram_inbox.__file__, encoding="utf-8").read()
-        self.assertIn('kind = "pointer" if pointer else "full"', source)
-        self.assertIn('_close(db, update_id, claimed_at, fixed, "done", None, thread_id, kind)', source)
+        self.assertIn('_close(db, update_id, claimed_at, fixed, "done", None, thread_id, "full")', source)   # no filtering: always 'full'
+        self.assertNotIn('"pointer"', source.split("def daily_counts")[0])
 
     def test_012b_rollback_drops_only_the_column_and_check(self):
         self.assertIn("drop constraint if exists telegram_inbox_reply_kind", DELTA_ROLLBACK)
