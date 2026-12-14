@@ -171,6 +171,30 @@ test.describe('phone viewport', () => {
     expect(seen.deleted).toEqual(['n3'])
   })
 
+  test('a reply that used tools says which ("Used Calendar · Email"), with friendly names only', async ({ page }) => {
+    const body = ['{"tool":{"name":"calendar_list","status":"start"}}', '{"tool":{"name":"calendar_list","status":"done"}}',
+      '{"tool":{"name":"gmail_search","status":"start"}}', '{"tool":{"name":"gmail_search","status":"done"}}',
+      '{"content":"One meeting at 10, and an email from the bank."}'].map(d => `data: ${d}\n\n`).join('') + 'data: [DONE]\n\n'
+    await setup(page, { agent: (route, h) => route.fulfill({ headers: h, contentType: 'text/event-stream', body }) })
+    const box = page.getByLabel('Message JARVIS')
+    await box.fill("what's today?"); await box.press('Enter')
+    await expect(page.getByText('One meeting at 10, and an email from the bank.')).toBeVisible()
+    await expect(page.getByTestId('tool-activity').last()).toHaveText('Used Calendar · Email')
+    await expect(page.getByText(/calendar_list|gmail_search/)).toHaveCount(0)
+  })
+
+  test('deep research shows its steps, then keeps them folded under "Research steps"', async ({ page }) => {
+    await setup(page)
+    const box = page.getByLabel('Message JARVIS')
+    await box.fill('/deep who maintains Mem0'); await box.press('Enter')
+    await expect(page.getByRole('link', { name: 'Example' })).toBeVisible()
+    const steps = page.locator('details', { hasText: 'Research steps (1)' })
+    await expect(steps).toBeVisible()
+    expect((await steps.locator('summary').boundingBox()).height).toBeGreaterThanOrEqual(44)
+    await steps.locator('summary').click()
+    await expect(steps.getByText('Reading 2 pages')).toBeVisible()
+  })
+
   test('pinch-zoom is allowed (no user-scalable=no / maximum-scale)', async ({ page }) => {
     await setup(page)
     const tags = await page.locator('meta[name="viewport"]').evaluateAll(els => els.map(e => e.getAttribute('content')))

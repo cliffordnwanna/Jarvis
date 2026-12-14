@@ -2,6 +2,8 @@ export interface Message {
   role: 'user' | 'assistant'
   content: string
   verifiable?: boolean     // the server saw the web used or an outside-world fact: offer "Verify with sources" (this session only)
+  tools?: string[]         // tool names the reply used, from the stream (this session only): the "Used Calendar · Email" line
+  steps?: string[]         // deep research progress lines, in order (this session only): the "Research steps" list
 }
 
 export interface Person {

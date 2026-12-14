@@ -20,11 +20,12 @@ import { nextDue, viewportBox } from '@/lib/home-ui'
 import { ReadAloudButton } from '@/components/ReadAloudButton'
 import { flagOn } from '@/lib/dictation'
 import { parseDeepAnswer } from '@/lib/deep'
-import { AlarmClock, ArrowDown, BellRing, MapPinOff, Telescope } from 'lucide-react'
+import { AlarmClock, ArrowDown, BellRing, Check, LoaderCircle, MapPinOff, Telescope, Wrench } from 'lucide-react'
 import { Sidebar } from '@/components/Sidebar'
 import type { ConversationSummary } from '@/lib/conversation-list'
 import { LazyMarkdown as Markdown } from '@/components/LazyMarkdown'
 import { plainText } from '@/lib/markdown-text'
+import { toolLabel, usedLine } from '@/lib/tool-labels'
 
 const JARVIS_URL = process.env.NEXT_PUBLIC_JARVIS_URL || 'http://localhost:8000'
 // Off unless set to 1 at build time. Off = the composer mic still opens live voice, exactly as before.
@@ -60,6 +61,7 @@ export default function HomePage() {
   }, [])
   const [streaming, setStreaming] = useState(false)
   const [progress, setProgress] = useState('')           // 'Reading 3 pages', streamed by /agent/deep
+  const [activity, setActivity] = useState('')           // 'Checking your calendar', while a tool runs (UI pass C1)
   const [locationPermission, setLocationPermission] = useState<'granted' | 'denied' | 'prompt' | 'unknown'>('unknown')
   const [activeTimer, setActiveTimer] = useState<{ label: string; seconds: number; msgIndex: number; endsAt: number } | null>(null)
   const [reminders, setReminders] = useState<{ title: string; scheduled_at: string }[]>([])
@@ -623,7 +625,30 @@ export default function HomePage() {
           try {
             const data = JSON.parse(line.slice(6))
             if (data.error) { streamFailed = true; setRequestError(data.error) }
-            if (typeof data.progress === 'string') setProgress(data.progress)
+            if (typeof data.progress === 'string') {
+              setProgress(data.progress)
+              const step = data.progress.trim()
+              if (step) setMessages(prev => {
+                const updated = [...prev]
+                const last = updated[updated.length - 1]
+                if (last && last.role === 'assistant' && last.steps?.[last.steps.length - 1] !== step) updated[updated.length - 1] = { ...last, steps: [...(last.steps || []), step] }
+                return updated
+              })
+            }
+            // A tool started / finished (name only): the activity line says what JARVIS is doing; finished tools go on the reply's "Used" line.
+            if (data.tool && typeof data.tool.name === 'string') {
+              const { name, status } = data.tool as { name: string; status: string }
+              if (status === 'start') setActivity(toolLabel(name).doing)
+              if (status === 'done') {
+                setActivity('')
+                setMessages(prev => {
+                  const updated = [...prev]
+                  const last = updated[updated.length - 1]
+                  if (last && last.role === 'assistant') updated[updated.length - 1] = { ...last, tools: [...(last.tools || []), name] }
+                  return updated
+                })
+              }
+            }
             if (data.web === true) {
               setMessages(prev => {
                 const updated = [...prev]
@@ -702,7 +727,7 @@ export default function HomePage() {
         }
       }
     } finally {
-      if (isCurrent()) { setStreaming(false); setProgress('') }
+      if (isCurrent()) { setStreaming(false); setProgress(''); setActivity('') }
       if (streamAbort.current === controller) streamAbort.current = null
     }
   }, [input, streaming, userToken, messages, contextReady, refreshContext, handleTimerFromResponse, handleMapFromResponse, threadId, refreshConversations])
@@ -875,8 +900,38 @@ export default function HomePage() {
                 // Copy and read-aloud get the words without markdown marks.
                 const spoken = plainText(displayContent)
                 const isAssistant = msg.role === 'assistant'
+                const working = isAssistant && streaming && i === messages.length - 1 && activity
+                const used = isAssistant && msg.tools?.length ? usedLine(msg.tools) : ''
                 return (
                   <div key={i} className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}>
+                    {isAssistant && !!msg.steps?.length && (
+                      streaming && i === messages.length - 1 ? (
+                        <ol aria-label="Research steps" className="mb-2 space-y-1 px-1 text-xs text-jarvis-muted">
+                          {msg.steps.map((s, k) => (
+                            <li key={k} className="flex items-center gap-2">
+                              {k === msg.steps!.length - 1
+                                ? <LoaderCircle size={14} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                                : <Check size={14} className="text-jarvis-success" aria-hidden="true" />}
+                              {s}
+                            </li>
+                          ))}
+                        </ol>
+                      ) : (
+                        <details className="mb-1 px-1 text-xs text-jarvis-muted">
+                          <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 hover:text-jarvis-text">
+                            <Telescope size={14} aria-hidden="true" />Research steps ({msg.steps.length})
+                          </summary>
+                          <ol className="mb-2 ml-6 list-decimal space-y-1">{msg.steps.map((s, k) => <li key={k}>{s}</li>)}</ol>
+                        </details>
+                      )
+                    )}
+                    {(working || used) && (
+                      <p aria-live="polite" data-testid="tool-activity" className="mb-1 flex items-center gap-2 px-1 text-xs text-jarvis-muted">
+                        {working
+                          ? <><LoaderCircle size={14} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />{activity}…</>
+                          : <><Wrench size={14} aria-hidden="true" />{used}</>}
+                      </p>
+                    )}
                     <div className={`max-w-[85%] min-w-0 rounded-2xl px-3 py-2 text-sm leading-relaxed break-words ${
                       msg.role === 'user'
                         ? 'bg-jarvis-accent text-white rounded-br-sm whitespace-pre-wrap'

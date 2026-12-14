@@ -369,6 +369,9 @@ async def agent_endpoint(request: Request, body: AgentInput, background_tasks: B
                 return
             elif kind == "memory":
                 yield f"data: {json.dumps({'memory_status': value['status'], 'detail': value['detail']})}\n\n"
+            elif kind == "tool":
+                # {"name", "status": "start" | "done"}: the app's activity line. Names only, never arguments or results.
+                yield f"data: {json.dumps({'tool': {'name': value['name'], 'status': value['status']}})}\n\n"
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(stream(), media_type="text/event-stream")
@@ -436,8 +439,9 @@ async def prepare_text_turn(user_id: str, thread_id: str, user_turn_content: str
 
 
 async def text_turn_events(turn: TextTurn):
-    """Runs one turn and yields events: ("text", str) as it may be shown, ("web", bool) once after the model, ("error", message) and then
-    stops, ("memory", outcome) after the turn is saved. turn.content collects the released text; turn.tools_used the tools called."""
+    """Runs one turn and yields events: ("text", str) as it may be shown, ("tool", {"name", "status"}) when a tool starts and is done (name
+    only), ("web", bool) once after the model, ("error", message) and then stops, ("memory", outcome) after the turn is saved.
+    turn.content collects the released text; turn.tools_used the tools called. Consumers ignore kinds they do not use (Telegram: text only)."""
     graph = app.state.graph
     user_id, thread_id, user_turn_content = turn.user_id, turn.thread_id, turn.user_turn_content
     messages = [{"role": "user", "content": user_turn_content}] if user_turn_content else []
@@ -449,10 +453,13 @@ async def text_turn_events(turn: TextTurn):
     run = {"web": False, "tools": False, "gate": None}
 
     async def one_pass(force: str):
-        """One run of the graph. Yields the text that may be sent. Text is held (first sentence only) while no tool has been called, so a
-        reply that claims "I checked ..." without a tool call never reaches the screen (backend/faithfulness.py)."""
+        """One run of the graph. Yields the text that may be sent (str), and ("tool", {"name", "status"}) when a tool starts and when it is
+        done: the tool's NAME only, never its arguments or result (UI pass C1: the app shows "Checking your calendar..."). Text is held
+        (first sentence only) while no tool has been called, so a reply that claims "I checked ..." without a tool call never reaches the
+        screen (backend/faithfulness.py)."""
         gate = run["gate"] = faithfulness.ClaimGate()
         run["tools"] = False
+        announced: set = set()
         async with asyncio.timeout(120):
             async for chunk in graph.astream(
                 {"messages": messages, "system_prompt": turn.system_prompt, "user_id": user_id, "tool_names": turn.tool_names, "force_tool": force},
@@ -465,11 +472,19 @@ async def text_turn_events(turn: TextTurn):
                     name = getattr(msg, "name", None)
                     if name:
                         turn.tools_used.append(name)
+                        yield ("tool", {"name": name, "status": "done"})
                     if name == "web_search":
                         run["web"] = True
                     continue  # never yield raw tool results
-                if getattr(msg, "tool_call_chunks", None) or getattr(msg, "tool_calls", None):
+                calls = getattr(msg, "tool_call_chunks", None) or getattr(msg, "tool_calls", None)
+                if calls:
                     run["tools"] = True
+                    for call in calls:
+                        # A streamed call carries its name in the first piece only; later pieces add arguments (never sent anywhere).
+                        name, key = call.get("name"), call.get("id") or call.get("index")
+                        if name and key not in announced:
+                            announced.add(key)
+                            yield ("tool", {"name": name, "status": "start"})
                 content = msg.content if hasattr(msg, "content") else str(msg)
                 # Preserve standalone whitespace in token-level streaming.
                 if not isinstance(content, str) or not content:
@@ -484,9 +499,11 @@ async def text_turn_events(turn: TextTurn):
         if tail:
             yield tail
 
-    def _released(text):
-        turn.content += text
-        return ("text", text)
+    def _released(item):
+        if isinstance(item, tuple):          # ("tool", {...}): passed on as it is
+            return item
+        turn.content += item
+        return ("text", item)
 
     try:
         async for text in one_pass(turn.forced_tool):
