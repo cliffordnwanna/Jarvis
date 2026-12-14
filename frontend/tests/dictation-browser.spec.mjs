@@ -133,7 +133,7 @@ test('read aloud plays in pieces: a short first piece, then the rest; nothing is
   expect(seen.speak).toEqual([])
   await page.getByRole('button', { name: 'Read this reply aloud' }).click()
   await expect.poll(() => seen.speak.length).toBeGreaterThanOrEqual(2)           // first piece, then the prefetched next one
-  expect(seen.speak[0].text).toBe('Your sister is **Dalia**.')                       // short first piece (the server strips the markdown)
+  expect(seen.speak[0].text).toBe('Your sister is Dalia.')                           // short first piece, sent as plain text (UI A2; the server also strips markdown)
   expect(seen.speak[1].text).toContain('City General Hospital')
   expect(seen.speak.map(s => s.text).join(' ')).not.toContain('example.invalid/x\n')
   await expect(page.getByRole('button', { name: 'Read this reply aloud' })).toBeVisible({ timeout: 15000 })   // back to idle after the last piece

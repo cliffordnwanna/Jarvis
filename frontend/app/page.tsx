@@ -23,6 +23,8 @@ import { parseDeepAnswer } from '@/lib/deep'
 import { AlarmClock, BellRing, MapPinOff, Telescope } from 'lucide-react'
 import { Sidebar } from '@/components/Sidebar'
 import type { ConversationSummary } from '@/lib/conversation-list'
+import { LazyMarkdown as Markdown } from '@/components/LazyMarkdown'
+import { plainText } from '@/lib/markdown-text'
 
 const JARVIS_URL = process.env.NEXT_PUBLIC_JARVIS_URL || 'http://localhost:8000'
 // Off unless set to 1 at build time. Off = the composer mic still opens live voice, exactly as before.
@@ -853,19 +855,20 @@ export default function HomePage() {
                   .replace(/\s*__TIMER__:\d+(?:\.\d+)?:[^\n]+/gm, '')
                   .replace(/\s*__MAP_PLACES__:\[[\s\S]+?\](?:\n|$)/gm, '')
                   .replace(/\s*__MAP_ROUTE__:\{[\s\S]+?\}(?:\n|$)/gm, '')
-                  .replace(/\*\*(.*?)\*\*/g, '$1')
-                  .replace(/\*(.*?)\*/g, '$1')
-                  .replace(/#{1,6}\s+/g, '')
-                  .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
                   .trim()
+                // Copy and read-aloud get the words without markdown marks.
+                const spoken = plainText(displayContent)
+                const isAssistant = msg.role === 'assistant'
                 return (
                   <div key={i} className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}>
-                    <div className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm leading-relaxed whitespace-pre-wrap break-words ${
+                    <div className={`max-w-[85%] min-w-0 rounded-2xl px-3 py-2 text-sm leading-relaxed break-words ${
                       msg.role === 'user'
-                        ? 'bg-jarvis-accent text-white rounded-br-sm'
+                        ? 'bg-jarvis-accent text-white rounded-br-sm whitespace-pre-wrap'
                         : 'bg-jarvis-surface text-jarvis-text rounded-bl-sm border border-jarvis-border'
                     }`}>
-                      {displayContent || (streaming && i === messages.length - 1 ? (progress ? `${progress}…` : '▋') : '')}
+                      {displayContent
+                        ? (isAssistant ? <Markdown text={displayContent} /> : displayContent)
+                        : (streaming && i === messages.length - 1 ? (progress ? `${progress}…` : '▋') : '')}
                       {deepAnswer && (
                         <div className="mt-2 border-t border-jarvis-border pt-2 text-xs text-jarvis-muted">
                           <p className="mb-1 font-medium">Sources</p>
@@ -885,8 +888,8 @@ export default function HomePage() {
                     </div>
                     {msg.role === 'assistant' && displayContent && !(streaming && i === messages.length - 1) && (
                       <div className="-ml-3 flex items-center">
-                        <CopyButton text={deepAnswer ? displayContent + '\n\nSources:\n' + deepAnswer.sources.map(s => s.n + '. ' + s.title + ' ' + s.url).join('\n') : displayContent} onError={setRequestError} />
-                        {READ_ALOUD && <ReadAloudButton text={msg.content} getToken={getToken} onError={setRequestError} />}
+                        <CopyButton text={deepAnswer ? spoken + '\n\nSources:\n' + deepAnswer.sources.map(s => s.n + '. ' + s.title + ' ' + s.url).join('\n') : spoken} onError={setRequestError} />
+                        {READ_ALOUD && <ReadAloudButton text={spoken} getToken={getToken} onError={setRequestError} />}
                         {DEEP && msg.verifiable && !deepAnswer && !streaming && i > 0 && messages[i - 1].role === 'user' && (
                           <button
                             onClick={() => void sendMessage(messages[i - 1].content.replace(/^\s*\/deep\b[:\s]*/i, ''), true)}

@@ -45,7 +45,8 @@ async function setup(page, { agent, reminders = [], timezone = 'Europe/Paris', s
     return json({})
   })
   await page.goto('/')
-  if (signedIn) await expect(page.getByText(messages[messages.length - 1].content.slice(0, 20)).first()).toBeVisible()
+  // Replies render as markdown: wait for the last message's first line without its marks (## heading, **bold**).
+  if (signedIn) await expect(page.getByText(messages[messages.length - 1].content.split('\n')[0].replace(/[#*`]/g, '').trim().slice(0, 20)).first()).toBeVisible()
   return seen
 }
 
@@ -264,6 +265,46 @@ test.describe('phone viewport', () => {
     const before = seen.voiceToken
     await dialog.getByRole('button', { name: 'Try voice again' }).click()
     await expect.poll(() => seen.voiceToken).toBeGreaterThan(before)                   // the tap starts a new attempt
+  })
+
+  test('replies are formatted: a table scrolls inside the bubble, code has a copy button, links are safe, raw HTML and images stay inert', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    const fetched = []
+    page.on('request', r => { if (r.url().includes('tracker.invalid')) fetched.push(r.url()) })
+    const reply = [
+      '## Your week', '', '**Monday** has `2` meetings.', '', '- Stand-up', '- Dentist', '',
+      '| Day | Meetings | Focus | Location | Notes about the day that run long |', '|---|---|---|---|---|',
+      '| Monday | 2 | Thesis | Lekki Phase 1 | Dentist after lunch, then the platform stand-up review |', '',
+      '```python', 'print("hello")', '```', '',
+      'Read [the doc](https://example.com/doc), not [this](javascript:alert(1)).', '',
+      '<img src="https://tracker.invalid/a.png" onerror="alert(1)"> ![pixel](https://tracker.invalid/b.png)',
+    ].join('\n')
+    await setup(page, { messages: [{ role: 'user', content: 'My week?' }, { role: 'assistant', content: reply }] })
+    const bubble = page.locator('div.rounded-2xl', { hasText: 'Your week' })
+    await expect(bubble.getByRole('heading', { name: 'Your week' })).toBeVisible()
+    await expect(bubble.locator('strong', { hasText: 'Monday' })).toBeVisible()
+    await expect(bubble.getByRole('listitem')).toHaveCount(2)
+    const table = bubble.getByRole('table')
+    await expect(table.getByRole('columnheader', { name: 'Meetings' })).toBeVisible()
+    const region = bubble.getByRole('region', { name: 'Table' })
+    expect(await region.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true)      // the wide table scrolls inside its box...
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)   // ...never the page
+    const link = bubble.getByRole('link', { name: 'the doc' })
+    await expect(link).toHaveAttribute('href', 'https://example.com/doc')
+    await expect(link).toHaveAttribute('target', '_blank')
+    await expect(link).toHaveAttribute('rel', /noopener/)
+    await expect(bubble.getByRole('link', { name: 'this' })).toHaveCount(0)
+    await expect(page.locator('a[href^="javascript"]')).toHaveCount(0)
+    await expect(bubble.locator('img')).toHaveCount(0)
+    await expect(bubble).toContainText('<img src="https://tracker.invalid/a.png"')       // raw HTML shown as text, not run
+    await expect(bubble).toContainText('[image: pixel]')
+    expect(fetched).toEqual([])
+    await bubble.getByRole('button', { name: 'Copy code' }).click()
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('print("hello")')
+    await page.getByRole('button', { name: 'Copy this reply' }).click()
+    const copied = await page.evaluate(() => navigator.clipboard.readText())
+    expect(copied).toContain('Monday has 2 meetings.')
+    expect(copied).not.toMatch(/\*\*|##|```|\]\(/)
   })
 
   test('a deep-research answer shows its sources as real web links, and a hostile link is never clickable', async ({ page }) => {
