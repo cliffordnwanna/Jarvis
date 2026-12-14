@@ -188,10 +188,10 @@ class ReminderContractTests(unittest.IsolatedAsyncioTestCase):
         # computed this turn: accepted
         out, row = await self._create("2026-12-03T07:20:00+01:00", messages=[HumanMessage("remind me"), AIMessage(""), calc])
         self.assertEqual(out["status"], "reminder_created")
-        out, row = await self._create("2026-12-03T07:20:06+01:00", messages=[HumanMessage("x"), plan])
+        out, row = await self._create("2026-12-03T07:20:06+01:00", messages=[HumanMessage("remind me"), plan])
         self.assertEqual(out["status"], "reminder_created")
         # the wrong time seen in memory / an earlier answer / the model's own sum: refused, nothing written
-        out, row = await self._create("2026-12-03T07:38:00+01:00", messages=[HumanMessage("x"), plan])
+        out, row = await self._create("2026-12-03T07:38:00+01:00", messages=[HumanMessage("remind me"), plan])
         self.assertEqual(out["status"], "error")
         self.assertIn("time_math", out["detail"])
         self.assertEqual(row, {})

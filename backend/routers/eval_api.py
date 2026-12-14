@@ -89,6 +89,9 @@ def production_tools() -> list:
                 # Run the real time validation and write guard (nothing is written), and answer in the real reply's shape, so the eval sees
                 # the refusals and the confirmation (exact local time and timezone) that production gives.
                 from backend.tools import time_tools
+                from backend.tools.relationship_tools import NOT_ASKED, reminder_requested
+                if not reminder_requested(kwargs.get("messages")):
+                    return {"status": "not_created", "reason": "no_reminder_asked", "detail": NOT_ASKED}
                 try:
                     moment, _zone, _assumed, local = await time_tools.prepare_write_time(kwargs.get("user_id"), kwargs.get("scheduled_at", ""), kwargs.get("messages"))
                 except time_tools.TimeError as exc:

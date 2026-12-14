@@ -6,12 +6,54 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+GOAL_EVERY_DAYS = 7          # one nudge per goal at most this often
+GOAL_STALE_DAYS = 7          # a goal untouched this long is stale
+_URGENCY = {"high": 0, "medium": 1, "low": 2}
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _goal_nudges_since(db, user_id: str, since: datetime) -> list[dict]:
+    try:
+        return db.table("nudge_history").select("subject_key, message, delivered_at").eq("user_id", user_id).eq("nudge_type", "goal") \
+            .gte("delivered_at", since.isoformat()).execute().data or []
+    except Exception as exc:
+        logger.warning("[nudges] goal history unavailable (%s)", type(exc).__name__)
+        return []
+
+
+def _pick_stale_goal(db, user_id: str, goals: list[dict], now: datetime) -> tuple[dict, int] | None:
+    """The ONE stale goal to nudge about now, or None (2026-12-14: 19 goal nudges in 7 days). Rules:
+    no goal nudge yet in the last 24 hours; the goal itself not nudged in the last GOAL_EVERY_DAYS days (by subject key, or by its title in
+    older rows written before subject keys); among the rest, the most urgent, then the longest untouched."""
+    recent = _goal_nudges_since(db, user_id, now - timedelta(days=GOAL_EVERY_DAYS))
+    if any(datetime.fromisoformat(str(r["delivered_at"]).replace("Z", "+00:00")) > now - timedelta(hours=24) for r in recent if r.get("delivered_at")):
+        return None
+    candidates = []
+    for g in goals:
+        try:
+            days = (now - datetime.fromisoformat(str(g.get("last_touched_at")).replace("Z", "+00:00"))).days
+        except Exception:
+            continue
+        if days < GOAL_STALE_DAYS or not g.get("id"):            # keyed by goal id; a goal without one cannot be deduped, so it is skipped
+            continue
+        title = (g.get("title") or "").strip()
+        if any(r.get("subject_key") == f"goal:{g['id']}" or (title and f"'{title}'" in (r.get("message") or "")) for r in recent):
+            continue
+        candidates.append((_URGENCY.get(g.get("urgency"), 1), -days, g))
+    if not candidates:
+        return None
+    _, neg_days, g = sorted(candidates, key=lambda c: (c[0], c[1]))[0]
+    return g, -neg_days
+
 
 async def evaluate_nudges(world_state: dict, user_id: str) -> list[dict]:
     """Evaluate all nudge conditions and persist any that fire."""
     db = get_supabase()
     nudges = []
-    now = datetime.now(timezone.utc)
+    now = _now()
 
     # --- WEATHER ---
     weather = world_state.get("environment", {}).get("weather", {})
@@ -26,24 +68,17 @@ async def evaluate_nudges(world_state: dict, user_id: str) -> list[dict]:
             "priority": "high",
         })
 
-    # --- GOALS ---
-    goals = world_state.get("goals", {}).get("active_goals", [])
-    for goal in goals:
-        last_touched = goal.get("last_touched_at")
-        if last_touched:
-            try:
-                last_dt = datetime.fromisoformat(last_touched.replace("Z", "+00:00"))
-                days_stale = (now - last_dt).days
-                if days_stale >= 7 and goal.get("id"):          # keyed by goal id; a goal without one cannot be deduped, so it is skipped
-                    nudges.append({
-                        "user_id": user_id,
-                        "goal_id": goal["id"],
-                        "nudge_type": "goal",
-                        "message": f"You haven't made progress on '{goal.get('title', 'a goal')}' in {days_stale} days. Want to pick it up?",
-                        "priority": "low" if days_stale < 14 else "medium",
-                    })
-            except Exception:
-                pass
+    # --- GOALS: at most one a day, the most important stale goal, each goal at most weekly ---
+    picked = _pick_stale_goal(db, user_id, world_state.get("goals", {}).get("active_goals", []) or [], now)
+    if picked:
+        goal, days_stale = picked
+        nudges.append({
+            "user_id": user_id,
+            "goal_id": goal["id"],
+            "nudge_type": "goal",
+            "message": f"You haven't made progress on '{goal.get('title', 'a goal')}' in {days_stale} days. Want to pick it up?",
+            "priority": "low" if days_stale < 14 else "medium",
+        })
 
     # --- RELATIONSHIP: BIRTHDAYS ---
     try:

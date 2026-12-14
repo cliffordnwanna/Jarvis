@@ -249,6 +249,80 @@ async def hybrid_search_notes(query: str, user_id: str, person_id: str = None) -
         return []
 
 
+# The people table accepts only these five types (live check constraint). Everything else people say is mapped, and the exact word is kept
+# in a note. A word outside the map used to reach the insert, which the constraint refused with no reason (voice, 2026-12-14: "my wife").
+RELATIONSHIP_TYPES = ("friend", "family", "colleague", "mentor", "acquaintance")
+RELATIONSHIP_WORDS = {
+    "family": ("wife", "husband", "spouse", "partner", "fiance", "fiancee", "fiancé", "fiancée", "girlfriend", "boyfriend", "mum", "mom", "mother",
+               "dad", "father", "parent", "son", "daughter", "child", "kid", "sister", "brother", "sibling", "cousin", "uncle", "aunt", "auntie",
+               "niece", "nephew", "grandma", "grandmother", "grandpa", "grandfather", "grandparent", "in-law", "mother-in-law", "father-in-law",
+               "sister-in-law", "brother-in-law", "stepmother", "stepfather", "stepsister", "stepbrother", "twin", "relative", "family"),
+    "colleague": ("boss", "manager", "coworker", "co-worker", "colleague", "teammate", "team mate", "employee", "report", "direct report",
+                  "supervisor", "client", "customer", "business partner", "cofounder", "co-founder", "work friend", "intern", "contractor"),
+    "mentor": ("mentor", "coach", "teacher", "tutor", "lecturer", "professor", "pastor", "adviser", "advisor"),
+    "friend": ("friend", "best friend", "bestie", "buddy", "classmate", "coursemate", "roommate", "flatmate", "neighbour", "neighbor"),
+    "acquaintance": ("acquaintance", "contact", "plumber", "electrician", "mechanic", "doctor", "dentist", "landlord", "tailor", "driver", "barber"),
+}
+SPOUSE_WORDS = ("wife", "husband", "spouse", "partner", "fiance", "fiancee", "fiancé", "fiancée", "girlfriend", "boyfriend")
+
+
+def normalise_relationship(value: str | None) -> tuple[str | None, str | None]:
+    """(allowed type, the exact word if it was mapped) or (None, word) when it cannot be mapped."""
+    word = re.sub(r"^(?:my|the|a|an)\s+", "", (value or "friend").strip().lower())
+    if word in RELATIONSHIP_TYPES:
+        return word, None
+    for kind, words in RELATIONSHIP_WORDS.items():
+        if word in words:
+            return kind, word
+    return None, word
+
+
+def _norm_name(text: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^\w\s'-]", "", (text or "").lower())).strip()
+
+
+def same_person_name(a: str, b: str) -> bool:
+    """'Nnenna' and 'Nnenna Okafor' and 'nnenna' are the same saved person; 'Ann' and 'Anna' are not."""
+    x, y = _norm_name(a), _norm_name(b)
+    if not x or not y:
+        return False
+    if x == y:
+        return True
+    xs, ys = x.split(), y.split()
+    return (len(xs[0]) >= 3 and xs[0] == ys[0]) or (len(x) >= 4 and f" {x} " in f" {y} ") or (len(y) >= 4 and f" {y} " in f" {x} ")
+
+
+async def _known_by_relationship(user_id: str, word: str, people: list[dict]) -> list[dict]:
+    """Saved people already recorded with this relationship (a note, or a stored memory naming them with the word): 'my wife' when a spouse is
+    already known. Read-only; any failure means 'none found' (the name check above still runs)."""
+    if word not in SPOUSE_WORDS:
+        return []
+    found: dict[str, dict] = {}
+    spouse = re.compile(r"\b(" + "|".join(map(re.escape, SPOUSE_WORDS)) + r")\b", re.I)
+    try:
+        rows = get_supabase().table("relationship_notes").select("person_id, content").eq("user_id", user_id).execute().data or []
+        ids = {r["person_id"] for r in rows if r.get("person_id") and spouse.search(r.get("content") or "")}
+        for p in people:
+            if p["id"] in ids:
+                found[p["id"]] = p
+    except Exception as exc:
+        logger.warning("[add_person] note lookup failed (%s)", type(exc).__name__)
+    try:
+        from backend.memory.mem0_client import search_deduped
+        hits = await asyncio.to_thread(lambda: search_deduped(f"my {word}", user_id, 5).get("results", []))
+        for h in hits:
+            text = (h.get("memory") or "").lower()
+            if not spouse.search(text):
+                continue
+            for p in people:
+                first = _norm_name(p.get("name", "")).split(" ")[0]
+                if first and len(first) >= 3 and re.search(rf"\b{re.escape(first)}\b", text):
+                    found[p["id"]] = p
+    except Exception as exc:
+        logger.warning("[add_person] memory lookup failed (%s)", type(exc).__name__)
+    return list(found.values())
+
+
 @tool
 async def add_person(
     user_id: Annotated[str, InjectedState("user_id")],
@@ -267,7 +341,8 @@ async def add_person(
     - Mentions someone new they want JARVIS to remember
     - Introduces a person: "This is X, she is my..."
 
-    relationship_type: friend, family, colleague, mentor, acquaintance
+    relationship_type: the word the user used (wife, sister, boss, friend, mentor, ...); it is stored as friend, family, colleague, mentor or
+    acquaintance and the exact word is kept in a note.
     notes: any details about them (role, context, how you know them)
     birthday: ISO format YYYY-MM-DD if mentioned
     job: their profession or role
@@ -275,21 +350,39 @@ async def add_person(
     After adding, immediately call add_note_for_person if any details were shared.
     """
     db = get_supabase()
+    name = (name or "").strip()
+    kind, word = normalise_relationship(relationship_type)
+    if not name:
+        return {"status": "refused", "reason": "no_name", "detail": "No name was given. Ask the user for the person's name."}
+    if normalise_relationship(name)[0]:                # "wife", "my sister", "friend": a relationship word, not a name
+        return {"status": "refused", "reason": "name_is_a_relationship",
+                "detail": f"'{name}' is a relationship, not a name. Search the people store and memory for it; if nobody is found, ask for the real name."}
+    if kind is None:
+        return {"status": "refused", "reason": "unknown_relationship",
+                "detail": f"'{word}' is not a relationship JARVIS can store. Use one of: {', '.join(RELATIONSHIP_TYPES)}, or a word like wife, boss, cousin."}
     try:
-        existing = db.table("people").select("id, name").eq("user_id", user_id).ilike("name", name).limit(1).execute()
-        if existing.data:
-            return {
-                "status": "already_exists",
-                "person_id": existing.data[0]["id"],
-                "name": existing.data[0]["name"],
-                "detail": f"{existing.data[0]['name']} is already saved. Use add_note_for_person to add new details instead.",
-            }
+        people = db.table("people").select("id, name, relationship_type").eq("user_id", user_id).execute().data or []
+        same = [p for p in people if same_person_name(p.get("name", ""), name)]
+        if same:
+            p = same[0]
+            out = {"status": "already_exists", "person_id": p["id"], "name": p["name"],
+                   "detail": f"{p['name']} is already saved. Do not add them again; use add_note_for_person for new details."}
+            if word:
+                out["detail"] += f" If they are the user's {word}, add that as a note."
+            return out
+        if word:
+            known = await _known_by_relationship(user_id, word, people)
+            if known:
+                names = ", ".join(p["name"] for p in known)
+                return {"status": "possible_duplicate", "reason": "relationship_already_recorded", "existing": [p["name"] for p in known],
+                        "detail": f"Your memory already has {names} as the user's {word}. Ask whether '{name}' is the same person "
+                                  f"(then add_note_for_person on {known[0]['name']}) or someone else, before adding anyone."}
 
         person_data = {
             "user_id": user_id,
             "name": name,
-            "relationship_type": relationship_type,
-            "circle": "inner" if relationship_type in ["family", "friend"] else "community",
+            "relationship_type": kind,
+            "circle": "inner" if kind in ["family", "friend"] else "community",
             "tags": [job] if job else [],
         }
         if birthday:
@@ -297,13 +390,14 @@ async def add_person(
 
         res = db.table("people").insert(person_data).execute()
         if not res.data:
-            return {"status": "error", "detail": "Insert returned no data"}
+            return {"status": "error", "reason": "insert_returned_nothing", "detail": "The person was not confirmed saved. Say so."}
 
         person = res.data[0]
         person_id = person["id"]
 
-        if notes or job:
-            note_content = notes or f"{name} works as {job}."
+        exact = f"{name} is the user's {word}." if word else ""
+        if notes or job or exact:
+            note_content = " ".join(x for x in (exact, notes or (f"{name} works as {job}." if job else "")) if x)
             try:
                 embedding = await embed_text(note_content)
                 note_row = {
@@ -320,11 +414,12 @@ async def add_person(
                 return {"status": "partial_failure", "person_id": person_id, "name": name,
                         "detail": "Person created, but their note was not confirmed saved. Do not acknowledge the note as saved."}
 
-        print(f"[add_person] Added {name} (id={person_id})")
-        return {"status": "added", "person_id": person_id, "name": name}
+        logger.info("[add_person] added (type=%s, word=%s)", kind, word or "-")
+        return {"status": "added", "person_id": person_id, "name": name, "relationship_type": kind, **({"relationship_word": word} if word else {})}
     except Exception as e:
         logger.error("Person write failed (%s)", type(e).__name__)
-        return {"status": "error", "detail": "Person storage failed."}
+        return {"status": "error", "reason": f"storage_failed:{type(e).__name__}",
+                "detail": "The person was NOT saved (the database refused the write). Say so plainly; do not claim it was saved."}
 
 
 @tool
@@ -446,6 +541,35 @@ async def hybrid_search_notes_tool(query: str, user_id: Annotated[str, InjectedS
     return await hybrid_search_notes(query=query, user_id=user_id, person_id=person_id)
 
 
+def _human_texts(messages: list, n: int) -> list[str]:
+    out = []
+    for m in reversed(messages or []):
+        if m.__class__.__name__ == "HumanMessage" or getattr(m, "type", "") == "human":
+            c = getattr(m, "content", "")
+            out.append(c if isinstance(c, str) else " ".join(p.get("text", "") for p in c if isinstance(p, dict)))
+            if len(out) == n:
+                break
+    return out
+
+
+# The user asked to be reminded (now, or in the message before: "set a reminder" ... "at 5pm"). A stated routine ("my gym time on Saturdays
+# is 7am", 2026-12-14) is a fact for memory, not a reminder.
+REMINDER_INTENT = re.compile(
+    r"\b(?:remind(?:er|ers)?|don'?t\s+let\s+me\s+forget|alert\s+me|notify\s+me|ping\s+me|nudge\s+me|wake\s+me|alarm|"
+    r"tell\s+me\s+(?:at|when|on|in)|schedule\s+(?:a|an|the)?\s*(?:call|reminder|task|follow[- ]?up)|follow\s+up\s+with)\b", re.I)
+
+
+def reminder_requested(messages: Optional[list]) -> bool:
+    """True when the owner's latest message, or the one before it, asks for a reminder. None (voice, direct calls): not checked here."""
+    if messages is None:
+        return True
+    return any(REMINDER_INTENT.search(t or "") for t in _human_texts(messages, 2))
+
+
+NOT_ASKED = ("Reminder was not created: the user did not ask to be reminded. A stated routine or habit (\"my gym time is 7am on Saturdays\") is a "
+             "fact: save it to memory instead, and offer a reminder; create one only if they ask.")
+
+
 @tool
 async def create_reminder(
     user_id: Annotated[str, InjectedState("user_id")],
@@ -476,6 +600,9 @@ async def create_reminder(
     from backend.tools import time_tools
     # One shared check (also run by the eval's dry-run stub): timezone-correct parse, not in the past, and the write guard: in the text
     # agent (which sees the turn's messages) a time that is written must have been computed this turn by time_math or plan_departure.
+    if not reminder_requested(messages):
+        logger.info("[create_reminder] refused: no reminder asked (a stated routine is a memory fact)")
+        return {"status": "not_created", "reason": "no_reminder_asked", "detail": NOT_ASKED}
     try:
         moment_utc, zone_used, tz_assumed, scheduled_local = await time_tools.prepare_write_time(user_id, scheduled_at, messages)
     except time_tools.TimeError as exc:

@@ -36,15 +36,8 @@ NOMINATIM_HEADERS = {
 async def fetch_temporal(lat: float, lng: float, hint_timezone: str | None = None) -> dict:
     async with httpx.AsyncClient(timeout=5.0) as client:
         week_number = datetime.now().isocalendar()[1]
-        try:
-            tz_resp = await client.get("http://worldtimeapi.org/api/ip")
-            tz_data = tz_resp.json()
-            week_number = tz_data.get("week_number", week_number)
-            if not hint_timezone:
-                hint_timezone = tz_data.get("timezone") or None
-        except Exception:
-            pass
-
+        # The zone comes from the caller (the device, else DEFAULT_TIMEZONE in routers/context.py), never from an IP lookup: on Vercel the IP
+        # is the SERVER's (London), which would put the owner in UTC+0. The week number is computed locally.
         timezone = hint_timezone or "UTC"
 
         try:

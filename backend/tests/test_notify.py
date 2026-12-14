@@ -311,7 +311,8 @@ class BriefingAndGoalPathsTests(unittest.IsolatedAsyncioTestCase):
         with self.keyed(), self.spy(seen), patch.object(nudge_engine, "get_supabase", return_value=db):
             first = await nudge_engine.evaluate_nudges(state, A)
             again = await nudge_engine.evaluate_nudges(state, A)
-        self.assertEqual([a[1:3] for a, _ in seen], [("goal", "goal:g1"), ("goal", "goal:g1")])
+        # Since 2026-12-14 the second run the same day does not even reach notify (one goal nudge a day, each goal at most weekly).
+        self.assertEqual([a[1:3] for a, _ in seen], [("goal", "goal:g1")])
         row, = db.rows["nudge_history"]
         self.assertEqual((row["nudge_type"], row["subject_key"], row["priority"]), ("goal", "goal:g1", "low"))
         self.assertEqual((len(first), again), (1, []))

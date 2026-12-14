@@ -191,8 +191,18 @@ def came_from_clock_tools(moment_utc: datetime, messages: list, tolerance_second
 # ---- the runtime side: where the user's timezone and the clock come from -------------------------------------------------
 
 async def user_timezone(user_id: str) -> Optional[str]:
-    """The zone the user is in NOW: the device-reported one in the cached world state (the same zone the prompt and the screen use, so it
-    follows the user when they travel), else the saved profile timezone (a stored default, 'Africa/Lagos'), else None."""
+    """The zone every clock time the owner states is read in: the saved profile timezone (users.timezone, e.g. 'Africa/Lagos') FIRST (owner's
+    rule, 2026-12-14). The device-reported zone in the cached world state is only a fallback when no profile zone is saved: a browser whose
+    system zone is UTC or London (a work laptop) would otherwise make "6am" an hour off. Shared by time_math, plan_departure, create_reminder
+    and the calendar writes, in chat, Telegram and voice."""
+    try:
+        from backend.db.postgres import get_supabase
+        res = get_supabase().table("users").select("timezone").eq("id", user_id).maybe_single().execute()
+        tz = (res.data or {}).get("timezone") if res else None
+        if tz and not get_zone(tz)[1]:
+            return tz
+    except Exception as exc:
+        logger.warning("profile timezone lookup failed (%s)", type(exc).__name__)
     try:
         from backend.db.cache import cache_get
         ws = await cache_get(user_id)
@@ -201,13 +211,7 @@ async def user_timezone(user_id: str) -> Optional[str]:
             return tz
     except Exception as exc:
         logger.warning("world-state timezone lookup failed (%s)", type(exc).__name__)
-    try:
-        from backend.db.postgres import get_supabase
-        res = get_supabase().table("users").select("timezone").eq("id", user_id).maybe_single().execute()
-        return (res.data or {}).get("timezone") if res else None
-    except Exception as exc:
-        logger.warning("profile timezone lookup failed (%s)", type(exc).__name__)
-        return None
+    return None
 
 
 def utc_now() -> datetime:
