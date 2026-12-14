@@ -78,6 +78,19 @@ chat). What did run: offline suites (backend 723, frontend 65, browser 52, tsc c
 recall 24/25, gate PASS) and the tool-task eval `--local` (6/6). The owner checks the app with three known-answer questions after
 deploy. Owed: a full frozen run from a network that reaches `*.vercel.app`, recorded here as wip95.
 
+## Standard method (from 2026-12-14, owner's decision)
+The frozen eval runs **in-process on the branch's code**, not against the deployed API. A remote run measures production's code, and the
+owner's laptop cannot reach `*.vercel.app` from any network (the TLS handshake is reset on the hotspot too, so the block is on the laptop).
+- Command, from the branch checkout, with the repo `.env` loaded:
+  `python eval/run_eval.py --local --registry --repeats 3 --dataset <questions.jsonl outside the repo> --out <results dir> --label <name> --baseline <previous results file> --max-usd 1.00`
+- `--registry` matches production (JARVIS_TOOL_REGISTRY is set there). Set JARVIS_PORTFOLIO=1 in the shell to match production's tool set.
+- `--repeats 3` asks each question 3 times, as whole passes. Each question gets a pass rate. Anything below 3/3 is flaky and named in the
+  summary.
+- **Gate:** no question's pass rate drops below the baseline run's (`--baseline`; exit code 1 and a list of the drops otherwise). The
+  aggregate lines (visible, abstention, legacy) are reported over all runs.
+- The latency in a local run includes the laptop's network: compare it only between local runs.
+- The router eval and the tool-task eval (`--local`) run the same way, on the same code.
+
 ### agent-v2 gate (Batches 1-3), 2026-12-14: run LOCALLY, not against the deployed API
 **Why local:** from the owner's phone hotspot as well, every `*.vercel.app` host resets the connection during the TLS handshake. TCP 443
 connects and `vercel.com` answers 200, so the block is specific to that hostname. Either the network or the laptop filters it; not yet
@@ -106,6 +119,17 @@ described there, and said it had no definition, although retrieval held it. It w
 
 **Owner decision (2026-12-14):** merge approved with Q17 accepted as a known flaky question that production shares (identical prompt, tools
 and tool selection; 2 failures in 4 runs). Q17 is fixed next as its own eval-gated change.
+
+**Input tokens 9,312 (wip90) -> 9,999 (+687/question) explained, per question, wip90 vs agent-v2-frozen-registry (report only):**
+- The fixed part per model call did not grow. It is the system prompt, context layers, tool schemas and question, read from the 7
+  questions with no tool call in either run: 4,744 -> 4,689.
+- The context layers (retrieved facts and memory) went 3,341 -> 3,317.
+- The tools offered were the same for 37 of 40 questions. The eval questions carry no conversation history.
+- The 18 questions with the same tool calls in both runs: 10,617 -> 10,748. That is +49/question overall: slightly larger tool outputs.
+- The 15 questions whose tool calls changed account for +638/question (93%). The model made 1.23 tool calls per question against 1.15, and
+  each extra round re-sends the whole prompt (about 4.7k). Examples: Q5, Q11, Q18 called a tool this time and not before; Q39 called
+  hybrid_search_notes_tool twice.
+- So the growth is model variance in tool use on single runs, not content creep. Watch it with --repeats.
 
 Not covered by this run: D1-D4 (the local `.env` has no PORTFOLIO_TOKEN_KEY) and N2-N5 (need Notion connected after the merge).
 

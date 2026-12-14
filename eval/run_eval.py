@@ -51,6 +51,22 @@ def estimate_usd(usage):
     return ((inp - cached) * p_in + cached * p_c + out * p_out) / 1_000_000
 
 
+def pass_rates(results):
+    """{question id: (passes, runs)} over every scored answer (errors and skips are not runs)."""
+    rates = {}
+    for x in results:
+        if "correct" in x:
+            p, n = rates.get(x["id"], (0, 0))
+            rates[x["id"]] = (p + bool(x["correct"]), n + 1)
+    return rates
+
+
+def gate(rates, baseline):
+    """Question ids whose pass rate fell below the baseline's (as a fraction). Questions the baseline never ran are ignored."""
+    return [(qid, rates[qid], baseline[qid]) for qid in sorted(rates)
+            if qid in baseline and baseline[qid][1] and rates[qid][1] and rates[qid][0] / rates[qid][1] < baseline[qid][0] / baseline[qid][1]]
+
+
 def select_rows(rows, ids, legacy, subset):
     """Pick a subset without touching the dataset. ids + legacy select explicitly; subset N picks N evenly spaced rows."""
     wanted = {int(i) for i in ids.split(",") if i.strip()}
@@ -111,6 +127,8 @@ def main():
     ap.add_argument("--subset", type=int, default=0)
     ap.add_argument("--max-usd", type=float, default=1.00)
     ap.add_argument("--local", action="store_true", help="run this checkout's API in-process instead of calling --base-url (see _LocalApp)")
+    ap.add_argument("--repeats", type=int, default=3, help="ask every question N times (whole passes); report each question's pass rate")
+    ap.add_argument("--baseline", default="", help="a results file to gate against: FAIL if any question's pass rate drops below it")
     a = ap.parse_args()
     secret = open(a.secret_file, encoding="utf-8").read().strip()
     rows = [json.loads(l) for l in open(a.dataset, encoding="utf-8-sig") if l.strip()]
@@ -119,10 +137,16 @@ def main():
     results = []
     retries, spent = 0, 0.0
     print(f"running {len(rows)} question(s); cost cap ${a.max_usd:.2f} (estimate); {'LOCAL in-process API' if a.local else a.base_url}")
+    jobs = [(rep, r) for rep in range(max(1, a.repeats)) for r in rows]          # whole passes one after another
+    capped = False
     with (_LocalApp(secret) if a.local else httpx.Client(timeout=150)) as http:
-        for r in rows:
+        for rep, r in jobs:
+            if capped:
+                break
             if r.get("skip"):
-                results.append({"id": r["id"], "skipped": r["skip"]}); print(f"{r['id']:>2} SKIP  {r['skip']}"); continue
+                if rep == 0:
+                    results.append({"id": r["id"], "skipped": r["skip"]}); print(f"{r['id']:>2} SKIP  {r['skip']}")
+                continue
             body = {"question": r["question"], "history": r.get("history", [])}
             if a.registry:
                 body["registry"] = True          # per-turn tool selection for this request (needs the matching API version)
@@ -130,7 +154,7 @@ def main():
                 body["shape"] = a.shape          # "production": all 24 tool schemas, write tools stubbed (needs the matching API version)
             resp, err = None, None
             if a.max_usd and spent >= a.max_usd:
-                print(f"COST CAP reached (${spent:.3f} >= ${a.max_usd:.2f}): stopping early"); break
+                print(f"COST CAP reached (${spent:.3f} >= ${a.max_usd:.2f}): stopping early"); capped = True; break
             for attempt in (1, 2):
                 try:
                     resp = http.post(a.base_url.rstrip("/") + "/internal/eval/ask", json=body, headers={"Authorization": f"Bearer {secret}"})
@@ -141,14 +165,14 @@ def main():
                 retries += 1                      # every failed attempt (a server may still have spent tokens on it)
                 time.sleep(2)
             if resp is None or resp.status_code != 200:
-                results.append({"id": r["id"], "error": err}); print(f"{r['id']:>2} ERROR {err}"); continue
+                results.append({"id": r["id"], "run": rep + 1, "error": err}); print(f"{r['id']:>2} ERROR {err}"); continue
             d = resp.json()
             spent += estimate_usd(d.get("usage") or {})
             answer = d.get("answer", "")
             evidence = " ".join([h["text"] for h in d.get("mem0_hits", [])] + [t.get("output", "") for t in d.get("tools", [])])
             answer_n = norm(answer)
             forbid = [p for p in r.get("forbid", []) if re.search(p, answer_n, re.I)]
-            res = {"id": r["id"], "cat": r.get("cat"), "legacy": bool(r.get("legacy")), "abstain_q": bool(r.get("abstain")),
+            res = {"id": r["id"], "run": rep + 1, "cat": r.get("cat"), "legacy": bool(r.get("legacy")), "abstain_q": bool(r.get("abstain")),
                    "answer": answer, "tools": [t["name"] for t in d.get("tools", [])], "latency_ms": d.get("latency_ms"),
                    "context_tokens": d.get("context_tokens"), "usage": d.get("usage"), "mem0_top": d.get("mem0_hits", [])[:5],
                    "context_ms": d.get("context_ms"), "timings": d.get("timings"), "tool_names": d.get("tool_names"), "tools_offered": d.get("tools_offered")}
@@ -162,7 +186,7 @@ def main():
             res["forbidden_hit"] = forbid
             results.append(res)
             flag = "PASS" if res["correct"] else "FAIL"
-            print(f"{r['id']:>2} {flag} retrieved={str(res['retrieved']):5} abstained={str(res['abstained']):5} tools={len(res['tools'])} {res['latency_ms']}ms  {'[legacy]' if res['legacy'] else ''}")
+            print(f"{r['id']:>2} {flag} [run {rep + 1}] retrieved={str(res['retrieved']):5} abstained={str(res['abstained']):5} tools={len(res['tools'])} {res['latency_ms']}ms  {'[legacy]' if res['legacy'] else ''}")
             time.sleep(1)
 
     done = [x for x in results if "answer" in x]
@@ -186,7 +210,18 @@ def main():
         "avg_input_tokens_all_calls": int(statistics.mean((x["usage"] or {}).get("input", 0) for x in done)) if done else None,
         "errors": [x for x in results if "error" in x],
         "failed_attempts": retries, "estimated_usd": round(spent, 4), "cost_cap_usd": a.max_usd,
+        "repeats": a.repeats,
     }
+    rates = pass_rates(results)
+    summary["pass_rates"] = {str(k): f"{p}/{n}" for k, (p, n) in sorted(rates.items())}
+    summary["flaky"] = [k for k, (p, n) in sorted(rates.items()) if 0 < p < n]
+    summary["always_fail"] = [k for k, (p, n) in sorted(rates.items()) if p == 0]
+    drops = []
+    if a.baseline:
+        base = pass_rates(json.load(open(a.baseline, encoding="utf-8"))["results"])
+        drops = gate(rates, base)
+        summary["gate"] = {"baseline": os.path.basename(a.baseline), "pass": not drops,
+                           "dropped": [{"id": q, "now": f"{n[0]}/{n[1]}", "baseline": f"{b[0]}/{b[1]}"} for q, n, b in drops]}
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     path = os.path.join(a.out, f"{a.label}-{stamp}.json")
     json.dump({"summary": summary, "results": results}, open(path, "w", encoding="utf-8"), indent=1, ensure_ascii=False)
@@ -198,7 +233,14 @@ def main():
     b = summary["abstention"]
     print(f"abstention          : {pct(b['correct'], b['n'])}  failed ids: {b['failed_ids']}")
     print(f"latency ms          : {summary['latency_ms']} | tools/question {summary['avg_tools_per_question']} | context tokens {summary['avg_context_tokens']} | model input tokens/question {summary['avg_input_tokens_all_calls']}")
+    print(f"per question ({a.repeats} run(s) each; counts above are over all runs)")
+    print(f"  flaky (passed some runs): {[f'{k} {summary['pass_rates'][str(k)]}' for k in summary['flaky']] or 'none'}")
+    print(f"  failed every run        : {summary['always_fail'] or 'none'}")
+    if a.baseline:
+        print(f"GATE vs {os.path.basename(a.baseline)}: {'PASS' if not drops else 'FAIL'}"
+              + ("" if not drops else "  dropped: " + ", ".join(f"Q{q} {n[0]}/{n[1]} (was {b[0]}/{b[1]})" for q, n, b in drops)))
     print("saved:", path)
+    return 1 if drops else 0
 
 
 if __name__ == "__main__":
