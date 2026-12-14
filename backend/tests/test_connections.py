@@ -290,7 +290,8 @@ class WiringTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(name, VOICE_EXCLUDED)
         for name in ("gmail_search", "gmail_read", "calendar_list", "drive_search", "drive_read", "portfolio_read"):
             self.assertNotIn(name, VOICE_EXCLUDED)
-        self.assertEqual(VOICE_EXCLUDED, {"calendar_create_event", "calendar_update_event", "gmail_compose_link"})
+        self.assertEqual(VOICE_EXCLUDED, {"calendar_create_event", "calendar_update_event", "gmail_compose_link",
+                                          "drive_create_doc", "drive_create_sheet", "drive_append_sheet"})
 
     def test_every_google_tool_has_registry_hints_and_the_selector_offers_them(self):
         from backend.tools import registry

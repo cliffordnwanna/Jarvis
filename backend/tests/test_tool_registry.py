@@ -25,8 +25,10 @@ class RegistryTests(unittest.IsolatedAsyncioTestCase):
     def test_every_configured_name_is_a_real_tool(self):
         self.assertTrue(set(registry.CORE) <= NAMES)
         from backend.tools.google_tools import GOOGLE_TOOLS
-        # portfolio_read only exists when JARVIS_PORTFOLIO=1, the Google tools only when GOOGLE_CLIENT_ID/SECRET are set (their hints/triggers are inert otherwise)
-        optional = {"portfolio_read"} | {t.name for t in GOOGLE_TOOLS}
+        from backend.tools.drive_tools import DRIVE_V2_TOOLS
+        # portfolio_read only exists when JARVIS_PORTFOLIO=1, the Google tools only when GOOGLE_CLIENT_ID/SECRET are set, Drive v2 only with DRIVE_V2=1
+        # (their hints/triggers are inert otherwise)
+        optional = {"portfolio_read"} | {t.name for t in GOOGLE_TOOLS} | {t.name for t in DRIVE_V2_TOOLS}
         self.assertTrue(set(registry.HINTS) <= NAMES | optional, set(registry.HINTS) - NAMES)
         self.assertTrue(set(registry.TRIGGERS) <= NAMES | optional, set(registry.TRIGGERS) - NAMES)
 

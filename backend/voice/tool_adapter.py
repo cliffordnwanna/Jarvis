@@ -166,7 +166,9 @@ def voice_tool_names() -> list[str]:
     return [t.name for t in ALL_TOOLS if t.name not in VOICE_EXCLUDED]
 
 
-# Voice gets every chat tool except these three, and only those three: calendar writes need a confirmation step that a voice-only
-# conversation cannot show, and an email compose link is useless without a screen. portfolio_read and the Google READ tools
-# (gmail_search, gmail_read, calendar_list, drive_search, drive_read) are in voice. A test fails if this set grows.
-VOICE_EXCLUDED = {"calendar_create_event", "calendar_update_event", "gmail_compose_link"}
+# Voice gets every chat tool except these: calendar writes need a confirmation step that a voice-only conversation cannot show yet
+# (Batch 6 adds a spoken read-back), an email compose link is useless without a screen, and Drive v2's file-creating tools need a preview
+# the owner can read. portfolio_read and the Google READ tools (gmail_search, gmail_read, calendar_list, drive_search, drive_read and
+# Drive v2's drive_list_folder, drive_recent) are in voice. A test fails if this set changes.
+VOICE_EXCLUDED = {"calendar_create_event", "calendar_update_event", "gmail_compose_link",
+                  "drive_create_doc", "drive_create_sheet", "drive_append_sheet"}

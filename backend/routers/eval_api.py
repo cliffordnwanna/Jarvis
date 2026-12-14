@@ -27,7 +27,10 @@ WRITE_TOOLS = {
     "send_nudge", "manage_goal", "add_person", "add_note_for_person", "update_person_tool",
     "set_named_location", "create_reminder", "save_to_memory", "update_memory_file_tool",
     "append_to_memory_file_tool", "create_memory_file_tool", "calendar_create_event", "calendar_update_event",
+    "drive_create_doc", "drive_create_sheet", "drive_append_sheet",
 }
+# Confirmed-write tools (backend/tools/confirm.py): their stub answers a first call with the real preview shape, so the eval sees the agent ask.
+PREVIEW_FIRST = {"drive_create_doc", "drive_create_sheet", "drive_append_sheet"}
 _graph = None
 _graph_production = None
 
@@ -91,6 +94,10 @@ def production_tools() -> list:
                     return {"status": "error", "detail": f"Reminder was not created: {exc}"}
                 return {"status": "reminder_created", "title": kwargs.get("title"), "scheduled_local": local,
                         "scheduled_at_utc": moment.isoformat(), "person": "general", "dry_run": "nothing was written"}
+            if t.name in PREVIEW_FIRST and not kwargs.get("confirmed"):
+                from backend.tools import confirm
+                shown = {k: v for k, v in kwargs.items() if k not in ("user_id", "messages", "confirmed", "draft_id")}
+                return confirm.preview(confirm.draft_id(t.name, shown), {**shown, "dry_run": "nothing was written"}, "Shall I go ahead?")
             return DRY_RUN_REPLY
         return StructuredTool(name=t.name, description=t.description, args_schema=t.args_schema, coroutine=_dry)
 

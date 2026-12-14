@@ -70,7 +70,12 @@ if _portfolio_enabled():
 from backend.connections import google as _google  # noqa: E402
 if _google.configured():
     from backend.tools.google_tools import GOOGLE_TOOLS
-    ALL_TOOLS.extend(GOOGLE_TOOLS)
+    if _google.drive_v2():
+        # Drive v2 replaces drive_search/drive_read (same names, folder and type filters, Slides) and adds browse + create tools.
+        from backend.tools.drive_tools import DRIVE_V2_TOOLS
+        ALL_TOOLS.extend([t for t in GOOGLE_TOOLS if t.name not in {"drive_search", "drive_read"}] + DRIVE_V2_TOOLS)
+    else:
+        ALL_TOOLS.extend(GOOGLE_TOOLS)
 
 
 def tool_groups() -> list[tuple[str, list]]:
@@ -79,10 +84,12 @@ def tool_groups() -> list[tuple[str, list]]:
     conditional registrations above: test_tools_md checks that ALL_TOOLS is always a subset of these groups."""
     from backend.tools.portfolio_tools import portfolio_read
     from backend.tools.google_tools import GOOGLE_TOOLS
+    from backend.tools.drive_tools import DRIVE_V2_TOOLS
     return [
         ("Always", list(BASE_TOOLS)),
         ("JARVIS_PORTFOLIO=1", [portfolio_read]),
         ("Google credentials configured (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)", list(GOOGLE_TOOLS)),
+        ("Google configured and DRIVE_V2=1 (its drive_search and drive_read replace the ones above)", list(DRIVE_V2_TOOLS)),
     ]
 
 

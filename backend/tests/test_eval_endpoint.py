@@ -44,7 +44,11 @@ class EvalEndpointTests(unittest.IsolatedAsyncioTestCase):
     async def test_write_tools_are_never_offered(self):
         from backend.agent import ALL_TOOLS
         names = {t.name for t in ALL_TOOLS}
-        self.assertTrue(eval_api.WRITE_TOOLS - {"calendar_create_event", "calendar_update_event"} <= names, "WRITE_TOOLS names drifted from the real tool names")      # the two calendar writes exist only when Google credentials are set
+        # the calendar writes exist only when Google credentials are set, the Drive writes only with DRIVE_V2=1 too
+        conditional = {"calendar_create_event", "calendar_update_event", "drive_create_doc", "drive_create_sheet", "drive_append_sheet"}
+        self.assertTrue(eval_api.WRITE_TOOLS - conditional <= names, "WRITE_TOOLS names drifted from the real tool names")
+        from backend.tools.drive_tools import DRIVE_WRITE_TOOLS
+        self.assertTrue({t.name for t in DRIVE_WRITE_TOOLS} <= eval_api.WRITE_TOOLS, "a Drive write tool is missing from WRITE_TOOLS")
         offered = {t.name for t in eval_api.eval_tools()}
         self.assertFalse(offered & eval_api.WRITE_TOOLS)
         self.assertIn("search_my_memory", offered)  # read tools stay available

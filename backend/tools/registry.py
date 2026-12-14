@@ -59,7 +59,12 @@ HINTS = {
     "calendar_create_event": "add to my calendar, schedule a meeting, book an event, put it in my calendar",
     "calendar_update_event": "move my meeting, reschedule the event, change the calendar entry, rename the event",
     "drive_search": "find the doc named, my Google Drive, where is my spreadsheet, find the file",
-    "drive_read": "open that doc, read the file, what does the document say, contents of the sheet",
+    "drive_read": "open that doc, read the file, what does the document say, contents of the sheet, read the slides",
+    "drive_list_folder": "what's in my folder, check the folder for a document, list the files in a Drive folder",
+    "drive_recent": "my recent files, last document I edited, recent spreadsheets in Drive",
+    "drive_create_doc": "write this up as a doc, create a Google Doc, put this in a document",
+    "drive_create_sheet": "make me a spreadsheet, create a budget sheet, put this in a Google Sheet, tracker sheet",
+    "drive_append_sheet": "add rows to my sheet, log this in the spreadsheet, append to the tracker",
     "save_to_memory": "remember this, save this, note that, I prefer, I like",
     "create_memory_file_tool": "new project, new goal, start a business, a durable topic to keep",
     "update_memory_file_tool": "I moved, I now work at, I changed, I left, update my employer or location",
@@ -87,6 +92,9 @@ TRIGGERS = {
     "calendar_list": re.compile(r"\b(calendar|meetings?|appointments?|agenda|am i free|my schedule|on my schedule)\b", re.I),
     "calendar_create_event": re.compile(r"\b(add|put|schedule|book|set up)\b.{0,40}\b(calendar|meeting|event)\b", re.I),
     "drive_search": re.compile(r"\b(google drive|my drive|(in|on|from|to) (my |the )?drive|the (doc|document|spreadsheet|sheet|file) (named|called))\b", re.I),
+    "drive_list_folder": re.compile(r"\b(folder)\b", re.I),
+    "drive_create_doc": re.compile(r"\b(google doc|(make|create|write)\b.{0,30}\b(doc|document))\b", re.I),
+    "drive_create_sheet": re.compile(r"\b(google sheet|(make|create|start)\b.{0,30}\b(sheet|spreadsheet))\b", re.I),
     "web_search": re.compile(r"\b(search (the )?(web|online|internet)|look (it )?up online|google)\b", re.I),
 }
 
@@ -168,6 +176,10 @@ async def select_tool_names(query: str, k: int = DEFAULT_K) -> list[str]:
     query = (query or "").strip()
     if len(query.split()) < 3:          # "yes", "do it", "and then?": too little to rank on; a follow-up may need any tool
         logger.info("[registry] fallback=all reason=short_message")
+        return []
+    from backend.tools.confirm import is_yes
+    if is_yes(query):                   # "yes please create it": the answer to a write preview; the tool that asked must be offered
+        logger.info("[registry] fallback=all reason=confirmation")
         return []
     key = f"{k}|{query.lower()}"
     if key in _cache:

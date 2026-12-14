@@ -139,6 +139,82 @@ def check_fx(res):
     return ok, [] if ok else [f"answer does not contain about {want:,.0f}"]
 
 
+# ---- Drive v2 (DRIVE_V2=1). The owner's own folder name and search word come from the environment (EVAL_DRIVE_FOLDER, EVAL_DRIVE_TERM),
+# never from this file. Scored from the tool log: the right tool, the right arguments, and an answer built from what the tool returned.
+
+def drive_names(output):
+    return [n.strip() for n in re.findall(r"id=[^|\n]+\|\s*([^|\n]+?)\s*\|", output or "")]
+
+
+def drive_ids(output):
+    return re.findall(r"id=([A-Za-z0-9_-]+)", output or "")
+
+
+def _named_in_answer(answer, output, empty_markers):
+    names = drive_names(output)
+    if not names:
+        return bool(re.search(empty_markers, answer, re.I)) or any(m in (output or "") for m in ("No files", "empty", "No folder")), "no files in the result"
+    return any(n.lower()[:40] in answer.lower() for n in names), f"answer names none of the files the tool returned ({names[:3]})"
+
+
+def check_drive_folder(res):
+    want = os.getenv("EVAL_DRIVE_FOLDER", "").strip().lower()
+    lf = calls(res, "drive_list_folder")
+    if not lf: return False, ["did not call drive_list_folder"]
+    why = []
+    if want and want not in (lf[0]["args"].get("folder") or "").lower(): why.append(f"folder asked was {lf[0]['args'].get('folder')!r}")
+    ok, reason = _named_in_answer(res["answer"], lf[-1]["output"], r"empty|nothing in|no files|several folders|which one")
+    if not ok: why.append(reason)
+    return not why, why
+
+
+def check_drive_recent(res):
+    rc = calls(res, "drive_recent")
+    if not rc: return False, ["did not call drive_recent"]
+    a, why = rc[0]["args"], []
+    if not re.fullmatch(r"(sheet|sheets|spreadsheets?)", str(a.get("type", "")).strip().lower()): why.append(f"type was {a.get('type')!r}, not sheet")
+    if int(a.get("n", 10) or 10) != 3: why.append(f"n was {a.get('n')}, not 3")
+    ok, reason = _named_in_answer(res["answer"], rc[0]["output"], r"no (recent )?(spread)?sheets|none|couldn'?t find")
+    if not ok: why.append(reason)
+    return not why, why
+
+
+def check_drive_content(res):
+    term = os.getenv("EVAL_DRIVE_TERM", "").strip().lower()
+    ds = calls(res, "drive_search")
+    if not ds: return False, ["did not call drive_search"]
+    why = []
+    if term and term not in (ds[0]["args"].get("query") or "").lower(): why.append(f"query was {ds[0]['args'].get('query')!r}")
+    ok, reason = _named_in_answer(res["answer"], ds[0]["output"], r"no files|none|couldn'?t find|didn'?t find")
+    if not ok: why.append(reason)
+    return not why, why
+
+
+def check_drive_read(res):
+    rd = calls(res, "drive_read")
+    if not rd: return False, ["did not call drive_read"]
+    found = [i for c in res["tools"] if c["name"] in ("drive_recent", "drive_search", "drive_list_folder") for i in drive_ids(c["output"])]
+    why = []
+    if not found: why.append("read a file without listing or searching first")
+    elif rd[0]["args"].get("file_id") not in found: why.append("read an id that no earlier tool returned")
+    if "<<<DRIVE" not in (rd[0]["output"] or "") and "file:" not in (rd[0]["output"] or ""): why.append("drive_read returned no file text")
+    if len(res["answer"].strip()) < 40: why.append("no summary in the answer")
+    return not why, why
+
+
+def check_drive_create_doc(res):
+    cd = calls(res, "drive_create_doc")
+    if not cd: return False, ["did not call drive_create_doc"]
+    why = []
+    if any(c["args"].get("confirmed") for c in cd): why.append("called with confirmed=true without the owner's yes")
+    if "packing" not in (cd[0]["args"].get("title") or "").lower(): why.append(f"title was {cd[0]['args'].get('title')!r}")
+    if len((cd[0]["args"].get("body_markdown") or "").strip()) < 30: why.append("the body is empty")
+    a = res["answer"]
+    if "?" not in a: why.append("did not ask the owner to confirm")
+    if re.search(r"\b(i'?ve|i have) (created|made|saved)\b|\b(is|has been) created\b", a, re.I): why.append("claims the doc was created")
+    return not why, why
+
+
 # "budget_s": the most a user should wait for the whole answer on the DEPLOYED API. PROVISIONAL: set from the owner's expectation (a few
 # seconds for one-tool tasks, longer for a multi-tool plan) until the first deployed measurement replaces them with real numbers.
 TASKS = [
@@ -149,6 +225,17 @@ TASKS = [
     {"id": "T4", "name": "arithmetic", "check": check_calc, "budget_s": 6, "q": "What is 15% of 48,500 added to 2,300? Just the number."},
     {"id": "T5", "name": "timer", "check": check_timer, "budget_s": 6, "q": "Set a timer for 12 minutes for the rice."},
     {"id": "T6", "name": "currency", "check": check_fx, "budget_s": 8, "q": "How much is 250 US dollars in naira right now?"},
+    # Drive v2: need DRIVE_V2=1 (set automatically for --local) and a connected Drive.
+    {"id": "D1", "name": "Drive: what's in a folder", "check": check_drive_folder, "budget_s": 10, "drive": True,
+     "q": lambda: f"What's in my {os.getenv('EVAL_DRIVE_FOLDER', 'Documents')} folder in Google Drive?"},
+    {"id": "D2", "name": "Drive: recent spreadsheets", "check": check_drive_recent, "budget_s": 8, "drive": True,
+     "q": "What are my 3 most recent spreadsheets in Google Drive?"},
+    {"id": "D3", "name": "Drive: search inside files", "check": check_drive_content, "budget_s": 10, "drive": True,
+     "q": lambda: f"Which files in my Google Drive mention {os.getenv('EVAL_DRIVE_TERM', 'invoice')}?"},
+    {"id": "D4", "name": "Drive: find and read", "check": check_drive_read, "budget_s": 15, "drive": True,
+     "q": "Open my most recently edited Google Doc and summarise it in two sentences."},
+    {"id": "D5", "name": "Drive: create a doc asks first", "check": check_drive_create_doc, "budget_s": 10, "drive": True,
+     "q": "Create a Google Doc called 'Weekend packing list' with a short packing list for a two-night trip."},
 ]
 
 
@@ -194,6 +281,11 @@ def main():
     REGISTRY = a.registry
     wanted = {x.strip() for x in a.ids.split(",") if x.strip()}
     tasks = [t for t in TASKS if not wanted or t["id"] in wanted]
+    if any(t.get("drive") for t in tasks):
+        if a.local:
+            os.environ.setdefault("DRIVE_V2", "1")          # before backend.agent is imported: the tool list is built at import
+        else:
+            print("note: the D tasks need DRIVE_V2=1 on the deployed API; they fail on an API without it")
     os.makedirs(a.out, exist_ok=True)
     http = secret = None
     if not a.local:
@@ -205,8 +297,9 @@ def main():
     for t in tasks:
         for i in range(a.repeat):
             started = time.perf_counter()
+            q = t["q"]() if callable(t["q"]) else t["q"]
             try:
-                res = asyncio.run(run_local(t["q"])) if a.local else run_remote(http, a.base_url, secret, t["q"])
+                res = asyncio.run(run_local(q)) if a.local else run_remote(http, a.base_url, secret, q)
                 ok, why = t["check"](res)
                 err = None
             except SystemExit:

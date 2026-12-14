@@ -23,10 +23,12 @@ class ToolsMd(unittest.TestCase):
 
     def test_every_registered_tool_is_in_a_group(self):
         from backend.agent import ALL_TOOLS, tool_groups
-        grouped = {t.name for _, tools in tool_groups() for t in tools}
-        self.assertTrue({t.name for t in ALL_TOOLS} <= grouped)
-        names = [t.name for _, tools in tool_groups() for t in tools]
-        self.assertEqual(len(names), len(set(names)), "a tool is listed in two groups")
+        grouped = {id(t) for _, tools in tool_groups() for t in tools}
+        self.assertTrue({id(t) for t in ALL_TOOLS} <= grouped)
+        for condition, tools in tool_groups():
+            names = [t.name for t in tools]
+            self.assertEqual(len(names), len(set(names)), f"a name repeats inside {condition}")
+        self.assertEqual(len({t.name for t in ALL_TOOLS}), len(ALL_TOOLS), "two registered tools share a name")
 
     def test_no_tool_lets_the_model_supply_user_id(self):
         from backend.agent import tool_groups

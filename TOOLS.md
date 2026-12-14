@@ -89,4 +89,16 @@ How tools are wired, how identity is enforced, and the current inventory. The in
 | `drive_search` | Search the owner's Google Drive (read-only) by name or content. Returns file names, types, links and ids (up to 5). Use drive_read for text. | yes | yes | trigger, hint |
 | `drive_read` | Read a Drive file's text (first 6,000 characters): Google Docs, Sheets (as CSV) and PDFs. Use the id from drive_search. | yes | yes | hint |
 
-36 tools in all, plus `request_more_tools` (the selector's rescue tool, added only when per-turn selection is on).
+### Registered: Google configured and DRIVE_V2=1 (its drive_search and drive_read replace the ones above)
+
+| Tool | What it does (first line of its description) | user_id injected | Voice | Selector |
+|---|---|---|---|---|
+| `drive_list_folder` | List what is inside a Google Drive folder (by folder name or id): name, type, modified time and link, newest first (up to 25). | yes | yes | trigger, hint |
+| `drive_recent` | The owner's most recently used Google Drive files (default 10, at most 20), optionally one type: doc, sheet, slides, pdf, image. | yes | yes | hint |
+| `drive_search` | Search the owner's Google Drive by file name AND by the text inside files. Optional: a folder (name or id) and a type (doc, sheet, slides, pdf, image). | yes | yes | trigger, hint |
+| `drive_read` | Read a Drive file's text (first 6,000 characters): Google Docs, Sheets (as CSV), Slides and PDFs. Use the id from drive_search, drive_list_folder or drive_recent. | yes | yes | hint |
+| `drive_create_doc` | Create a Google Doc in the owner's JARVIS folder from markdown (headings, bold, lists, tables and links become Docs formatting). A write. | yes | no | trigger, hint |
+| `drive_create_sheet` | Create a Google Sheet in the owner's JARVIS folder from rows (the first row is the header). Formulas like =SUM(B2:B9) work. A write. | yes | no | trigger, hint |
+| `drive_append_sheet` | Add rows to the end of a Google Sheet that JARVIS created (only those; other sheets are read-only). A write. | yes | no | hint |
+
+43 tools in all, plus `request_more_tools` (the selector's rescue tool, added only when per-turn selection is on).

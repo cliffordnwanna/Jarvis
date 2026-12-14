@@ -30,7 +30,8 @@ type PortfolioStatus = {
   suggested_name?: string | null
 }
 type Conflict = { topic: string; memory: string; portfolio: string }
-type Service = { provider: string; label: string; can: string; status: DotKind; account_email: string | null; last_error: string | null }
+// `upgrade`: the service is connected but this server now asks for one more permission (Drive v2: creating files), so one reconnect adds it.
+type Service = { provider: string; label: string; can: string; status: DotKind; account_email: string | null; last_error: string | null; upgrade?: string | null }
 type Connections = { google: { configured: boolean }; services: Service[] }
 type Place = { city?: string; area?: string; country?: string }
 type Where = { place: Place; source: string; fixAgeMin: number | null; accuracyM: number | null }
@@ -371,6 +372,15 @@ export default function SettingsPage({ params }: { params: { path?: string[] } }
                 {s.status === 'needs_reconnect' ? 'Reconnect' : 'Connect'}
               </button>
             )} />
+          {s.status === 'connected' && s.upgrade && (
+            <Row label={s.upgrade} detail="Adds permission for files JARVIS creates only"
+              action={
+                <button className={primaryButton} disabled={busy} aria-label={`Reconnect ${s.label} to allow creating files`}
+                  onClick={() => run(`/connections/${s.provider}/connect`, { method: 'POST' }, (b) => { window.location.href = b.url }, loadConnections)}>
+                  Reconnect
+                </button>
+              } />
+          )}
         </Group>
         {s.status === 'connected' && (
           <div className="mt-6 px-1">

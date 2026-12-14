@@ -14,16 +14,19 @@ ALLOWED_VOICE_GAPS = {
     "calendar_create_event": "a calendar write needs a confirmation step a voice-only conversation cannot show",
     "calendar_update_event": "same: a write that needs confirmation",
     "gmail_compose_link": "a compose link has no use without a screen",
+    "drive_create_doc": "creating a file needs a preview the owner can read before saying yes",
+    "drive_create_sheet": "same: a file write with a written preview",
+    "drive_append_sheet": "same: a file write with a written preview",
 }
-READ_TOOLS = {"portfolio_read", "gmail_search", "gmail_read", "calendar_list", "drive_search", "drive_read"}
+READ_TOOLS = {"portfolio_read", "gmail_search", "gmail_read", "calendar_list", "drive_search", "drive_read", "drive_list_folder", "drive_recent"}
 
 BASE_ENV = {
     "OPENAI_API_KEY": "sk-dummy", "DEEPGRAM_API_KEY": "dummy", "TOMTOM_API_KEY": "dummy", "TAVILY_API_KEY": "dummy",
     "SUPABASE_URL": "https://dummy.supabase.invalid", "SUPABASE_ANON_KEY": "dummy", "SUPABASE_SERVICE_ROLE_KEY": "dummy",
     "DATABASE_URL": "postgresql://postgres:dummy@db.invalid:5432/postgres", "APP_ENV": "production",
 }
-CONNECTED = {"JARVIS_PORTFOLIO": "1", "GOOGLE_CLIENT_ID": "cid", "GOOGLE_CLIENT_SECRET": "csecret", "PORTFOLIO_TOKEN_KEY": "k" * 40}
-NOT_CONNECTED = {"JARVIS_PORTFOLIO": "", "GOOGLE_CLIENT_ID": "", "GOOGLE_CLIENT_SECRET": "", "PORTFOLIO_TOKEN_KEY": ""}
+CONNECTED = {"JARVIS_PORTFOLIO": "1", "GOOGLE_CLIENT_ID": "cid", "GOOGLE_CLIENT_SECRET": "csecret", "PORTFOLIO_TOKEN_KEY": "k" * 40, "DRIVE_V2": "1"}
+NOT_CONNECTED = {"JARVIS_PORTFOLIO": "", "GOOGLE_CLIENT_ID": "", "GOOGLE_CLIENT_SECRET": "", "PORTFOLIO_TOKEN_KEY": "", "DRIVE_V2": ""}
 
 PROBE = r'''
 import json, sys, dotenv

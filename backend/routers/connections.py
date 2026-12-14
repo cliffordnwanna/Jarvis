@@ -30,10 +30,17 @@ async def status(user_id: str = Depends(get_current_user)):
             pass                                  # a server without the key says so when connecting; do not mislabel the row
         return "connected"
 
+    def upgrade(p: str, row: dict) -> str | None:
+        # A connected service whose grant lacks a scope this server now asks for (Drive v2's drive.file): one reconnect adds it.
+        if state(row) == "connected" and google.missing_scopes(p, row):
+            return "Reconnect to allow creating files" if p == "google_drive" else "Reconnect to allow new features"
+        return None
+
     return {"google": {"configured": google.configured()},
-            "services": [{"provider": p, "label": s["label"], "can": s["can"], "status": state(rows.get(p) or {}),
+            "services": [{"provider": p, "label": s["label"], "can": google.can_text(p), "status": state(rows.get(p) or {}),
                           "account_email": (rows.get(p) or {}).get("account_email"), "connected_at": (rows.get(p) or {}).get("connected_at"),
-                          "last_error": (rows.get(p) or {}).get("last_error")} for p, s in google.SERVICES.items()]}
+                          "last_error": (rows.get(p) or {}).get("last_error"), "upgrade": upgrade(p, rows.get(p) or {})}
+                         for p, s in google.SERVICES.items()]}
 
 
 @router.post("/{provider}/connect")

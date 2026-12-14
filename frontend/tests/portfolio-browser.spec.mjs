@@ -75,6 +75,25 @@ test.describe('settings', () => {
     expect(pane).toBeGreaterThan(600)
   })
 
+  test('Drive v2: a connected Drive missing the create permission offers one Reconnect; without the flag there is no row', async ({ page }) => {
+    const calls = []
+    const drive = { ...svc('google_drive', 'Drive', 'connected', 'me@gmail.com'), upgrade: 'Reconnect to allow creating files' }
+    await open(page, { status: null, connections: google([drive]), onCall: (m, p) => calls.push(`${m} ${p}`), path: '/settings/connections/google_drive' })
+    await expect(page.getByText('Reconnect to allow creating files')).toBeVisible()
+    await expect(page.getByText('Adds permission for files JARVIS creates only')).toBeVisible()
+    const button = page.getByRole('button', { name: 'Reconnect Drive to allow creating files', exact: true })
+    await size(button, 'Reconnect Drive to allow creating files')
+    await size(page.getByRole('button', { name: 'Disconnect Drive', exact: true }), 'Disconnect Drive')
+    expect(calls.filter((c) => c.startsWith('POST') || c.startsWith('DELETE'))).toEqual([])
+    await button.click()
+    await expect.poll(() => calls).toContain('POST /connections/google_drive/connect')
+
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+    await open(page, { status: null, connections: google([{ ...drive, upgrade: null }]), path: '/settings/connections/google_drive' })
+    await expect(page.getByText('me@gmail.com')).toBeVisible()
+    await expect(page.getByText('Reconnect to allow creating files')).toHaveCount(0)
+  })
+
   test('connections: one row per service with a status dot and the account; each opens its own screen with one action', async ({ page }) => {
     const calls = []
     const services = [svc('google_gmail', 'Gmail', 'connected', 'me@gmail.com'), svc('google_calendar', 'Calendar'), { ...svc('google_drive', 'Drive', 'needs_reconnect'), last_error: 'revoked' }]

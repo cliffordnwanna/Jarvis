@@ -37,6 +37,11 @@ const LABELS: Record<string, [doing: string, noun: string]> = {
   calendar_update_event: ['Updating your calendar', 'Calendar'],
   drive_search: ['Searching your Drive', 'Drive'],
   drive_read: ['Reading from your Drive', 'Drive'],
+  drive_list_folder: ['Looking in your Drive folder', 'Drive'],
+  drive_recent: ['Checking your recent files', 'Drive'],
+  drive_create_doc: ['Preparing a Google Doc', 'Drive'],
+  drive_create_sheet: ['Preparing a Google Sheet', 'Drive'],
+  drive_append_sheet: ['Updating your sheet', 'Drive'],
   connected_account: ['Checking your connections', 'Connections'],
 }
 

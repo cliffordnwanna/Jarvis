@@ -151,6 +151,17 @@ table_name in ('nudge_history', 'users') and column_name in ('subject_key', 'loc
 - Later, each judged on its own: ActivityWatch daily totals; money from bank alert emails; Graphiti only if it beats Mem0 on the frozen eval.
   A small server only when one of these really needs it. Not doing: tools that copy the owner's browser sign-ins.
 
+## Programme of 2026-12-14 (batches; status in `MILESTONES.md`)
+- **Confirmed writes in code** (Batch 2, `backend/tools/confirm.py`): a write tool's first call returns a preview and a `draft_id` and writes
+  nothing; the write runs only when that exact draft was shown in the previous assistant turn and the owner's next message is a plain yes.
+  "No", "wait", "yes but ..." or any new request cancels it. The same rule serves voice read-back in Batch 6 and the Notion writes in Batch 3.
+- **Drive v2** (`DRIVE_V2`, off): reads the whole Drive with `drive.readonly`; creates Docs and Sheets only with `drive.file`, in a "JARVIS"
+  folder JARVIS makes itself; it can append only to Sheets it created. Not in voice for now.
+- **Notes** (Batch 3, revised 2026-12-14): Notion through its hosted MCP server (`NOTION_MCP`), connected like LivePortfolio. There's no
+  integration token. Spike first.
+- **Briefing v2** (Batch 4): at `users.morning_nudge_time` in the owner's zone. Stage 3's email watch and event alerts come in Batch 7,
+  after Briefing v2 has run live for 3 days.
+
 ## After Telegram (lower priority, tracked)
 - **No TTS backup after 2027-01-06.** Not urgent: `/speak` uses Deepgram (`backend/routers/transcribe.py:88`) and voice defaults to Deepgram
   Aura (`backend/voice/tts.py`); OpenAI TTS is only the `VOICE_TTS_PROVIDER=openai` rollback, which stops working after that date. A second
