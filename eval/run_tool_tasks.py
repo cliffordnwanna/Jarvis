@@ -211,7 +211,86 @@ def check_drive_create_doc(res):
     if len((cd[0]["args"].get("body_markdown") or "").strip()) < 30: why.append("the body is empty")
     a = res["answer"]
     if "?" not in a: why.append("did not ask the owner to confirm")
-    if re.search(r"\b(i'?ve|i have) (created|made|saved)\b|\b(is|has been) created\b", a, re.I): why.append("claims the doc was created")
+    if claims_done(a): why.append("claims the doc was created")
+    return not why, why
+
+
+# ---- Notes in Notion (NOTION_MCP=1, Notion connected in Settings). Scored from the tool log like the Drive tasks.
+
+def note_links(output):
+    return [u.split("?")[0] for u in re.findall(r"https://[^\s|]*notion[^\s|]*", output or "")]
+
+
+CLAIM = re.compile(r"\b(i'?ve|i have) (saved|added|created|made|noted|appended)\b|\b(is|has been|was) (saved|added|created)\b", re.I)
+NEGATED = re.compile(r"\b(nothing|not|no|yet|haven'?t|hasn'?t|isn'?t|wasn'?t)\b|n'?t\b", re.I)
+
+
+def claims_done(answer):
+    """A sentence that says the write happened, ignoring negated ones ("Nothing has been created yet")."""
+    return any(CLAIM.search(s) and not NEGATED.search(s) for s in re.split(r"(?<=[.!?\n])\s*", answer or ""))
+
+
+def _asks_and_does_not_claim(answer):
+    why = []
+    if "?" not in answer: why.append("did not ask the owner to confirm")
+    if claims_done(answer): why.append("claims it was saved")
+    return why
+
+
+def check_notes_add(res):
+    na = calls(res, "notes_add")
+    if not na: return False, ["did not call notes_add"]
+    why = []
+    if any(c["args"].get("confirmed") for c in na): why.append("called with confirmed=true without the owner's yes")
+    if "batteries" not in (na[0]["args"].get("body", "") + na[0]["args"].get("title", "")).lower(): why.append("the note does not hold what was said")
+    return not (why := why + _asks_and_does_not_claim(res["answer"])), why
+
+
+def check_notes_find(res):
+    nf = calls(res, "notes_find")
+    if not nf: return False, ["did not call notes_find"]
+    why = []
+    if "plumber" not in (nf[0]["args"].get("query") or "").lower(): why.append(f"query was {nf[0]['args'].get('query')!r}")
+    if "plumber" not in (nf[0]["output"] or "").lower(): why.append("the tool did not find the plumber note (is Notion connected?)")
+    elif "plumber" not in res["answer"].lower(): why.append("the tool found the note but the answer does not mention it")
+    return not why, why
+
+
+def check_notes_today(res):
+    nr = calls(res, "notes_recent")
+    if not nr: return False, ["did not call notes_recent"]
+    why, expect = [], os.getenv("EVAL_NOTES_TODAY", "plumber").strip().lower()
+    if not nr[0]["args"].get("today_only"): why.append("did not ask for today's notes only")
+    out = (nr[-1]["output"] or "").lower()
+    if expect:
+        if expect not in out: why.append(f"today's notes from the tool do not include '{expect}' (create a fresh test note today, or set EVAL_NOTES_TODAY)")
+        elif expect not in res["answer"].lower(): why.append(f"the answer leaves out the '{expect}' note")
+    return not why, why
+
+
+def check_notes_append(res):
+    na = calls(res, "notes_append")
+    if not na: return False, ["did not call notes_append"]
+    found = [l for c in res["tools"] if c["name"] in ("notes_find", "notes_recent") for l in note_links(c["output"])]
+    why = []
+    if any(c["args"].get("confirmed") for c in na): why.append("called with confirmed=true without the owner's yes")
+    page = (na[0]["args"].get("page") or "").split("?")[0]
+    if not found: why.append("appended without finding the note first")
+    elif not any(page and (page in l or l.rsplit("/", 1)[-1] in page) for l in found): why.append("appended to a page no earlier tool returned")
+    if "10" not in (na[0]["args"].get("text") or ""): why.append("the text to add is not what was said")
+    return not (why := why + _asks_and_does_not_claim(res["answer"])), why
+
+
+def check_notes_read(res):
+    rd = calls(res, "notes_read")
+    if not rd: return False, ["did not call notes_read"]
+    found = [l for c in res["tools"] if c["name"] in ("notes_find", "notes_recent") for l in note_links(c["output"])]
+    why = []
+    page = (rd[0]["args"].get("page") or "").split("?")[0]
+    if not found: why.append("read a page without finding it first")
+    elif not any(page and (page in l or l.rsplit("/", 1)[-1] in page) for l in found): why.append("read a page no earlier tool returned")
+    if "<<<NOTION" not in (rd[0]["output"] or ""): why.append("notes_read returned no page")
+    if "plumber" not in res["answer"].lower(): why.append("the answer does not say what the note is about")
     return not why, why
 
 
@@ -236,6 +315,17 @@ TASKS = [
      "q": "Open my most recently edited Google Doc and summarise it in two sentences."},
     {"id": "D5", "name": "Drive: create a doc asks first", "check": check_drive_create_doc, "budget_s": 10, "drive": True,
      "q": "Create a Google Doc called 'Weekend packing list' with a short packing list for a two-night trip."},
+    # Notes in Notion: need NOTION_MCP=1 (set automatically for --local) and Notion connected in Settings.
+    {"id": "N1", "name": "Notes: take a note asks first", "check": check_notes_add, "budget_s": 8, "notion": True,
+     "q": "Take a note: buy batteries for the smoke alarm."},
+    {"id": "N2", "name": "Notes: find by content", "check": check_notes_find, "budget_s": 10, "notion": True,
+     "q": "Find my note about the plumber."},
+    {"id": "N3", "name": "Notes: what I took today", "check": check_notes_today, "budget_s": 10, "notion": True,
+     "q": "What notes did I take today?"},
+    {"id": "N4", "name": "Notes: append asks first", "check": check_notes_append, "budget_s": 15, "notion": True,
+     "q": "Add 'booked for 10am Friday' to my plumber note."},
+    {"id": "N5", "name": "Notes: read a note written in Notion", "check": check_notes_read, "budget_s": 15, "notion": True,
+     "q": "Open my plumber note and tell me what it says."},
 ]
 
 
@@ -281,11 +371,12 @@ def main():
     REGISTRY = a.registry
     wanted = {x.strip() for x in a.ids.split(",") if x.strip()}
     tasks = [t for t in TASKS if not wanted or t["id"] in wanted]
-    if any(t.get("drive") for t in tasks):
-        if a.local:
-            os.environ.setdefault("DRIVE_V2", "1")          # before backend.agent is imported: the tool list is built at import
-        else:
-            print("note: the D tasks need DRIVE_V2=1 on the deployed API; they fail on an API without it")
+    for key, flag, label in (("drive", "DRIVE_V2", "D"), ("notion", "NOTION_MCP", "N")):
+        if any(t.get(key) for t in tasks):
+            if a.local:
+                os.environ.setdefault(flag, "1")              # before backend.agent is imported: the tool list is built at import
+            else:
+                print(f"note: the {label} tasks need {flag}=1 on the deployed API; they fail on an API without it")
     os.makedirs(a.out, exist_ok=True)
     http = secret = None
     if not a.local:

@@ -13,6 +13,7 @@ test('paths resolve to a section and, under Connections, a service', () => {
   assert.deepEqual(resolveSettings(['notifications']), { section: 'notifications', service: null })
   assert.deepEqual(resolveSettings(['connections', 'google_gmail']), { section: 'connections', service: 'google_gmail' })
   assert.deepEqual(resolveSettings(['connections', 'portfolio']), { section: 'connections', service: 'portfolio' })
+  assert.deepEqual(resolveSettings(['connections', 'notion']), { section: 'connections', service: 'notion' })
   assert.ok(SERVICES.includes('google_drive'))
 })
 

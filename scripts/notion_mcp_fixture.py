@@ -127,8 +127,51 @@ def tokens(tools: list[dict]) -> int:
                for t in tools)
 
 
+PROBE_DIR = pathlib.Path.home() / "Backups" / "jarvis" / "notion_probe"     # outside the repo: raw responses hold the owner's own notes
+
+
+async def probe(token: str) -> None:
+    """--probe: READ-ONLY calls to record the real response shapes the wrappers parse. Nothing is created or changed."""
+    import re
+    from mcp import ClientSession
+    from mcp.client.streamable_http import streamablehttp_client
+    out = []
+
+    async def call(session, name, args):
+        r = await session.call_tool(name, args)
+        rec = {"tool": name, "args": args, "isError": getattr(r, "isError", False),
+               "structured": getattr(r, "structuredContent", None),
+               "text": [getattr(b, "text", None) for b in (r.content or [])]}
+        out.append(rec)
+        return "\n".join(t for t in rec["text"] if t)
+
+    async with streamablehttp_client(MCP_URL, headers={"Authorization": f"Bearer {token}"}) as (read, write, _):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            await call(session, "notion-get-self", {})
+            found = await call(session, "notion-search", {"query": "JARVIS Notes", "page_size": 5})
+            urls = re.findall(r"https://[^\s\"'<>)]+", found)
+            db = urls[0] if urls else None
+            if db:
+                fetched = await call(session, "notion-fetch", {"id": db})
+                ds = re.search(r"collection://[0-9a-f-]+", fetched)
+                if ds:
+                    await call(session, "notion-query-data-sources", {"data": {"mode": "rows", "data_source_url": ds.group(0), "limit": 5}})
+            hits = await call(session, "notion-search", {"query": "plumber", "query_type": "internal", "page_size": 5})
+            page = re.findall(r"https://[^\s\"'<>)]+", hits)
+            if page:
+                await call(session, "notion-fetch", {"id": page[0]})
+    PROBE_DIR.mkdir(parents=True, exist_ok=True)
+    path = PROBE_DIR / f"probe-{time.strftime('%Y%m%d-%H%M%S')}.json"
+    path.write_text(json.dumps(out, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
+    print(f"probe: {len(out)} read-only calls recorded in {path}")
+
+
 async def main() -> int:
     token = await sign_in()
+    if "--probe" in sys.argv:
+        await probe(token)
+        return 0
     tools = await list_tools(token)
     del token
     FIXTURE.parent.mkdir(parents=True, exist_ok=True)

@@ -28,7 +28,8 @@ class RegistryTests(unittest.IsolatedAsyncioTestCase):
         from backend.tools.drive_tools import DRIVE_V2_TOOLS
         # portfolio_read only exists when JARVIS_PORTFOLIO=1, the Google tools only when GOOGLE_CLIENT_ID/SECRET are set, Drive v2 only with DRIVE_V2=1
         # (their hints/triggers are inert otherwise)
-        optional = {"portfolio_read"} | {t.name for t in GOOGLE_TOOLS} | {t.name for t in DRIVE_V2_TOOLS}
+        from backend.notion.notes import NOTES_TOOLS
+        optional = {"portfolio_read"} | {t.name for t in GOOGLE_TOOLS} | {t.name for t in DRIVE_V2_TOOLS} | {t.name for t in NOTES_TOOLS}
         self.assertTrue(set(registry.HINTS) <= NAMES | optional, set(registry.HINTS) - NAMES)
         self.assertTrue(set(registry.TRIGGERS) <= NAMES | optional, set(registry.TRIGGERS) - NAMES)
 

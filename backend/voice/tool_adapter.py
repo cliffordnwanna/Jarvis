@@ -64,9 +64,9 @@ def _build_voice_tool(tool, authenticated_user_id: str, observer=None) -> Callab
     entirely, since user_id is never a value the model should be choosing.
     The real, authenticated user_id is injected server-side on every call.
     """
-    has_user_id_field = bool(
-        tool.args_schema and "user_id" in tool.args_schema.model_fields
-    )
+    fields = getattr(tool.args_schema, "model_fields", {}) if tool.args_schema is not None else {}
+    has_user_id_field = "user_id" in fields
+    has_state_field = "state" in fields          # InjectedState (whole state): voice supplies only its channel
 
     # Confirmed via direct source inspection (livekit.agents.beta.toolsets
     # .tool_search's real _handle_search method) that a @function_tool(
@@ -77,6 +77,8 @@ def _build_voice_tool(tool, authenticated_user_id: str, observer=None) -> Callab
         kwargs = dict(raw_arguments)
         if has_user_id_field:
             kwargs["user_id"] = authenticated_user_id
+        if has_state_field:
+            kwargs["state"] = {"channel": "voice"}
 
         if _is_destructive_goal_action(tool.name, kwargs):
             return (
@@ -128,9 +130,9 @@ def _build_voice_tool(tool, authenticated_user_id: str, observer=None) -> Callab
     # Build the raw JSON schema the LLM is actually shown, with user_id
     # stripped -- the LLM is never given the option to supply it.
     if tool.args_schema:
-        full_schema = tool.args_schema.model_json_schema()
-        # Graph-injected state (user_id, the turn's messages) is never something the voice model should be offered.
-        hidden = {"user_id", "messages"}
+        full_schema = tool.args_schema.model_json_schema() if hasattr(tool.args_schema, "model_json_schema") else dict(tool.args_schema)
+        # Graph-injected state (user_id, the turn's messages, the whole state) is never something the voice model should be offered.
+        hidden = {"user_id", "messages", "state"}
         properties = {k: v for k, v in full_schema.get("properties", {}).items() if k not in hidden}
         required = [r for r in full_schema.get("required", []) if r not in hidden]
     else:
@@ -171,4 +173,6 @@ def voice_tool_names() -> list[str]:
 # the owner can read. portfolio_read and the Google READ tools (gmail_search, gmail_read, calendar_list, drive_search, drive_read and
 # Drive v2's drive_list_folder, drive_recent) are in voice. A test fails if this set changes.
 VOICE_EXCLUDED = {"calendar_create_event", "calendar_update_event", "gmail_compose_link",
-                  "drive_create_doc", "drive_create_sheet", "drive_append_sheet"}
+                  "drive_create_doc", "drive_create_sheet", "drive_append_sheet",
+                  # Notion writes join voice with the spoken read-back (Batch 6); the notes READ tools are in voice now.
+                  "notes_add", "notes_append", "notion-create-pages", "notion-update-page", "notion-create-comment"}

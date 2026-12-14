@@ -157,8 +157,15 @@ table_name in ('nudge_history', 'users') and column_name in ('subject_key', 'loc
   "No", "wait", "yes but ..." or any new request cancels it. The same rule serves voice read-back in Batch 6 and the Notion writes in Batch 3.
 - **Drive v2** (`DRIVE_V2`, off): reads the whole Drive with `drive.readonly`; creates Docs and Sheets only with `drive.file`, in a "JARVIS"
   folder JARVIS makes itself; it can append only to Sheets it created. Not in voice for now.
-- **Notes** (Batch 3, revised 2026-12-14): Notion through its hosted MCP server (`NOTION_MCP`), connected like LivePortfolio. There's no
-  integration token. Spike first.
+- **Notes** (Batch 3, revised 2026-12-14): Notion through its hosted MCP server (`NOTION_MCP`), connected like LivePortfolio from
+  Settings > Connections > Notion. There's no integration token.
+  - The model sees five wrapper tools: notes_add, notes_find, notes_recent, notes_read and notes_append. Together they cost 620 tokens;
+    Notion's own allowlisted tools would cost about 12k.
+  - Notes go to "JARVIS Notes" under the page "JARVIS", with Name, Tags, Created time, Person, and Source (app/telegram/voice, set from
+    the channel).
+  - notes_find searches the notes database, then the whole workspace. notes_read reads any page.
+  - The two writes are confirmed writes.
+  - The MCP tools the wrappers call are pinned by a snapshot test. `NOTION_RAW_TOOLS` shows Notion's tools directly instead (off).
 - **Briefing v2** (Batch 4): at `users.morning_nudge_time` in the owner's zone. Stage 3's email watch and event alerts come in Batch 7,
   after Briefing v2 has run live for 3 days.
 

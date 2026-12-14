@@ -32,9 +32,10 @@ class ToolsMd(unittest.TestCase):
 
     def test_no_tool_lets_the_model_supply_user_id(self):
         from backend.agent import tool_groups
+        shown_properties = _generator().shown_properties
         for _, tools in tool_groups():
             for t in tools:
-                shown = t.tool_call_schema.model_json_schema().get("properties", {})
+                shown = shown_properties(t)
                 self.assertNotIn("user_id", shown, t.name)
                 self.assertNotIn("messages", shown, t.name)
 

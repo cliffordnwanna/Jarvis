@@ -45,7 +45,7 @@ network blocks `*.vercel.app`). Branch `agent-v2`. No migration, secret or worke
 | 0 | UI pass A-E merged to `main` (fast-forward `da3ba1a`) | `JARVIS_GENUI` / `NEXT_PUBLIC_GENUI` (cards, off) | Done 2026-12-14: CI green, frontend and API production deployments Ready |
 | 1 | Consistency: agent output cap through `out_limit()`; TOOLS.md generated from the registry | none (no behaviour change) | Built on `agent-v2`, not merged |
 | 2 | Google Drive v2: folder/recent/content search/read incl. Slides; create Doc/Sheet in a "JARVIS" folder (`drive.file`) | `DRIVE_V2` | Built on `agent-v2`, not merged. Live check needs: DRIVE_V2 on, one Drive reconnect, the Sheets API enabled for appending |
-| 3 | Notes in Notion through its hosted MCP server, connected like LivePortfolio (revised 2026-12-14; no integration token) | `NOTION_MCP` | Spike first: needs the owner's browser sign-in |
+| 3 | Notes in Notion through its hosted MCP server, connected like LivePortfolio (revised 2026-12-14; no integration token) | `NOTION_MCP` (+ `NOTION_RAW_TOOLS` escape hatch, off) | Built on `agent-v2`, not merged. Spike: 65 tools, no `notion-ai-search` on this plan, 6 allowlisted tools about 12.0k tokens; the 5 wrapper tools measure 620 tokens. Live check needs NOTION_MCP on and Notion connected in Settings |
 | 4 | Briefing v2 at the owner's local time, gathered before writing, missed-briefing alarm | `BRIEFING_V2` | Not started |
 | 5 | Calendar, Goals and People pages | none (frontend) | Not started |
 | 6 | Voice writes with spoken read-back and an explicit yes | worker deploy needs OK | Not started |

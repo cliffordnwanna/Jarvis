@@ -466,7 +466,8 @@ async def text_turn_events(turn: TextTurn):
         announced: set = set()
         async with asyncio.timeout(120):
             async for chunk in graph.astream(
-                {"messages": messages, "system_prompt": turn.system_prompt, "user_id": user_id, "tool_names": turn.tool_names, "force_tool": force},
+                {"messages": messages, "system_prompt": turn.system_prompt, "user_id": user_id, "tool_names": turn.tool_names, "force_tool": force,
+                 "channel": getattr(turn, "source", None) or "text"},
                 config=turn.graph_config,
                 stream_mode="messages",
             ):

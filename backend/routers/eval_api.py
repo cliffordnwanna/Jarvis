@@ -28,9 +28,10 @@ WRITE_TOOLS = {
     "set_named_location", "create_reminder", "save_to_memory", "update_memory_file_tool",
     "append_to_memory_file_tool", "create_memory_file_tool", "calendar_create_event", "calendar_update_event",
     "drive_create_doc", "drive_create_sheet", "drive_append_sheet",
+    "notes_add", "notes_append", "notion-create-pages", "notion-update-page", "notion-create-comment",
 }
 # Confirmed-write tools (backend/tools/confirm.py): their stub answers a first call with the real preview shape, so the eval sees the agent ask.
-PREVIEW_FIRST = {"drive_create_doc", "drive_create_sheet", "drive_append_sheet"}
+PREVIEW_FIRST = {"drive_create_doc", "drive_create_sheet", "drive_append_sheet", "notes_add", "notes_append"}
 _graph = None
 _graph_production = None
 
@@ -96,7 +97,7 @@ def production_tools() -> list:
                         "scheduled_at_utc": moment.isoformat(), "person": "general", "dry_run": "nothing was written"}
             if t.name in PREVIEW_FIRST and not kwargs.get("confirmed"):
                 from backend.tools import confirm
-                shown = {k: v for k, v in kwargs.items() if k not in ("user_id", "messages", "confirmed", "draft_id")}
+                shown = {k: v for k, v in kwargs.items() if k not in ("user_id", "messages", "state", "confirmed", "draft_id")}
                 return confirm.preview(confirm.draft_id(t.name, shown), {**shown, "dry_run": "nothing was written"}, "Shall I go ahead?")
             return DRY_RUN_REPLY
         return StructuredTool(name=t.name, description=t.description, args_schema=t.args_schema, coroutine=_dry)

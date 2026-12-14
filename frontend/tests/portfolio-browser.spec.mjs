@@ -94,6 +94,38 @@ test.describe('settings', () => {
     await expect(page.getByText('Reconnect to allow creating files')).toHaveCount(0)
   })
 
+  test('Notion: a row only when the server offers it; its screen connects, shows the workspace and disconnects', async ({ page }) => {
+    const calls = []
+    const base = google([svc('google_gmail', 'Gmail', 'connected', 'me@gmail.com')])
+    await open(page, { status: null, connections: base, path: '/settings/connections' })
+    await expect(page.getByText('Gmail', { exact: true })).toBeVisible()
+    await expect(page.getByRole('link', { name: /\bNotion\b/ })).toHaveCount(0)
+
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+    const notion = (status, workspace = null) => ({ ...base, notion: { provider: 'notion', label: 'Notion', status, workspace } })
+    await open(page, { status: null, connections: notion('not_connected'), onCall: (m, p) => calls.push(`${m} ${p}`), path: '/settings/connections' })
+    await page.getByTestId('settings-scroll').getByRole('link', { name: /\bNotion\b/ }).click()
+    await expect(page).toHaveURL(/\/settings\/connections\/notion$/)
+    const connect = page.getByRole('button', { name: 'Connect Notion', exact: true })
+    await size(connect, 'Connect Notion')
+    await expect(page.getByText(/JARVIS asks before it saves or changes a note/)).toBeVisible()
+    expect(calls.filter((c) => c.startsWith('POST') || c.startsWith('DELETE'))).toEqual([])
+    await connect.click()
+    await expect.poll(() => calls).toContain('POST /connections/notion/connect')
+
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+    const later = []
+    await open(page, { status: null, connections: notion('connected', 'Personal space'), onCall: (m, p) => later.push(`${m} ${p}`), path: '/settings/connections/notion' })
+    await expect(page.getByText('Personal space')).toBeVisible()
+    await size(page.getByRole('button', { name: 'Disconnect Notion', exact: true }), 'Disconnect Notion')
+    await page.getByRole('button', { name: 'Disconnect Notion', exact: true }).click()
+    await expect.poll(() => later).toContain('DELETE /connections/notion')
+
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+    await open(page, { status: null, connections: notion('needs_reconnect'), path: '/settings/connections/notion' })
+    await size(page.getByRole('button', { name: 'Reconnect Notion', exact: true }), 'Reconnect Notion')
+  })
+
   test('connections: one row per service with a status dot and the account; each opens its own screen with one action', async ({ page }) => {
     const calls = []
     const services = [svc('google_gmail', 'Gmail', 'connected', 'me@gmail.com'), svc('google_calendar', 'Calendar'), { ...svc('google_drive', 'Drive', 'needs_reconnect'), last_error: 'revoked' }]

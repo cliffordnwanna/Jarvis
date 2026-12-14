@@ -143,7 +143,7 @@ async def _revoke_token(token: str, http: httpx.AsyncClient | None = None) -> No
 async def finish(state: str, code: str, http: httpx.AsyncClient | None = None, db=None) -> tuple[str, str]:
     """The browser came back with ?code&state. Returns (user_id, provider). The state is single use: cleared whatever happens next."""
     row = await asyncio.to_thread(store.find_pending, state, db) if state else None
-    if not row:
+    if not row or row.get("provider") not in SERVICES:          # a state issued for another provider (Notion) is not Google's to finish
         raise ConnectionProblem("unknown or already used authorisation")
     user_id, provider = row["user_id"], row["provider"]
     await asyncio.to_thread(store.save, user_id, provider, db, pending_state=None, pending_verifier_enc=None, pending_expires_at=None)

@@ -9,7 +9,7 @@ export const SECTIONS = [
 ] as const
 
 export type SectionId = (typeof SECTIONS)[number]['id']
-export const SERVICES = ['google_gmail', 'google_calendar', 'google_drive', 'portfolio'] as const
+export const SERVICES = ['google_gmail', 'google_calendar', 'google_drive', 'portfolio', 'notion'] as const
 export type ServiceId = (typeof SERVICES)[number]
 export interface SettingsPlace { section: SectionId | null; service: ServiceId | null }
 

@@ -45,7 +45,8 @@ class EvalEndpointTests(unittest.IsolatedAsyncioTestCase):
         from backend.agent import ALL_TOOLS
         names = {t.name for t in ALL_TOOLS}
         # the calendar writes exist only when Google credentials are set, the Drive writes only with DRIVE_V2=1 too
-        conditional = {"calendar_create_event", "calendar_update_event", "drive_create_doc", "drive_create_sheet", "drive_append_sheet"}
+        conditional = {"calendar_create_event", "calendar_update_event", "drive_create_doc", "drive_create_sheet", "drive_append_sheet",
+                       "notes_add", "notes_append", "notion-create-pages", "notion-update-page", "notion-create-comment"}     # NOTION_MCP only
         self.assertTrue(eval_api.WRITE_TOOLS - conditional <= names, "WRITE_TOOLS names drifted from the real tool names")
         from backend.tools.drive_tools import DRIVE_WRITE_TOOLS
         self.assertTrue({t.name for t in DRIVE_WRITE_TOOLS} <= eval_api.WRITE_TOOLS, "a Drive write tool is missing from WRITE_TOOLS")

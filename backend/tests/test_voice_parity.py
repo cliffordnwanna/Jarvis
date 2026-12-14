@@ -17,16 +17,24 @@ ALLOWED_VOICE_GAPS = {
     "drive_create_doc": "creating a file needs a preview the owner can read before saying yes",
     "drive_create_sheet": "same: a file write with a written preview",
     "drive_append_sheet": "same: a file write with a written preview",
+    "notes_add": "a Notion write: joins voice with the spoken read-back (Batch 6)",
+    "notes_append": "same: a Notion write, Batch 6",
+    "notion-create-pages": "NOTION_RAW_TOOLS writes: same rule as the notes writes",
+    "notion-update-page": "same",
+    "notion-create-comment": "same",
 }
-READ_TOOLS = {"portfolio_read", "gmail_search", "gmail_read", "calendar_list", "drive_search", "drive_read", "drive_list_folder", "drive_recent"}
+READ_TOOLS = {"portfolio_read", "gmail_search", "gmail_read", "calendar_list", "drive_search", "drive_read", "drive_list_folder", "drive_recent",
+              "notes_recent", "notes_find", "notes_read"}
 
 BASE_ENV = {
     "OPENAI_API_KEY": "sk-dummy", "DEEPGRAM_API_KEY": "dummy", "TOMTOM_API_KEY": "dummy", "TAVILY_API_KEY": "dummy",
     "SUPABASE_URL": "https://dummy.supabase.invalid", "SUPABASE_ANON_KEY": "dummy", "SUPABASE_SERVICE_ROLE_KEY": "dummy",
     "DATABASE_URL": "postgresql://postgres:dummy@db.invalid:5432/postgres", "APP_ENV": "production",
 }
-CONNECTED = {"JARVIS_PORTFOLIO": "1", "GOOGLE_CLIENT_ID": "cid", "GOOGLE_CLIENT_SECRET": "csecret", "PORTFOLIO_TOKEN_KEY": "k" * 40, "DRIVE_V2": "1"}
-NOT_CONNECTED = {"JARVIS_PORTFOLIO": "", "GOOGLE_CLIENT_ID": "", "GOOGLE_CLIENT_SECRET": "", "PORTFOLIO_TOKEN_KEY": "", "DRIVE_V2": ""}
+CONNECTED = {"JARVIS_PORTFOLIO": "1", "GOOGLE_CLIENT_ID": "cid", "GOOGLE_CLIENT_SECRET": "csecret", "PORTFOLIO_TOKEN_KEY": "k" * 40, "DRIVE_V2": "1",
+             "NOTION_MCP": "1"}
+NOT_CONNECTED = {"JARVIS_PORTFOLIO": "", "GOOGLE_CLIENT_ID": "", "GOOGLE_CLIENT_SECRET": "", "PORTFOLIO_TOKEN_KEY": "", "DRIVE_V2": "",
+                 "NOTION_MCP": ""}
 
 PROBE = r'''
 import json, sys, dotenv
@@ -66,7 +74,8 @@ class VoiceParityTests(unittest.TestCase):
 
     def test_voice_has_every_chat_tool_except_the_written_list(self):
         chat, voice = set(self.connected["chat"]), set(self.connected["voice"])
-        self.assertEqual(chat - voice, set(ALLOWED_VOICE_GAPS), "voice is missing chat tools beyond the allowed list")
+        # The raw Notion writes are only registered with NOTION_RAW_TOOLS=1 (off here), so compare against the gaps that exist in chat.
+        self.assertEqual(chat - voice, {g for g in ALLOWED_VOICE_GAPS if g in chat}, "voice is missing chat tools beyond the allowed list")
         self.assertEqual(voice - chat, set(), "voice has tools chat does not")
 
     def test_the_exclusion_list_is_exactly_the_allowed_gaps(self):

@@ -55,11 +55,22 @@ How tools are wired, how identity is enforced, and the current inventory. The in
 """
 
 
-def _injected(tool) -> bool:
+def shown_properties(tool) -> dict:
+    """The argument names the model is shown (pydantic schema, or a plain JSON schema for the Notion raw tools)."""
+    schema = getattr(tool, "tool_call_schema", None)
+    if hasattr(schema, "model_json_schema"):
+        return schema.model_json_schema().get("properties", {})
+    return (schema or {}).get("properties", {}) if isinstance(schema, dict) else {}
+
+
+def _injected(tool) -> str:
     schema = getattr(tool, "args_schema", None)
     fields = getattr(schema, "model_fields", {}) if schema is not None else {}
-    shown = tool.tool_call_schema.model_json_schema().get("properties", {}) if hasattr(tool, "tool_call_schema") else {}
-    return "user_id" in fields and "user_id" not in shown
+    if "user_id" in fields and "user_id" not in shown_properties(tool):
+        return "yes"
+    if isinstance(schema, dict):
+        return "from config"          # Notion raw tools: the user id comes from the server-set graph config
+    return "no"
 
 
 def _first_line(tool) -> str:
@@ -85,7 +96,7 @@ def render() -> str:
                 sel.append("trigger")
             if t.name in registry.HINTS:
                 sel.append("hint")
-            lines.append(f"| `{t.name}` | {_first_line(t)} | {'yes' if _injected(t) else 'no'} | "
+            lines.append(f"| `{t.name}` | {_first_line(t)} | {_injected(t)} | "
                          f"{'no' if t.name in VOICE_EXCLUDED else 'yes'} | {', '.join(sel) or '-'} |")
             total += 1
         lines.append("")

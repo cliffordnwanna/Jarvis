@@ -78,6 +78,17 @@ if _google.configured():
         ALL_TOOLS.extend(GOOGLE_TOOLS)
 
 
+# Notion through its hosted MCP server (NOTION_MCP=1): five small notes tools; or, with NOTION_RAW_TOOLS=1, Notion's allowlisted tools as is.
+from backend import notion as _notion  # noqa: E402
+if _notion.enabled():
+    if _notion.raw_enabled():
+        from backend.notion.raw import raw_tools
+        ALL_TOOLS.extend(raw_tools())
+    else:
+        from backend.notion.notes import NOTES_TOOLS
+        ALL_TOOLS.extend(NOTES_TOOLS)
+
+
 def tool_groups() -> list[tuple[str, list]]:
     """Every tool JARVIS can register, grouped by the condition that registers it, whatever this process's env says.
     TOOLS.md is generated from this (scripts/gen_tools_md.py) and a test fails if it goes stale. Keep it in step with the
@@ -85,11 +96,15 @@ def tool_groups() -> list[tuple[str, list]]:
     from backend.tools.portfolio_tools import portfolio_read
     from backend.tools.google_tools import GOOGLE_TOOLS
     from backend.tools.drive_tools import DRIVE_V2_TOOLS
+    from backend.notion.notes import NOTES_TOOLS
+    from backend.notion.raw import raw_tools
     return [
         ("Always", list(BASE_TOOLS)),
         ("JARVIS_PORTFOLIO=1", [portfolio_read]),
         ("Google credentials configured (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)", list(GOOGLE_TOOLS)),
         ("Google configured and DRIVE_V2=1 (its drive_search and drive_read replace the ones above)", list(DRIVE_V2_TOOLS)),
+        ("NOTION_MCP=1 (Notion notes, wrapper tools over Notion's MCP server)", list(NOTES_TOOLS)),
+        ("NOTION_MCP=1 and NOTION_RAW_TOOLS=1 (Notion's own allowlisted MCP tools, INSTEAD of the notes tools)", raw_tools()),
     ]
 
 
@@ -188,6 +203,10 @@ class JarvisState(AgentState):
     # every "user_id" tool arg before this was 100% LLM-supplied, trusted
     # only by a system-prompt instruction with no code-level guarantee.
     user_id: str
+
+    # Where this turn came from: "text" (the app), "telegram" or "voice". Set by the server, never the model; tools that record their
+    # origin (notes_add's Source) read it through InjectedState.
+    channel: str
 
     # Names of the tools to SHOW the model on this turn (set per request by the caller). Empty or absent = show every tool, i.e. the old behaviour.
     # Every tool stays registered in the graph either way; this only changes which schemas are sent. See backend/tools/registry.py.

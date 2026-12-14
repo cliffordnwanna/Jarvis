@@ -32,7 +32,10 @@ type PortfolioStatus = {
 type Conflict = { topic: string; memory: string; portfolio: string }
 // `upgrade`: the service is connected but this server now asks for one more permission (Drive v2: creating files), so one reconnect adds it.
 type Service = { provider: string; label: string; can: string; status: DotKind; account_email: string | null; last_error: string | null; upgrade?: string | null }
-type Connections = { google: { configured: boolean }; services: Service[] }
+// `notion` is present only when the server has NOTION_MCP=1.
+type NotionStatus = { provider: 'notion'; label: string; status: DotKind; workspace: string | null; last_error?: string | null }
+type Connections = { google: { configured: boolean }; services: Service[]; notion?: NotionStatus }
+const notionDetail = (n: NotionStatus) => (n.status === 'connected' ? (n.workspace || 'Connected') : n.status === 'needs_reconnect' ? 'Reconnect needed' : 'Not connected')
 type Place = { city?: string; area?: string; country?: string }
 type Where = { place: Place; source: string; fixAgeMin: number | null; accuracyM: number | null }
 type Load<T> = { state: 'loading' } | { state: 'hidden' } | { state: 'failed' } | { state: 'ok'; data: T }
@@ -296,14 +299,41 @@ export default function SettingsPage({ params }: { params: { path?: string[] } }
       {connections.state === 'ok' && connections.data.services.map((s) => (
         <LinkRow key={s.provider} href={`/settings/connections/${s.provider}`} label={s.label} dot={s.status} detail={serviceDetail(s)} />
       ))}
+      {connections.state === 'ok' && connections.data.notion && (
+        <LinkRow href="/settings/connections/notion" label="Notion" dot={connections.data.notion.status} detail={notionDetail(connections.data.notion)} />
+      )}
       {portfolio.state === 'loading' && <SkeletonRows />}
       {portfolio.state === 'failed' && <Failed what="LivePortfolio" retry={loadPortfolio} />}
       {status && <LinkRow href="/settings/connections/portfolio" label="LivePortfolio" dot={portfolioDot(status)} detail={portfolioDetail(status)} />}
     </Group>
   )
 
-  const googleService = service && service !== 'portfolio' && connections.state === 'ok' ? connections.data.services.find(s => s.provider === service) : null
+  const googleService = service && service !== 'portfolio' && service !== 'notion' && connections.state === 'ok' ? connections.data.services.find(s => s.provider === service) : null
   const serviceScreen = (() => {
+    if (service === 'notion') {
+      if (connections.state === 'loading') return <Group><SkeletonRows count={2} /></Group>
+      if (connections.state === 'failed') return <Group><Failed what="Notion" retry={loadConnections} /></Group>
+      const n = connections.state === 'ok' ? connections.data.notion : undefined
+      if (!n) return <p className="text-sm text-jarvis-muted">Notion isn&apos;t available.</p>
+      const verb = n.status === 'needs_reconnect' ? 'Reconnect' : 'Connect'
+      return (
+        <>
+          <Group note="Notes go to the JARVIS Notes database under your JARVIS page. JARVIS asks before it saves or changes a note. Personal workspaces only.">
+            <Row label="Notion" dot={n.status} detail={notionDetail(n)}
+              action={n.status !== 'connected' && (
+                <button className={primaryButton} disabled={busy} aria-label={`${verb} Notion`}
+                  onClick={() => run('/connections/notion/connect', { method: 'POST' }, (b) => { window.location.href = b.url }, loadConnections)}>{verb}</button>
+              )} />
+          </Group>
+          {n.status === 'connected' && (
+            <div className="mt-6 px-1">
+              <button className={dangerText} disabled={busy} aria-label="Disconnect Notion"
+                onClick={() => run('/connections/notion', { method: 'DELETE' }, undefined, loadConnections)}>Disconnect Notion</button>
+            </div>
+          )}
+        </>
+      )
+    }
     if (service === 'portfolio') {
       if (portfolio.state === 'loading') return <Group><SkeletonRows count={2} /></Group>
       if (portfolio.state === 'failed') return <Group><Failed what="LivePortfolio" retry={loadPortfolio} /></Group>
@@ -430,7 +460,7 @@ export default function SettingsPage({ params }: { params: { path?: string[] } }
   )
 
   const body: Record<SectionId, ReactNode> = { profile, connections: service ? serviceScreen : connectionsList, notifications, voice, about }
-  const paneTitle = service ? (service === 'portfolio' ? 'LivePortfolio' : googleService?.label || 'Connection') : sectionLabel(paneSection)
+  const paneTitle = service ? (service === 'portfolio' ? 'LivePortfolio' : service === 'notion' ? 'Notion' : googleService?.label || 'Connection') : sectionLabel(paneSection)
 
   return (
     <div className="fixed inset-0 flex flex-col bg-jarvis-bg text-jarvis-text">

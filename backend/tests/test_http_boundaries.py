@@ -26,7 +26,7 @@ class HttpBoundaryTests(unittest.IsolatedAsyncioTestCase):
                 # protected by a single-use, 10-minute `state` (tested in test_portfolio.py); it is a 404 unless JARVIS_PORTFOLIO=1.
                 # /telegram/webhook is called by Telegram, which sends no JWT: it accepts only the secret-token header and always answers 200
                 # (tested in test_telegram_routes.py); it is inert unless TELEGRAM_ENABLED=1.
-                if not isinstance(route, APIRoute) or route.path in ("/health", "/portfolio/callback", "/connections/google/callback", "/telegram/webhook") or route.path.startswith(("/debug/", "/test/")):
+                if not isinstance(route, APIRoute) or route.path in ("/health", "/portfolio/callback", "/connections/google/callback", "/connections/notion/callback", "/telegram/webhook") or route.path.startswith(("/debug/", "/test/")):
                     continue
                 path = route.path
                 for param in route.param_convertors:

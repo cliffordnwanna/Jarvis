@@ -43,6 +43,11 @@ const LABELS: Record<string, [doing: string, noun: string]> = {
   drive_create_sheet: ['Preparing a Google Sheet', 'Drive'],
   drive_append_sheet: ['Updating your sheet', 'Drive'],
   connected_account: ['Checking your connections', 'Connections'],
+  notes_add: ['Preparing a note', 'Notes'],
+  notes_append: ['Updating a note', 'Notes'],
+  notes_recent: ['Checking your notes', 'Notes'],
+  notes_find: ['Searching your notes', 'Notes'],
+  notes_read: ['Reading a note', 'Notes'],
 }
 
 export function toolLabel(name: string): { doing: string; noun: string } {

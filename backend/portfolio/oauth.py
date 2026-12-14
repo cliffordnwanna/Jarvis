@@ -7,16 +7,14 @@ secret), sends the owner through one consent page, and keeps only the refresh to
 UNVERIFIED until the first real consent: the exact scope the server expects and whether the issuer returns a refresh token for this client.
 """
 import asyncio
-import base64
-import hashlib
 import os
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlencode, urlparse
 
 import httpx
 
+from backend import mcp_oauth
 from backend.portfolio import api_base, crypto, mcp_url, store
 from backend.portfolio.mcp_client import PortfolioError
 
@@ -36,46 +34,21 @@ def scope() -> str:
     return os.getenv("PORTFOLIO_OAUTH_SCOPE", "openid offline_access")
 
 
-async def _get_json(http: httpx.AsyncClient, url: str) -> dict | None:
-    try:
-        r = await http.get(url, timeout=10)
-        return r.json() if r.status_code == 200 else None
-    except Exception:
-        return None
-
-
 async def discover(http: httpx.AsyncClient) -> dict:
-    origin = urlparse(mcp_url())
-    resource = await _get_json(http, f"{origin.scheme}://{origin.netloc}/.well-known/oauth-protected-resource")
-    issuers = (resource or {}).get("authorization_servers") or []
-    if not issuers:
-        raise PortfolioError("LivePortfolio did not publish an authorization server")
-    issuer = issuers[0].rstrip("/")
-    meta = await _get_json(http, f"{issuer}/.well-known/oauth-authorization-server") or await _get_json(http, f"{issuer}/.well-known/openid-configuration")
-    if not meta or not meta.get("authorization_endpoint") or not meta.get("token_endpoint"):
-        raise PortfolioError("could not read the authorization server's metadata")
-    return meta
+    return await mcp_oauth.discover(http, mcp_url(), "LivePortfolio", PortfolioError)
 
 
 async def _ensure_client(user_id: str, meta: dict, http: httpx.AsyncClient, db) -> dict:
     row = await asyncio.to_thread(store.get_oauth, user_id, db)
     if row.get("client_id"):
         return row
-    if not meta.get("registration_endpoint"):
-        raise PortfolioError("the authorization server does not allow dynamic client registration")
-    r = await http.post(meta["registration_endpoint"], timeout=15, json={
-        "client_name": "JARVIS", "redirect_uris": [redirect_uri()], "grant_types": ["authorization_code", "refresh_token"],
-        "response_types": ["code"], "token_endpoint_auth_method": "none"})
-    if r.status_code >= 300 or not r.json().get("client_id"):
-        raise PortfolioError(f"client registration was refused ({r.status_code})")
-    data = r.json()
+    data = await mcp_oauth.register(http, meta, redirect_uri(), PortfolioError)
     await asyncio.to_thread(store.save_oauth, user_id, db, client_id=data["client_id"],
                             client_secret_enc=crypto.encrypt(data["client_secret"]) if data.get("client_secret") else None)
     return await asyncio.to_thread(store.get_oauth, user_id, db)
 
 
-def _challenge(verifier: str) -> str:
-    return base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest()).rstrip(b"=").decode("ascii")
+_challenge = mcp_oauth.challenge
 
 
 async def start(user_id: str, http: httpx.AsyncClient | None = None, db=None) -> str:
@@ -88,9 +61,7 @@ async def start(user_id: str, http: httpx.AsyncClient | None = None, db=None) ->
     state = secrets.token_urlsafe(32)
     await asyncio.to_thread(store.save_oauth, user_id, db, pending_state=state, pending_verifier_enc=crypto.encrypt(verifier),
                             pending_expires_at=(datetime.now(timezone.utc) + timedelta(minutes=PENDING_MINUTES)).isoformat())
-    return meta["authorization_endpoint"] + "?" + urlencode({
-        "response_type": "code", "client_id": row["client_id"], "redirect_uri": redirect_uri(), "scope": scope(),
-        "code_challenge": _challenge(verifier), "code_challenge_method": "S256", "state": state})
+    return mcp_oauth.authorize_url(meta, row["client_id"], redirect_uri(), scope(), verifier, state)
 
 
 def _client(http):
