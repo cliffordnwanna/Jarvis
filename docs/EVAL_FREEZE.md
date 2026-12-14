@@ -104,6 +104,9 @@ described there, and said it had no definition, although retrieval held it. It w
 - It passed in the run without the registry and at wip90.
 - The prompt and schemas are identical to production, so this is model variance between `portfolio_read` and memory, and production is exposed to it too. Not introduced by agent-v2.
 
+**Owner decision (2026-12-14):** merge approved with Q17 accepted as a known flaky question that production shares (identical prompt, tools
+and tool selection; 2 failures in 4 runs). Q17 is fixed next as its own eval-gated change.
+
 Not covered by this run: D1-D4 (the local `.env` has no PORTFOLIO_TOKEN_KEY) and N2-N5 (need Notion connected after the merge).
 
 Same day, same code:
