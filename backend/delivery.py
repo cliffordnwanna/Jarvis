@@ -1,15 +1,17 @@
 """The delivery job (docs/PROACTIVE_PLAN.md, Stage 1): POST /internal/jobs/deliver sends due notification_deliveries.
 
 Called by migration 011's pg_net trigger (on insert) and its 1-minute pg_cron sweep, which only fires when something is due. Per row:
-  1. claim:   UPDATE ... SET status='sending', attempts=n+1, send_after=now WHERE id=$id AND status='pending' AND attempts=n
-              (two runs never send one row; send_after then records when it was claimed)
+  1. claim:   UPDATE ... SET status='sending', attempts=n+1, claimed_at=now WHERE id=$id AND status='pending' AND attempts=n
+              (two runs never send one row; send_after keeps the due time, claimed_at says when this attempt started)
   2. rules:   the same quiet hours, daily cap and bypass kinds as notify(): a non-bypass row that comes due inside quiet hours goes back
               to pending until 06:30 local; one over the day's cap (counted on rows already sent that local day) is suppressed
   3. send:    to the owner's linked address; text about other people or money goes out as a one-line pointer into the app, never the detail
               (bot messages are not end-to-end encrypted)
   4. result:  sent (sent_at) / pending again after a backoff (1 min, then 5) / failed after MAX_ATTEMPTS; only the error CODE is stored
-A row left in 'sending' for STUCK_AFTER (the process died mid-send) is marked failed 'unknown_outcome', never re-sent: the message may
-already have arrived. Off unless NOTIFY_DB_KEYS=1 and TELEGRAM_ENABLED=1 (notify.delivery_enabled) and a channel is configured.
+Stuck = status 'sending' and claimed_at older than STUCK_AFTER (the process died mid-send); never judged by send_after, which is only the
+due time. One run reclaims it, with a conditional update on the old claimed_at, and marks it failed 'unknown_outcome', never re-sent:
+the message may already have arrived. Off unless NOTIFY_DB_KEYS=1 (migration 010). With the channel off (TELEGRAM_ENABLED != 1 or no
+token) due pending rows are marked suppressed 'channel_off', so migration 011's sweep stops calling the job.
 """
 from __future__ import annotations
 
@@ -67,13 +69,25 @@ def _finish(db, row_id: str, attempts: int, change: dict) -> None:
 
 
 def _fail_stuck(db, now: datetime) -> int:
-    rows = db.table("notification_deliveries").select("id, attempts, send_after").eq("status", "sending").execute().data or []
+    """UPDATE ... SET status='failed', last_error_code='unknown_outcome' WHERE id=$id AND status='sending' AND claimed_at=$old:
+    of two runs that both see the stuck row, only one update matches."""
+    cutoff = (now - STUCK_AFTER).isoformat()
+    rows = db.table("notification_deliveries").select("id, claimed_at").eq("status", "sending").lt("claimed_at", cutoff).execute().data or []
     count = 0
     for r in rows:
-        # a claim stamps send_after with the claim time, so this is "claimed more than STUCK_AFTER ago": the process died mid-send
-        if _parse(r["send_after"]) <= now - STUCK_AFTER:
-            _finish(db, r["id"], r.get("attempts") or 0, {"status": "failed", "last_error_code": "unknown_outcome"})
-            count += 1
+        done = db.table("notification_deliveries").update({"status": "failed", "last_error_code": "unknown_outcome"}) \
+            .eq("id", r["id"]).eq("status", "sending").eq("claimed_at", r["claimed_at"]).execute().data
+        count += 1 if done else 0
+    return count
+
+
+def _suppress_channel_off(db, now: datetime) -> int:
+    due = db.table("notification_deliveries").select("id").eq("status", "pending").lte("send_after", now.isoformat()).execute().data or []
+    count = 0
+    for r in due:
+        done = db.table("notification_deliveries").update({"status": "suppressed", "last_error_code": "channel_off"}) \
+            .eq("id", r["id"]).eq("status", "pending").execute().data
+        count += 1 if done else 0
     return count
 
 
@@ -84,10 +98,14 @@ async def deliver_due(db=None, channel=None, now: datetime | None = None) -> dic
     if channel is None:
         from backend.channels import get_channel
         channel = get_channel()
-    if not notify.delivery_enabled() or channel is None:
+    if not notify.db_keys_enabled():                      # migration 010's table may not exist: touch nothing
         return {"skipped": "off"}
     now = now or datetime.now(timezone.utc)
     out = {"sent": 0, "retry": 0, "failed": 0, "held": 0, "suppressed": 0, "claimed_elsewhere": 0, "stuck": 0, "errors": 0}
+    if not notify.delivery_enabled() or channel is None:   # channel off: settle what is due so the sweep goes quiet
+        out["suppressed"] = _suppress_channel_off(db, now)
+        logger.info("[delivery] channel off: %s due rows suppressed", out["suppressed"])
+        return out
     out["stuck"] = _fail_stuck(db, now)
     due = db.table("notification_deliveries").select("*").eq("status", "pending").lte("send_after", now.isoformat()) \
         .order("send_after").limit(BATCH).execute().data or []
@@ -105,7 +123,7 @@ async def _deliver_one(db, channel, row: dict, now: datetime, out: dict) -> None
     n = int(row.get("attempts") or 0)
     if n >= MAX_ATTEMPTS:
         return
-    claimed = db.table("notification_deliveries").update({"status": "sending", "attempts": n + 1, "send_after": now.isoformat()}) \
+    claimed = db.table("notification_deliveries").update({"status": "sending", "attempts": n + 1, "claimed_at": now.isoformat()}) \
         .eq("id", row["id"]).eq("status", "pending").eq("attempts", n).execute().data
     if not claimed:
         out["claimed_elsewhere"] += 1
@@ -117,7 +135,7 @@ async def _deliver_one(db, channel, row: dict, now: datetime, out: dict) -> None
     plan = notify.plan_delivery(kind, now, tz_name, lambda day: _sent_today(db, user_id, day.isoformat()))
     if plan.reason == "quiet_hours":                       # came due inside quiet hours: back to pending, attempt not spent
         _finish(db, row["id"], attempts, {"status": "pending", "attempts": n, "send_after": plan.send_after.isoformat(),
-                                          "local_date": plan.local_date.isoformat()})
+                                          "local_date": plan.local_date.isoformat(), "claimed_at": None})
         out["held"] += 1
         return
     if plan.status == "suppressed":
@@ -145,7 +163,7 @@ async def _deliver_one(db, channel, row: dict, now: datetime, out: dict) -> None
         out["failed"] += 1
     else:
         _finish(db, row["id"], attempts, {"status": "pending", "last_error_code": (result.error_code or "error")[:40],
-                                          "send_after": (now + BACKOFF[attempts - 1]).isoformat()})
+                                          "send_after": (now + BACKOFF[attempts - 1]).isoformat(), "claimed_at": None})
         out["retry"] += 1
 
 

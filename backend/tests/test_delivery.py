@@ -28,7 +28,7 @@ def world(*deliveries, nudges=None, linked=True):
 
 def row(**over):
     base = {"id": "d1", "user_id": A, "nudge_id": "n1", "channel": "telegram", "kind": "goal", "bypass": False, "status": "pending",
-            "attempts": 0, "last_error_code": None, "send_after": (NOON - timedelta(minutes=1)).isoformat(), "local_date": "2026-12-14", "sent_at": None}
+            "attempts": 0, "last_error_code": None, "send_after": (NOON - timedelta(minutes=1)).isoformat(), "local_date": "2026-12-14", "sent_at": None, "claimed_at": None}
     return {**base, **over}
 
 
@@ -139,12 +139,84 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
             for word in ("Ada", "250,000", "bank", "landlord"):
                 self.assertNotIn(word, text, kind)
 
-    async def test_stuck_sending_rows_are_failed_not_resent(self):
-        stuck = row(status="sending", attempts=1, send_after=(NOON - timedelta(minutes=30)).isoformat())
-        db, ch = world(stuck), fake.FakeChannel()
+    async def test_the_claim_stamps_claimed_at_and_keeps_send_after(self):
+        due = (NOON - timedelta(minutes=1)).isoformat()
+        db, ch = world(row(send_after=due)), fake.FakeChannel(fail_with="429")
+        seen = []
+        real_table = db.table
+
+        def table(name):
+            q = real_table(name)
+            if name == "notification_deliveries":
+                original = q.update
+                q.update = lambda payload: seen.append(dict(payload)) or original(payload)
+            return q
+        db.table = table
+        await run(db, ch)
+        claim = next(p for p in seen if p.get("status") == "sending")
+        self.assertEqual(claim["claimed_at"], NOON.isoformat())
+        self.assertNotIn("send_after", claim)                                  # the due time is never overwritten by a claim
+        d = db.rows["notification_deliveries"][0]
+        self.assertIsNone(d["claimed_at"])                                     # back to pending for a retry: no claim held
+
+    async def test_a_held_row_claimed_late_is_not_stuck(self):
+        # held by quiet hours until 06:30 Lagos (05:30 UTC), the job only gets to it at 05:45 UTC: due 15 minutes ago, claimed just now
+        late = datetime(2026, 12, 14, 5, 45, tzinfo=timezone.utc)
+        db, ch = world(row(send_after=datetime(2026, 12, 14, 5, 30, tzinfo=timezone.utc).isoformat())), fake.FakeChannel()
+        out = await run(db, ch, now=late)
+        self.assertEqual((len(ch.sent), out["stuck"]), (1, 0))
+        # and a row another run claimed 2 minutes ago, due long before, is in flight, not stuck: untouched
+        busy = row(status="sending", attempts=1, send_after=(NOON - timedelta(hours=5)).isoformat(), claimed_at=(NOON - timedelta(minutes=2)).isoformat())
+        db, ch = world(busy), fake.FakeChannel()
         out = await run(db, ch)
         d = db.rows["notification_deliveries"][0]
-        self.assertEqual((ch.sent, d["status"], d["last_error_code"], out["stuck"]), ([], "failed", "unknown_outcome", 1))
+        self.assertEqual((ch.sent, d["status"], out["stuck"]), ([], "sending", 0))
+
+    async def test_a_stuck_row_is_reclaimed_exactly_once_and_never_resent(self):
+        stuck = row(status="sending", attempts=1, claimed_at=(NOON - timedelta(minutes=30)).isoformat())
+        db, ch = world(stuck), fake.FakeChannel()
+        first = await run(db, ch)
+        second = await run(db, ch, now=NOON + timedelta(minutes=1))
+        d = db.rows["notification_deliveries"][0]
+        self.assertEqual((ch.sent, d["status"], d["last_error_code"]), ([], "failed", "unknown_outcome"))
+        self.assertEqual((first["stuck"], second["stuck"]), (1, 0))
+
+    async def test_two_runs_cannot_both_reclaim_a_stuck_row(self):
+        old = (NOON - timedelta(minutes=30)).isoformat()
+        db, ch = world(row(status="sending", attempts=1, claimed_at=old)), fake.FakeChannel()
+        real_table = db.table
+        seen = []
+
+        def table(name):
+            q = real_table(name)
+            if name == "notification_deliveries":
+                original = q.update
+                def update(payload):
+                    if payload.get("last_error_code") == "unknown_outcome":        # the other run reclaims between our read and our update
+                        db.rows["notification_deliveries"][0].update({"status": "failed", "last_error_code": "unknown_outcome",
+                                                                      "claimed_at": NOON.isoformat()})
+                    seen.append(q)
+                    return original(payload)
+                q.update = update
+            return q
+        db.table = table
+        out = await run(db, ch)
+        self.assertEqual(out["stuck"], 0)                                      # our conditional update on the old claimed_at found nothing
+        self.assertEqual(db.rows["notification_deliveries"][0]["claimed_at"], NOON.isoformat())
+
+    async def test_channel_off_suppresses_due_rows_so_the_sweep_goes_quiet(self):
+        later = row(id="d2", send_after=(NOON + timedelta(hours=1)).isoformat())
+        for env, channel in (({"NOTIFY_DB_KEYS": "1", "TELEGRAM_ENABLED": "0"}, fake.FakeChannel()),
+                             (ON, None)):                                      # flag off, or on without a token (get_channel() is None)
+            db = world(row(), later)
+            with patch.dict(os.environ, env), patch("backend.channels.get_channel", return_value=None):
+                out = await delivery.deliver_due(db=db, channel=channel, now=NOON)
+            d1, d2 = db.rows["notification_deliveries"]
+            self.assertEqual((d1["status"], d1["last_error_code"]), ("suppressed", "channel_off"), env)
+            self.assertEqual(d2["status"], "pending", env)                    # not due yet: left alone
+            self.assertEqual(out["suppressed"], 1)
+            if channel is not None:
+                self.assertEqual(channel.sent, [])
 
     async def test_a_storage_error_on_one_row_does_not_stop_the_others(self):
         db, ch = world(row(id="d1", nudge_id="missing"), row(id="d2")), fake.FakeChannel()
