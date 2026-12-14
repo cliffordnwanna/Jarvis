@@ -117,6 +117,9 @@ class Query:
             from postgrest.exceptions import APIError
             if self.payload.get("id") and any(row.get("id") == self.payload["id"] for row in rows):
                 raise APIError({"code": "23505", "message": "synthetic duplicate key"})
+            key = getattr(self.db, "unique", {}).get(self.table)          # e.g. {"telegram_inbox": "update_id"}: a primary key other than id
+            if key and any(row.get(key) == self.payload.get(key) for row in rows):
+                raise APIError({"code": "23505", "message": "synthetic duplicate key"})
             row = {"id": str(__import__("uuid").uuid4()), "created_at": datetime.now(timezone.utc).isoformat(), **self.payload}
             rows.append(copy.deepcopy(row))
             selected = [row]

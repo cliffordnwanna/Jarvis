@@ -6,8 +6,10 @@
   POST   /telegram/webhook   Telegram only. Public by necessity (Telegram sends no user JWT): accepted only with the
                              X-Telegram-Bot-Api-Secret-Token header matching TELEGRAM_WEBHOOK_SECRET (>= 24 chars, constant-time compare).
                              Every text message goes to linking: the code (bare or "/start <code>") links, a bare "/start" gets one
-                             hint per chat per hour; everything else, and every error, is ignored. No message text is logged. Always 200, so
-                             Telegram never retries into a loop. Stage 2 replaces the in-request handling with the durable inbox.
+                             hint per chat per hour. With TELEGRAM_INBOUND=1 (Stage 2, migration 012) a message from the LINKED chat is
+                             stored in telegram_inbox and answered by the job, never in this request. Everything else is dropped with a
+                             logged reason code. No message text or chat id is logged. Always 200 (so Telegram never retries into a loop),
+                             except 503 when the inbox insert itself fails, so that message is retried rather than lost.
 """
 from __future__ import annotations
 
@@ -16,6 +18,8 @@ import logging
 import os
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi.responses import JSONResponse
+from postgrest.exceptions import APIError
 
 from backend.auth import get_current_user
 from backend.channels import env_value, get_channel, linking
@@ -79,23 +83,60 @@ def _secret_ok(supplied: str | None) -> bool:
     return hmac.compare_digest((supplied or "").encode(), expected.encode())
 
 
+def _drop(reason: str) -> dict:
+    """Every update the webhook does not act on is logged with a reason code (never the text or the chat id)."""
+    (logger.warning if reason == "bad_secret" else logger.info)("[telegram] webhook drop reason=%s", reason)
+    return OK
+
+
 @router.post("/webhook")
 async def webhook(request: Request, x_telegram_bot_api_secret_token: str | None = Header(default=None)):
     try:
         channel = get_channel()
-        if channel is None or not _secret_ok(x_telegram_bot_api_secret_token):
-            return OK
+        if channel is None:
+            return _drop("channel_off")
+        if not _secret_ok(x_telegram_bot_api_secret_token):
+            return _drop("bad_secret")
         try:
             payload = await request.json()
         except Exception:
-            return OK
+            return _drop("bad_json")
         if not isinstance(payload, dict):
-            return OK
+            return _drop("bad_json")
         # Every text message goes to linking, which decides: a code (bare or after /start) links, a bare /start gets one hint,
-        # anything else is ignored. Settings tells people to send the code, so a bare code must reach it. Stage 2 handles conversation.
+        # a message from the linked chat comes back as "message", anything else is ignored.
         result = await linking.handle_inbound(channel, payload, db=get_supabase())
-        if result.outcome == "linked":
-            logger.info("[telegram] chat linked")
     except Exception as exc:
         logger.error("[telegram] webhook update ignored (%s)", type(exc).__name__)
+        return OK
+    if result.outcome == "linked":
+        logger.info("[telegram] chat linked")
+        return OK
+    if result.outcome == "start_hint":
+        logger.info("[telegram] start hint sent")
+        return OK
+    if result.outcome != "message":
+        return _drop(result.reason or "ignored")
+    return _store_inbound(result)
+
+
+def _store_inbound(result) -> dict | JSONResponse:
+    """Stage 2 (TELEGRAM_INBOUND=1, needs migration 012): the linked chat's message goes into telegram_inbox and nothing else happens in this
+    request; the job behind migration 012's trigger answers it. Telegram's retries of one update hit the update_id key. A storage failure is
+    the one case that answers 503, so Telegram retries instead of the message being lost."""
+    from backend.telegram_inbox import TABLE, inbound_enabled
+    if not inbound_enabled():
+        return _drop("inbound_off")
+    try:
+        get_supabase().table(TABLE).insert({"update_id": result.inbound.update_id, "user_id": result.user_id,
+                                            "text": result.inbound.text, "status": "pending"}).execute()
+    except APIError as exc:
+        if exc.code == "23505":
+            return _drop("duplicate")
+        logger.error("[telegram] inbox store failed (%s)", exc.code or type(exc).__name__)
+        return JSONResponse({"ok": False}, status_code=503)
+    except Exception as exc:
+        logger.error("[telegram] inbox store failed (%s)", type(exc).__name__)
+        return JSONResponse({"ok": False}, status_code=503)
+    logger.info("[telegram] inbox stored")
     return OK

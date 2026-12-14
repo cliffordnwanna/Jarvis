@@ -151,6 +151,76 @@ class TelegramRouteTests(unittest.IsolatedAsyncioTestCase):
         for leak in ("secret words", code, "9999", "4242"):
             self.assertNotIn(leak, joined)
 
+    async def _linked(self):
+        code = (await self.client.post("/telegram/link")).json()["code"]
+        await self.hook(update(4242, code))
+        self.channel.sent.clear()
+
+    async def test_inbound_on_stores_a_linked_chats_message_and_does_nothing_else(self):
+        self.db.unique = {"telegram_inbox": "update_id"}
+        with patch.dict(os.environ, {**ON, "TELEGRAM_INBOUND": "1"}):
+            await self._linked()
+            r = await self.hook(update(4242, "what's on my calendar today?", update_id=77))
+            self.assertEqual((r.status_code, r.json()), (200, {"ok": True}))
+        [row] = self.db.rows["telegram_inbox"]
+        self.assertEqual({k: row[k] for k in ("update_id", "user_id", "text", "status")},
+                         {"update_id": 77, "user_id": A, "text": "what's on my calendar today?", "status": "pending"})
+        self.assertNotIn("4242", str(row))                                    # no chat id in the inbox
+        self.assertEqual(self.channel.sent, [])                               # the reply comes from the job, never this request
+
+    async def test_telegram_retries_of_one_update_store_one_row(self):
+        self.db.unique = {"telegram_inbox": "update_id"}
+        with patch.dict(os.environ, {**ON, "TELEGRAM_INBOUND": "1"}):
+            await self._linked()
+            for _ in range(3):
+                self.assertEqual((await self.hook(update(4242, "hello", update_id=78))).status_code, 200)
+        self.assertEqual(len(self.db.rows["telegram_inbox"]), 1)
+
+    async def test_nothing_is_stored_while_inbound_is_off_or_for_an_unlinked_chat(self):
+        self.db.unique = {"telegram_inbox": "update_id"}
+        with patch.dict(os.environ, ON):                                     # TELEGRAM_INBOUND unset = off
+            await self._linked()
+            await self.hook(update(4242, "hello", update_id=79))
+        with patch.dict(os.environ, {**ON, "TELEGRAM_INBOUND": "1"}):
+            await self.hook(update(9999, "hello from a stranger", update_id=80))
+        self.assertEqual(self.db.rows.get("telegram_inbox", []), [])
+
+    async def test_a_storage_failure_asks_telegram_to_retry(self):
+        with patch.dict(os.environ, {**ON, "TELEGRAM_INBOUND": "1"}):
+            await self._linked()
+            original = self.db.table
+
+            def failing(name):
+                if name == "telegram_inbox":
+                    raise RuntimeError("synthetic storage failure")
+                return original(name)
+            with patch.object(self.db, "table", failing):
+                r = await self.hook(update(4242, "hello", update_id=81))
+        self.assertEqual(r.status_code, 503)                                  # Telegram retries; the update_id key makes a retry safe
+
+    async def test_every_drop_logs_a_reason_code_and_no_text(self):
+        self.db.unique = {"telegram_inbox": "update_id"}
+        with patch.dict(os.environ, {**ON, "TELEGRAM_INBOUND": "1"}), self.assertLogs("backend.routers.telegram", level="INFO") as logs:
+            await self._linked()
+            await self.hook(update(4242, "private words", update_id=90), secret="wrong")
+            await self.client.post("/telegram/webhook", content=b"nope", headers={"X-Telegram-Bot-Api-Secret-Token": SECRET, "content-type": "application/json"})
+            await self.hook({"update_id": 91, "edited_message": {"chat": {"id": 4242, "type": "private"}, "text": "private words"}})
+            await self.hook(update(9999, "private words", update_id=92))
+            await self.hook(update(4242, "private words", update_id=93))
+            await self.hook(update(4242, "private words", update_id=93))
+        joined = "\n".join(logs.output)
+        for reason in ("bad_secret", "bad_json", "not_text", "unlinked", "duplicate"):
+            self.assertIn(f"reason={reason}", joined)
+        self.assertIn("[telegram] inbox stored", joined)
+        for leak in ("private words", "4242", "9999"):
+            self.assertNotIn(leak, joined)
+
+    async def test_inbound_off_drop_is_logged(self):
+        with patch.dict(os.environ, ON), self.assertLogs("backend.routers.telegram", level="INFO") as logs:
+            await self._linked()
+            await self.hook(update(4242, "hello", update_id=94))
+        self.assertIn("reason=inbound_off", "\n".join(logs.output))
+
     async def test_garbage_and_errors_still_answer_200(self):
         with patch.dict(os.environ, ON):
             r = await self.client.post("/telegram/webhook", content=b"not json", headers={"X-Telegram-Bot-Api-Secret-Token": SECRET, "content-type": "application/json"})

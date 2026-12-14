@@ -4,6 +4,7 @@
   receive(payload)          -> Inbound | None   parse one raw inbound update; None for anything that is not a plain private text message
   link_user(user_id, address)                   remember which address belongs to the owner and confirm on that address
   start_hint_text                               the one reply to a bare "/start" (no code), or None for none
+  show_typing(address)                          best effort "typing…" indicator; never raises
 """
 from __future__ import annotations
 
@@ -35,6 +36,10 @@ class Channel(ABC):
 
     @abstractmethod
     def receive(self, payload: dict) -> Inbound | None: ...
+
+    async def show_typing(self, address: str) -> None:
+        """Best effort "typing…" while a reply is being worked out. Never raises; a channel without it does nothing."""
+        return None
 
     async def link_user(self, user_id: str, address: str, *, db, now: datetime | None = None) -> None:
         from backend.channels import linking

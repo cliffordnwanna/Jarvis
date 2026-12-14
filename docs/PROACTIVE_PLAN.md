@@ -108,6 +108,13 @@ table_name in ('nudge_history', 'users') and column_name in ('subject_key', 'loc
 - **History:** each exchange is saved to the owner's conversation, so the app shows it. Replies follow the Stage 1 privacy rule.
 - **Verify:** duplicate `update_id` ignored; unknown chat ignored; the frozen eval still applies because the agent is the same; a real
   round trip under 10 s.
+- **Built (2026-12-14, not pushed, migration 012 not applied, `TELEGRAM_INBOUND` off by default):** the app's `/agent` turn moved into
+  `main.prepare_text_turn` + `main.text_turn_events`, which `/agent` and `backend/telegram_inbox.py` both use (no prompt change). Webhook
+  stores the linked chat's text messages (503 only when that insert fails, so Telegram retries); every drop logs a reason code. The job
+  claims once (`attempts` capped at 1), shows "typing…", saves to "Telegram · <day>" (one conversation per local day), replies as plain text,
+  and sends a one-line pointer + app link when a people/email tool ran, money words appear, a people-store name appears, or a nano check says
+  so (fail closed). Stuck rows are failed `unknown_outcome` and the owner is asked to resend. Not included yet: voice notes, the
+  Deep-research router, a conversation deep link in the app (the pointer opens the app home).
 
 ## Stage 3: JARVIS decides what is worth saying
 - **Morning briefing v2:** today's calendar, important unread email (sender in the people store, or interview/offer/payment), reminders due

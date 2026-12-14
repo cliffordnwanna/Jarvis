@@ -74,6 +74,8 @@ class InboundResult:
     outcome: str                    # ignored | linked | message | start_hint
     user_id: str | None = None
     inbound: Inbound | None = None
+    reason: str | None = None       # why it was ignored (a code for the logs, never the text): not_text | unlinked | hint_limited |
+                                    # rate_limited | wrong_code
 
 
 def _hash(code: str) -> str:
@@ -160,7 +162,7 @@ async def handle_inbound(channel, payload: dict, *, db, now: datetime | None = N
     now, limits = _now(now), limits or LIMITS
     inbound = channel.receive(payload)
     if inbound is None:
-        return InboundResult("ignored")
+        return InboundResult("ignored", reason="not_text")
     owner = linked_user(inbound.address, db=db, table=channel.link_table)
     if owner:
         return InboundResult("message", owner, inbound)
@@ -171,14 +173,14 @@ async def handle_inbound(channel, payload: dict, *, db, now: datetime | None = N
         if hint and limits.allow([(f"hint:chat:{inbound.address}", 1), ("hint:all", START_HINT_OVERALL)], now, window=START_HINT_WINDOW):
             await channel.send(inbound.address, hint)
             return InboundResult("start_hint")
-        return InboundResult("ignored")
+        return InboundResult("ignored", reason="hint_limited")
     found = _CODE.match(text)
     if not found:
-        return InboundResult("ignored")
+        return InboundResult("ignored", reason="unlinked")
     if not limits.allow([(f"redeem:chat:{inbound.address}", REDEEM_PER_CHAT), ("redeem:all", REDEEM_OVERALL)], now):
-        return InboundResult("ignored")
+        return InboundResult("ignored", reason="rate_limited")
     owner = _redeem(found.group(1), db=db, table=channel.link_table, now=now)
     if not owner:
-        return InboundResult("ignored")
+        return InboundResult("ignored", reason="wrong_code")
     await channel.link_user(owner, inbound.address, db=db, now=now)
     return InboundResult("linked", owner, inbound)

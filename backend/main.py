@@ -345,31 +345,71 @@ async def agent_endpoint(request: Request, body: AgentInput, background_tasks: B
     thread_id = str(body.thread_id or uuid4())
     with timing.span("ensure_conversation"):
         is_first_message = await get_or_create_conversation(thread_id, user_id)
-    with timing.span("graph_config"):
-        graph_config = await owned_graph_config(app.state.graph, thread_id, user_id)
 
     # The checkpointer owns conversation history for this thread — only the
     # newest user message needs to go to the graph; LangGraph replays the
-    # rest from Postgres via thread_id. prepare_messages()'s summarization
-    # logic operated on a full client-sent array, which no longer applies
-    # here; it's left in place but unused by this endpoint.
+    # rest from Postgres via thread_id.
     user_turn = raw_messages[-1] if raw_messages else None
-    messages = [user_turn] if user_turn else []
-
     if is_first_message and user_turn and user_turn.get("content"):
         background_tasks.add_task(_update_title_async, thread_id, user_id, user_turn["content"])
-
     user_turn_content = user_turn.get("content", "") if user_turn else ""
+
+    turn = await prepare_text_turn(user_id, thread_id, user_turn_content, is_first_message, request_started)
+
+    async def stream():
+        first_content_logged = False
+        async for kind, value in text_turn_events(turn):
+            if kind == "text":
+                if not first_content_logged:
+                    first_content_logged = True       # time from request start to the first text the user can read
+                    logger.info("[timing] agent first_text_ms=%d before_model_ms=%d",
+                                int((time.perf_counter() - request_started) * 1000), turn.timings.get("before_model_total", 0))
+                yield f"data: {json.dumps({'content': value})}\n\n"
+            elif kind == "web":
+                # Tells the app whether to offer "Verify with sources": the web was used, or the gate saw an outside-world factual question.
+                if value or outside_fact:
+                    yield f"data: {json.dumps({'web': True})}\n\n"
+            elif kind == "error":
+                yield f"data: {json.dumps({'error': value})}\n\n"
+                return
+            elif kind == "memory":
+                yield f"data: {json.dumps({'memory_status': value['status'], 'detail': value['detail']})}\n\n"
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(stream(), media_type="text/event-stream")
+
+
+TURN_INTERRUPTED = "The response was interrupted. It has not been confirmed saved."
+TURN_NOT_SAVED = "Conversation history could not be saved. The response may not be available after reloading."
+
+
+class TextTurn:
+    """Everything one text turn needs before the model runs. Built by prepare_text_turn; consumed by text_turn_events. The app's /agent
+    endpoint and the Telegram inbox job (backend/telegram_inbox.py) both go through these two functions, so the agent, tools, memory policy
+    and honesty rules are the same on every text channel."""
+
+    def __init__(self, **fields):
+        self.__dict__.update(fields)
+        self.content = ""              # the text that was released to the user, in full
+        self.tools_used: list[str] = []
+
+
+async def prepare_text_turn(user_id: str, thread_id: str, user_turn_content: str, is_first_message: bool,
+                            started: float | None = None, source: str = "text", extra_meta: dict | None = None) -> TextTurn:
+    from backend.utils import timing
+    started = started if started is not None else time.perf_counter()
+    with timing.span("graph_config"):
+        graph_config = await owned_graph_config(app.state.graph, thread_id, user_id)
     from backend.tools import registry
     # Tool selection runs alongside the context build (no added wait). [] = offer every tool (flag off, or any selection problem).
-    (system_prompt, context_result), tool_names = await asyncio.gather(
+    (system_prompt, _context_result), tool_names = await asyncio.gather(
         build_turn_system_prompt(user_id, thread_id, user_turn_content),
         registry.select_tool_names(user_turn_content) if registry.enabled() else _no_tool_filter(),
     )
     system_prompt = _session_capabilities(system_prompt, tool_names)
-    timing.mark("before_model_total", int((time.perf_counter() - request_started) * 1000))
-    request_timings = timing.snapshot()
-    timing.log_line("agent", request_timings)       # numbers only; read with `vercel logs`
+    timing.mark("before_model_total", int((time.perf_counter() - started) * 1000))
+    timings = timing.snapshot()
+    timing.log_line("agent", timings)       # numbers only; read with `vercel logs`
 
     # A user who says the last answer about location/weather/time is wrong (or says "check") gets get_world_state forced for this turn.
     forced_tool = faithfulness.dispute_tool(user_turn_content)
@@ -383,116 +423,119 @@ async def agent_endpoint(request: Request, body: AgentInput, background_tasks: B
         forced_tool = faithfulness.dispute_tool(user_turn_content, previous_reply)
     if forced_tool:
         logger.info("[faithfulness] dispute forced=%s", forced_tool)
+    return TextTurn(user_id=user_id, thread_id=thread_id, user_turn_content=user_turn_content, graph_config=graph_config,
+                    system_prompt=system_prompt, tool_names=tool_names, forced_tool=forced_tool, previous_reply=previous_reply,
+                    timings=timings, source=source, extra_meta=extra_meta)
 
-    async def stream():
-        graph = app.state.graph
-        assistant_content = ""
-        first_content_logged = False
-        # Memory write policy (backend/memory/write_policy.py): extraction reads the USER's words only. A short reply ("yes", "the Lekki one")
-        # also gets the assistant's PREVIOUS message as context; looked up now, alongside the model, before this turn is saved.
-        prev_assistant_task = None
-        if user_turn_content and len(user_turn_content.strip()) <= SHORT_REPLY_CHARS:
-            prev_assistant_task = asyncio.create_task(asyncio.to_thread(_previous_assistant_message, thread_id, user_id))
-        run = {"web": False, "tools": False, "gate": None}
 
-        async def one_pass(force: str):
-            """One run of the graph. Yields the text that may be sent. Text is held (first sentence only) while no tool has been called, so a
-            reply that claims "I checked ..." without a tool call never reaches the screen (backend/faithfulness.py)."""
-            gate = run["gate"] = faithfulness.ClaimGate()
-            run["tools"] = False
-            async with asyncio.timeout(120):
-                async for chunk in graph.astream(
-                    {"messages": messages, "system_prompt": system_prompt, "user_id": user_id, "tool_names": tool_names, "force_tool": force},
-                    config=graph_config,
-                    stream_mode="messages",
-                ):
-                    msg, metadata = chunk
-                    if metadata.get("langgraph_node") == "tools":
-                        run["tools"] = True
-                        if getattr(msg, "name", None) == "web_search":
-                            run["web"] = True
-                        continue  # never yield raw tool results
-                    if getattr(msg, "tool_call_chunks", None) or getattr(msg, "tool_calls", None):
-                        run["tools"] = True
-                    content = msg.content if hasattr(msg, "content") else str(msg)
-                    # Preserve standalone whitespace in token-level streaming.
-                    if not isinstance(content, str) or not content:
-                        continue
-                    stripped = content.strip()
-                    if stripped.startswith('{"error"') or stripped.startswith('[{'):
-                        continue
-                    out = gate.feed(content, run["tools"])
-                    if out:
-                        yield out
-            tail = gate.finish(run["tools"])
-            if tail:
-                yield tail
+async def text_turn_events(turn: TextTurn):
+    """Runs one turn and yields events: ("text", str) as it may be shown, ("web", bool) once after the model, ("error", message) and then
+    stops, ("memory", outcome) after the turn is saved. turn.content collects the released text; turn.tools_used the tools called."""
+    graph = app.state.graph
+    user_id, thread_id, user_turn_content = turn.user_id, turn.thread_id, turn.user_turn_content
+    messages = [{"role": "user", "content": user_turn_content}] if user_turn_content else []
+    # Memory write policy (backend/memory/write_policy.py): extraction reads the USER's words only. A short reply ("yes", "the Lekki one")
+    # also gets the assistant's PREVIOUS message as context; looked up now, alongside the model, before this turn is saved.
+    prev_assistant_task = None
+    if user_turn_content and len(user_turn_content.strip()) <= SHORT_REPLY_CHARS:
+        prev_assistant_task = asyncio.create_task(asyncio.to_thread(_previous_assistant_message, thread_id, user_id))
+    run = {"web": False, "tools": False, "gate": None}
 
-        def _sse_text(text):
-            nonlocal assistant_content, first_content_logged
-            assistant_content += text
-            if not first_content_logged:
-                first_content_logged = True       # time from request start to the first text the user can read
-                logger.info("[timing] agent first_text_ms=%d before_model_ms=%d",
-                            int((time.perf_counter() - request_started) * 1000), request_timings.get("before_model_total", 0))
-            return f"data: {json.dumps({'content': text})}\n\n"
+    async def one_pass(force: str):
+        """One run of the graph. Yields the text that may be sent. Text is held (first sentence only) while no tool has been called, so a
+        reply that claims "I checked ..." without a tool call never reaches the screen (backend/faithfulness.py)."""
+        gate = run["gate"] = faithfulness.ClaimGate()
+        run["tools"] = False
+        async with asyncio.timeout(120):
+            async for chunk in graph.astream(
+                {"messages": messages, "system_prompt": turn.system_prompt, "user_id": user_id, "tool_names": turn.tool_names, "force_tool": force},
+                config=turn.graph_config,
+                stream_mode="messages",
+            ):
+                msg, metadata = chunk
+                if metadata.get("langgraph_node") == "tools":
+                    run["tools"] = True
+                    name = getattr(msg, "name", None)
+                    if name:
+                        turn.tools_used.append(name)
+                    if name == "web_search":
+                        run["web"] = True
+                    continue  # never yield raw tool results
+                if getattr(msg, "tool_call_chunks", None) or getattr(msg, "tool_calls", None):
+                    run["tools"] = True
+                content = msg.content if hasattr(msg, "content") else str(msg)
+                # Preserve standalone whitespace in token-level streaming.
+                if not isinstance(content, str) or not content:
+                    continue
+                stripped = content.strip()
+                if stripped.startswith('{"error"') or stripped.startswith('[{'):
+                    continue
+                out = gate.feed(content, run["tools"])
+                if out:
+                    yield out
+        tail = gate.finish(run["tools"])
+        if tail:
+            yield tail
 
-        try:
-            async for text in one_pass(forced_tool):
-                yield _sse_text(text)
-            gate = run["gate"]
-            if gate.flagged and not run["tools"]:
-                # The reply opened by claiming a check/action with no tool call. Nothing of it was sent. Retry ONCE with the relevant read-only
-                # tool forced; with no such tool, say plainly that nothing was checked.
-                retry_tool = faithfulness.dispute_tool(user_turn_content, previous_reply) or faithfulness.claim_tool(gate.text, user_turn_content)
-                logger.info("[faithfulness] claim_without_call held=1 retry_tool=%s", retry_tool or "none")
-                if retry_tool and await faithfulness.drop_last_turn(graph, graph_config):
-                    async for text in one_pass(retry_tool):
-                        yield _sse_text(text)
-                    if run["gate"].flagged and not run["tools"]:
-                        rewritten = faithfulness.honest_rewrite(run["gate"].text)
-                        await faithfulness.replace_last_ai(graph, graph_config, rewritten)
-                        yield _sse_text(rewritten)
-                else:
-                    rewritten = faithfulness.honest_rewrite(gate.text)
-                    await faithfulness.replace_last_ai(graph, graph_config, rewritten)
-                    yield _sse_text(rewritten)
-            elif not run["tools"] and faithfulness.has_claim(assistant_content):
-                logger.info("[faithfulness] claim_without_call late=1")      # later than the first sentence: logged, cannot be unsent
-        except Exception as exc:
-            logger.error("Agent stream failed (%s)", type(exc).__name__)
-            yield f"data: {json.dumps({'error': 'The response was interrupted. It has not been confirmed saved.'})}\n\n"
-            return
-        # Tells the app whether to offer "Verify with sources": the web was used, or the gate saw an outside-world factual question.
-        if run["web"] or outside_fact:
-            yield f"data: {json.dumps({'web': True})}\n\n"
-        try:
-            await persist_message(thread_id, user_id, "user", user_turn_content)
-            await persist_message(thread_id, user_id, "assistant", assistant_content)
-        except Exception as exc:
-            logger.error("Conversation persistence failed (%s)", type(exc).__name__)
-            yield f"data: {json.dumps({'error': 'Conversation history could not be saved. The response may not be available after reloading.'})}\n\n"
-            return
+    def _released(text):
+        turn.content += text
+        return ("text", text)
 
-        # Extraction remains awaited and non-destructive. DONE confirms the
-        # turn was persisted; failures are reported before stream completion.
-        if user_turn_content and assistant_content:
-            previous = None
-            if prev_assistant_task is not None:
-                try:
-                    previous = await prev_assistant_task
-                except Exception:
-                    previous = None
-            if os.getenv("JARVIS_MEMORY_POLICY", "").strip().lower() == "legacy":
-                # Rollback switch: the old extraction (this turn's user AND assistant text, no rules). Set the env var and redeploy.
-                outcome = await mem0_remember([{"role": "user", "content": user_turn_content},
-                                               {"role": "assistant", "content": assistant_content}], user_id=user_id)
+    try:
+        async for text in one_pass(turn.forced_tool):
+            yield _released(text)
+        gate = run["gate"]
+        if gate.flagged and not run["tools"]:
+            # The reply opened by claiming a check/action with no tool call. Nothing of it was sent. Retry ONCE with the relevant read-only
+            # tool forced; with no such tool, say plainly that nothing was checked.
+            retry_tool = faithfulness.dispute_tool(user_turn_content, turn.previous_reply) or faithfulness.claim_tool(gate.text, user_turn_content)
+            logger.info("[faithfulness] claim_without_call held=1 retry_tool=%s", retry_tool or "none")
+            if retry_tool and await faithfulness.drop_last_turn(graph, turn.graph_config):
+                async for text in one_pass(retry_tool):
+                    yield _released(text)
+                if run["gate"].flagged and not run["tools"]:
+                    rewritten = faithfulness.honest_rewrite(run["gate"].text)
+                    await faithfulness.replace_last_ai(graph, turn.graph_config, rewritten)
+                    yield _released(rewritten)
             else:
-                outcome = await mem0_remember(extraction_messages(user_turn_content, previous), user_id=user_id, instructions=USER_ONLY_RULES)
-            yield f"data: {json.dumps({'memory_status': outcome['status'], 'detail': outcome['detail']})}\n\n"
-        yield "data: [DONE]\n\n"
+                rewritten = faithfulness.honest_rewrite(gate.text)
+                await faithfulness.replace_last_ai(graph, turn.graph_config, rewritten)
+                yield _released(rewritten)
+        elif not run["tools"] and faithfulness.has_claim(turn.content):
+            logger.info("[faithfulness] claim_without_call late=1")      # later than the first sentence: logged, cannot be unsent
+    except Exception as exc:
+        logger.error("Agent stream failed (%s)", type(exc).__name__)
+        yield ("error", TURN_INTERRUPTED)
+        return
+    yield ("web", run["web"])
+    try:
+        if turn.source == "text" and not turn.extra_meta:
+            await persist_message(thread_id, user_id, "user", user_turn_content)
+            await persist_message(thread_id, user_id, "assistant", turn.content)
+        else:
+            await asyncio.to_thread(persist_turn, thread_id, user_id, "user", user_turn_content, turn.source, turn.extra_meta)
+            await asyncio.to_thread(persist_turn, thread_id, user_id, "assistant", turn.content, turn.source, turn.extra_meta)
+    except Exception as exc:
+        logger.error("Conversation persistence failed (%s)", type(exc).__name__)
+        yield ("error", TURN_NOT_SAVED)
+        return
 
-    return StreamingResponse(stream(), media_type="text/event-stream")
+    # Extraction remains awaited and non-destructive. DONE confirms the
+    # turn was persisted; failures are reported before stream completion.
+    if user_turn_content and turn.content:
+        previous = None
+        if prev_assistant_task is not None:
+            try:
+                previous = await prev_assistant_task
+            except Exception:
+                previous = None
+        if os.getenv("JARVIS_MEMORY_POLICY", "").strip().lower() == "legacy":
+            # Rollback switch: the old extraction (this turn's user AND assistant text, no rules). Set the env var and redeploy.
+            outcome = await mem0_remember([{"role": "user", "content": user_turn_content},
+                                           {"role": "assistant", "content": turn.content}], user_id=user_id)
+        else:
+            outcome = await mem0_remember(extraction_messages(user_turn_content, previous), user_id=user_id, instructions=USER_ONLY_RULES)
+        yield ("memory", outcome)
 
 
 async def _no_tool_filter() -> list:

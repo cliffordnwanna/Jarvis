@@ -61,4 +61,5 @@ class InternalJobTests(unittest.IsolatedAsyncioTestCase):
     async def test_allowlist_matches_scheduler_jobs(self):
         self.assertEqual(
             set(internal.JOBS),
-            {"check_due_events", "check_birthdays", "recompute_strength_signals", "morning_weather_briefing", "portfolio_sync", "deliver"})
+            {"check_due_events", "check_birthdays", "recompute_strength_signals", "morning_weather_briefing", "portfolio_sync", "deliver",
+             "telegram"})

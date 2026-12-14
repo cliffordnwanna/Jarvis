@@ -76,6 +76,18 @@ class TelegramChannel(Channel):
         logger.warning("[telegram] send refused (%s)", code)
         return SendResult(False, code)
 
+    async def show_typing(self, address: str) -> None:
+        """sendChatAction "typing" (Telegram shows it for about 5 seconds). Best effort: any failure is logged by class and ignored."""
+        try:
+            body = {"chat_id": int(address), "action": "typing"}
+            if self._client is not None:
+                await self._client.post(f"{API}/bot{self._token}/sendChatAction", json=body, timeout=TIMEOUT_S)
+            else:
+                async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:
+                    await client.post(f"{API}/bot{self._token}/sendChatAction", json=body)
+        except Exception as exc:
+            logger.info("[telegram] typing not shown (%s)", type(exc).__name__)
+
     def receive(self, payload: dict) -> Inbound | None:
         if not isinstance(payload, dict) or not isinstance(payload.get("update_id"), int):
             return None

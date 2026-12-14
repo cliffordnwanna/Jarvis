@@ -11,7 +11,11 @@ class FakeChannel(Channel):
 
     def __init__(self, fail_with: str | None = None):
         self.sent: list[tuple[str, str]] = []
+        self.typing: list[str] = []
         self.fail_with = fail_with
+
+    async def show_typing(self, address: str) -> None:
+        self.typing.append(address)
 
     async def send(self, address: str, text: str) -> SendResult:
         if self.fail_with:
