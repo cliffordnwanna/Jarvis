@@ -59,7 +59,7 @@ HINTS = {
     "calendar_create_event": "add to my calendar, schedule a meeting, book an event, put it in my calendar",
     "calendar_update_event": "move my meeting, reschedule the event, change the calendar entry, rename the event",
     "drive_search": "find the doc named, my Google Drive, where is my spreadsheet, find the file",
-    "drive_read": "open that doc, read the file, what does the document say, contents of the sheet, read the slides",
+    "drive_read": "open that doc, read the file, what does the document say, contents of the sheet",
     "drive_list_folder": "what's in my folder, check the folder for a document, list the files in a Drive folder",
     "drive_recent": "my recent files, last document I edited, recent spreadsheets in Drive",
     "drive_create_doc": "write this up as a doc, create a Google Doc, put this in a document",

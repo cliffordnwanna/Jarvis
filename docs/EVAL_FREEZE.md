@@ -78,6 +78,38 @@ chat). What did run: offline suites (backend 723, frontend 65, browser 52, tsc c
 recall 24/25, gate PASS) and the tool-task eval `--local` (6/6). The owner checks the app with three known-answer questions after
 deploy. Owed: a full frozen run from a network that reaches `*.vercel.app`, recorded here as wip95.
 
+### agent-v2 gate (Batches 1-3), 2026-12-14: run LOCALLY, not against the deployed API
+**Why local:** from the owner's phone hotspot as well, every `*.vercel.app` host resets the connection during the TLS handshake. TCP 443
+connects and `vercel.com` answers 200, so the block is specific to that hostname. Either the network or the laptop filters it; not yet
+established which. A remote run would also have measured production's code, not the branch.
+
+**How:** `eval/run_eval.py --local` (new) sends the same POST /internal/eval/ask to this checkout's FastAPI app in-process:
+- the real database, Mem0 and models, from the repo `.env`;
+- the in-process scheduler forced off;
+- EVAL_SECRET and EVAL_USER_ID set in that process only.
+
+The dataset and the scoring are unchanged. Latency includes this laptop's network and is not comparable.
+
+**Model inputs:** with DRIVE_V2 / NOTION_MCP unset, the system prompt, all 37 tool schemas and the request parameters are byte-identical to
+production's (`da3ba1a`), for gpt-5.4-mini, gpt-5.4-nano and gpt-4o-mini (`test_model_view_snapshot`).
+
+| Run | Tool selection | Visible | Abstention | Legacy-only | Mean input tokens | Est. cost |
+|---|---|---|---|---|---|---|
+| agent-v2-local | off (all 22 eval tools on every question; the local .env lacks JARVIS_TOOL_REGISTRY) | 25/25 | 10/10 | 3/5 + 2 honest abstain | 12,608 | about $0.20 |
+| agent-v2-frozen-registry | on, as in production (`--registry`, JARVIS_PORTFOLIO=1); same 9 tools offered per question as wip90 | **24/25** | 10/10 | 3/5 + 2 honest abstain | 9,999 (wip90: 9,312) | about $0.17 |
+
+**Q17 ("What is UpJobs?")** failed in the registry run. The model called `portfolio_read` instead of `search_my_memory`, found UpJobs not
+described there, and said it had no definition, although retrieval held it. It was offered the same 9 tools as at wip90.
+- Repeats with the registry: fail, pass, pass, so 2 failures in 4 runs.
+- It passed in the run without the registry and at wip90.
+- The prompt and schemas are identical to production, so this is model variance between `portfolio_read` and memory, and production is exposed to it too. Not introduced by agent-v2.
+
+Not covered by this run: D1-D4 (the local `.env` has no PORTFOLIO_TOKEN_KEY) and N2-N5 (need Notion connected after the merge).
+
+Same day, same code:
+- router eval (nano, frozen 40 as chat-only): 0/81 to Deep, recall 25/25, PASS;
+- tool-task eval: T1-T6, D5 and N1, 8/8.
+
 ## Cost control (added after Run 3)
 Measured over all 15 result files (465 answers): 6.12M input tokens (4.05M cached), 27.9k output tokens, about $2 in total,
 roughly $0.17 per full 40-question pass at the published gpt-5.4-mini rates. `eval/run_eval.py` now has `--ids`, `--legacy`,

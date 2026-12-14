@@ -62,6 +62,41 @@ def select_rows(rows, ids, legacy, subset):
     return rows
 
 
+class _LocalApp:
+    """--local: the same POST /internal/eval/ask, handled by this checkout's FastAPI app in-process (real database, memory and models from
+    the repo .env), so a branch can be evaluated before it is deployed, and from a network that cannot reach *.vercel.app.
+    The in-process scheduler is forced OFF (pg_cron drives the jobs; never run both). EVAL_SECRET / EVAL_USER_ID are set in this process
+    only: the secret from --secret-file, the user from EVAL_USER_ID or the first users row (as run_tool_tasks --local does)."""
+
+    def __init__(self, secret):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        sys.path.insert(0, root)
+        from dotenv import load_dotenv
+        load_dotenv()
+        os.environ["DISABLE_INPROCESS_SCHEDULER"] = "1"
+        os.environ["EVAL_SECRET"] = secret
+        if sys.platform == "win32":                # psycopg's async pool cannot run on Windows' default Proactor loop
+            import asyncio
+            asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+        if not os.getenv("EVAL_USER_ID"):
+            from backend.db.postgres import get_supabase
+            os.environ["EVAL_USER_ID"] = get_supabase().table("users").select("id").limit(1).execute().data[0]["id"]
+        from fastapi.testclient import TestClient
+        from backend.main import app
+        self._client = TestClient(app)
+
+    def __enter__(self):
+        self._client.__enter__()                  # runs the app's startup (graph + checkpointer), and its shutdown on exit
+        return self
+
+    def __exit__(self, *exc):
+        return self._client.__exit__(*exc)
+
+    def post(self, url, **kwargs):
+        from urllib.parse import urlparse
+        return self._client.post(urlparse(url).path, **kwargs)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dataset", required=True)
@@ -75,6 +110,7 @@ def main():
     ap.add_argument("--legacy", action="store_true")
     ap.add_argument("--subset", type=int, default=0)
     ap.add_argument("--max-usd", type=float, default=1.00)
+    ap.add_argument("--local", action="store_true", help="run this checkout's API in-process instead of calling --base-url (see _LocalApp)")
     a = ap.parse_args()
     secret = open(a.secret_file, encoding="utf-8").read().strip()
     rows = [json.loads(l) for l in open(a.dataset, encoding="utf-8-sig") if l.strip()]
@@ -82,8 +118,8 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     results = []
     retries, spent = 0, 0.0
-    print(f"running {len(rows)} question(s); cost cap ${a.max_usd:.2f} (estimate)")
-    with httpx.Client(timeout=150) as http:
+    print(f"running {len(rows)} question(s); cost cap ${a.max_usd:.2f} (estimate); {'LOCAL in-process API' if a.local else a.base_url}")
+    with (_LocalApp(secret) if a.local else httpx.Client(timeout=150)) as http:
         for r in rows:
             if r.get("skip"):
                 results.append({"id": r["id"], "skipped": r["skip"]}); print(f"{r['id']:>2} SKIP  {r['skip']}"); continue
