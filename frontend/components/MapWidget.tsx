@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
+import { Map as MapIcon } from 'lucide-react'
 
 interface Place {
   name: string
@@ -127,10 +128,10 @@ export function MapWidget({ places, route, userLat, userLng, title }: MapWidgetP
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <div className="mt-3 rounded-xl overflow-hidden border border-white/10 shadow-lg">
+    <div className="mt-3 rounded-xl overflow-hidden border border-jarvis-border shadow-lg">
       {title && (
-        <div className="bg-gray-800/80 px-3 py-2 text-xs text-gray-400 border-b border-white/5 flex items-center gap-2">
-          <span>🗺️</span>
+        <div className="bg-jarvis-raised px-3 py-2 text-xs text-jarvis-muted border-b border-jarvis-border flex items-center gap-2">
+          <MapIcon size={14} aria-hidden="true" />
           <span>{title}</span>
         </div>
       )}

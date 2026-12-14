@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { Globe2, Users, AlarmClock, Map, Target } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 
 const JARVIS_URL = process.env.NEXT_PUBLIC_JARVIS_URL || 'http://localhost:8000'
@@ -10,31 +11,31 @@ type Step = 'name' | 'tour'
 
 const slides = [
   {
-    icon: '🌍',
+    icon: Globe2,
     title: 'Always aware of your world',
     description: "JARVIS knows your location, weather, and time. Ask anything — should I carry an umbrella? What's the temperature? Is it a good time to leave?",
     example: '"What\'s the weather like right now?"'
   },
   {
-    icon: '👥',
+    icon: Users,
     title: 'Remembers your people',
     description: 'Add anyone important to you. JARVIS remembers their details, birthdays, and your history together.',
     example: '"Add Dalia to my people. She\'s my sister and a physiotherapist."'
   },
   {
-    icon: '⏰',
+    icon: AlarmClock,
     title: 'Reminders and timers',
     description: 'Set reminders for specific times or countdown timers for anything. JARVIS will alert you when it\'s time.',
     example: '"Remind me to call mum at noon. Set a 10 minute timer."'
   },
   {
-    icon: '🗺️',
+    icon: Map,
     title: 'Find places and directions',
     description: 'Find restaurants, churches, ATMs, pharmacies near you. Get real traffic-aware directions to anywhere.',
     example: '"Find a restaurant near me. How long to get to work?"'
   },
   {
-    icon: '🎯',
+    icon: Target,
     title: 'Goals and daily planning',
     description: 'Track your goals and let JARVIS proactively remind you. Every morning you get a briefing with what matters today.',
     example: '"Add getting a remote job as a goal. What are my priorities today?"'
@@ -78,30 +79,30 @@ export default function OnboardingPage() {
 
   if (step === 'tour') {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-gray-950 px-6">
+      <div className="min-h-screen flex flex-col items-center justify-center bg-jarvis-bg px-6">
 
         {/* Header */}
         <div className="w-full max-w-sm mb-8 flex items-center justify-between">
           <h2 className="text-white font-semibold">Here&apos;s what JARVIS can do</h2>
           <button
             onClick={() => router.push('/')}
-            className="text-gray-500 text-sm hover:text-gray-300 transition-colors"
+            className="text-jarvis-muted text-sm hover:text-jarvis-text transition-colors"
           >
             Skip
           </button>
         </div>
 
         {/* Slide card */}
-        <div className="w-full max-w-sm bg-gray-900 rounded-2xl p-8 border border-white/10">
-          <div className="text-5xl mb-6 text-center">{slides[currentSlide].icon}</div>
-          <h3 className="text-white text-xl font-bold mb-3 text-center">
+        <div className="w-full max-w-sm bg-jarvis-surface rounded-2xl p-8 border border-jarvis-border">
+          <div className="mb-6 flex justify-center text-jarvis-link">{(() => { const Icon = slides[currentSlide].icon; return <Icon size={48} strokeWidth={1.5} aria-hidden="true" /> })()}</div>
+          <h3 className="text-white text-lg font-semibold mb-3 text-center">
             {slides[currentSlide].title}
           </h3>
-          <p className="text-gray-400 text-sm text-center leading-relaxed mb-6">
+          <p className="text-jarvis-muted text-sm text-center leading-relaxed mb-6">
             {slides[currentSlide].description}
           </p>
-          <div className="bg-gray-800/60 rounded-xl px-4 py-3 border border-white/5">
-            <p className="text-blue-400 text-xs text-center italic">
+          <div className="bg-jarvis-raised rounded-xl px-4 py-3 border border-jarvis-border">
+            <p className="text-jarvis-link text-xs text-center italic">
               {slides[currentSlide].example}
             </p>
           </div>
@@ -114,7 +115,7 @@ export default function OnboardingPage() {
               key={i}
               onClick={() => setCurrentSlide(i)}
               className={`h-2 rounded-full transition-all ${
-                i === currentSlide ? 'bg-blue-500 w-4' : 'bg-gray-600 w-2'
+                i === currentSlide ? 'bg-jarvis-accent w-4' : 'bg-jarvis-border w-2'
               }`}
             />
           ))}
@@ -125,8 +126,8 @@ export default function OnboardingPage() {
           {currentSlide > 0 && (
             <button
               onClick={() => setCurrentSlide(prev => prev - 1)}
-              className="flex-1 py-3 rounded-xl border border-white/10
-                         text-gray-400 text-sm hover:border-white/20 transition-colors"
+              className="flex-1 py-3 rounded-xl border border-jarvis-border
+                         text-jarvis-muted text-sm hover:border-jarvis-border-strong transition-colors"
             >
               Back
             </button>
@@ -139,7 +140,7 @@ export default function OnboardingPage() {
                 router.push('/')
               }
             }}
-            className="flex-1 py-3 rounded-xl bg-blue-600 hover:bg-blue-500
+            className="flex-1 py-3 rounded-xl bg-jarvis-accent hover:bg-jarvis-accent-dim
                        text-white text-sm font-medium transition-colors"
           >
             {currentSlide < slides.length - 1 ? 'Next →' : 'Start chatting →'}
@@ -147,24 +148,24 @@ export default function OnboardingPage() {
         </div>
 
         {/* Progress */}
-        <p className="text-gray-600 text-xs mt-4">{currentSlide + 1} of {slides.length}</p>
+        <p className="text-jarvis-muted text-xs mt-4">{currentSlide + 1} of {slides.length}</p>
 
       </div>
     )
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-950">
+    <div className="min-h-screen flex items-center justify-center bg-jarvis-bg">
       <div className="w-full max-w-sm px-6">
 
         <div className="text-center mb-8">
-          <h1 className="text-3xl font-bold text-white mb-2">Welcome to JARVIS</h1>
-          <p className="text-gray-400 text-sm">Your personal AI. Let&apos;s start with your name.</p>
+          <h1 className="text-title font-semibold text-white mb-2">Welcome to JARVIS</h1>
+          <p className="text-jarvis-muted text-sm">Your personal AI. Let&apos;s start with your name.</p>
         </div>
 
         <div className="space-y-4">
           <div>
-            <label className="text-sm text-gray-400 mb-2 block">
+            <label className="text-sm text-jarvis-muted mb-2 block">
               What should JARVIS call you?
             </label>
             <input
@@ -174,25 +175,25 @@ export default function OnboardingPage() {
               onKeyDown={(e) => e.key === 'Enter' && handleSubmit()}
               placeholder="Your first name"
               autoFocus
-              className="w-full px-4 py-3 rounded-xl bg-gray-800 border border-white/10
-                         text-white placeholder-gray-500 text-base
-                         focus:outline-none focus:border-blue-500 transition-colors"
+              className="w-full px-4 py-3 rounded-xl bg-jarvis-raised border border-jarvis-border
+                         text-white placeholder:text-jarvis-muted text-base
+                         focus:outline-none focus:border-jarvis-accent transition-colors"
             />
-            {error && <p className="text-red-400 text-xs mt-2">{error}</p>}
+            {error && <p className="text-jarvis-danger text-xs mt-2">{error}</p>}
           </div>
 
           <button
             onClick={handleSubmit}
             disabled={loading || !name.trim()}
             className="w-full py-3 rounded-xl font-medium text-base transition-all
-                       bg-blue-600 hover:bg-blue-500 text-white
+                       bg-jarvis-accent hover:bg-jarvis-accent-dim text-white
                        disabled:opacity-40 disabled:cursor-not-allowed"
           >
             {loading ? 'Saving...' : "Let's go →"}
           </button>
         </div>
 
-        <p className="text-center text-xs text-gray-600 mt-6">
+        <p className="text-center text-xs text-jarvis-muted mt-6">
           You can change this anytime in settings.
         </p>
       </div>

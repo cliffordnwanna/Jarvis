@@ -44,16 +44,16 @@ export function MorningBriefCard({ token, onPersonClick, birthdays_json, overdue
     const birthdays = birthdays_json ? JSON.parse(birthdays_json) : []
     const overdue = overdue_json ? JSON.parse(overdue_json) : []
     return (
-      <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-4">
+      <div className="rounded-xl border border-jarvis-warning/20 bg-jarvis-warning/5 p-4">
         <div className="flex items-center gap-2 mb-2">
-          <Sun size={14} className="text-amber-400" />
-          <span className="text-xs font-medium text-amber-400">Morning Briefing</span>
+          <Sun size={14} className="text-jarvis-warning" />
+          <span className="text-xs font-medium text-jarvis-warning">Morning Briefing</span>
         </div>
         {birthdays.length > 0 && (
-          <p className="text-sm text-gray-300">🎂 {birthdays.map((b: any) => b.name).join(', ')}</p>
+          <p className="text-sm text-jarvis-text">Birthdays: {birthdays.map((b: any) => b.name).join(', ')}</p>
         )}
         {overdue.length > 0 && (
-          <p className="text-sm text-gray-400 mt-1">Reach out: {overdue.map((p: any) => p.name).join(', ')}</p>
+          <p className="text-sm text-jarvis-muted mt-1">Reach out: {overdue.map((p: any) => p.name).join(', ')}</p>
         )}
       </div>
     )
@@ -63,42 +63,42 @@ export function MorningBriefCard({ token, onPersonClick, birthdays_json, overdue
   if (loading || !data || hour < 5 || hour >= 12) return null
 
   return (
-    <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-4 mb-4">
+    <div className="rounded-xl border border-jarvis-warning/20 bg-jarvis-warning/5 p-4 mb-4">
       <div className="flex items-center gap-2 mb-3">
-        <Sun size={14} className="text-amber-400" />
-        <span className="text-xs font-medium text-amber-400">Morning Briefing</span>
-        <span className="text-xs text-gray-600 ml-auto">
+        <Sun size={14} className="text-jarvis-warning" />
+        <span className="text-xs font-medium text-jarvis-warning">Morning Briefing</span>
+        <span className="text-xs text-jarvis-muted ml-auto">
           {new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}
         </span>
       </div>
 
-      <p className="text-sm text-gray-300 leading-relaxed mb-3">{data.briefing}</p>
+      <p className="text-sm text-jarvis-text leading-relaxed mb-3">{data.briefing}</p>
 
       {!expanded ? (
         <button
           onClick={() => setExpanded(true)}
-          className="flex items-center gap-1 text-xs text-gray-500 hover:text-gray-300 transition-colors"
+          className="flex items-center gap-1 text-xs text-jarvis-muted hover:text-jarvis-text transition-colors"
         >
           <ChevronRight size={12} />
           See details
         </button>
       ) : (
-        <div className="space-y-3 mt-3 pt-3 border-t border-white/5">
+        <div className="space-y-3 mt-3 pt-3 border-t border-jarvis-border">
           {data.birthdays_soon.length > 0 && (
             <div>
-              <div className="flex items-center gap-1.5 mb-1.5">
-                <Gift size={12} className="text-pink-400" />
-                <span className="text-xs text-pink-400 font-medium">Birthdays soon</span>
+              <div className="flex items-center gap-2 mb-2">
+                <Gift size={12} className="text-jarvis-link" />
+                <span className="text-xs text-jarvis-link font-medium">Birthdays soon</span>
               </div>
               {data.birthdays_soon.map(b => (
                 <button
                   key={b.person_id}
                   onClick={() => onPersonClick?.(b.person_id)}
-                  className="flex items-center justify-between w-full text-left px-2 py-1 rounded-lg hover:bg-white/5 transition-colors"
+                  className="flex items-center justify-between w-full text-left px-2 py-1 rounded-lg hover:bg-jarvis-raised transition-colors"
                 >
-                  <span className="text-sm text-gray-300">{b.name}</span>
-                  <span className="text-xs text-gray-500">
-                    {b.days_until === 0 ? 'Today 🎂' : b.days_until === 1 ? 'Tomorrow' : `In ${b.days_until} days`}
+                  <span className="text-sm text-jarvis-text">{b.name}</span>
+                  <span className="text-xs text-jarvis-muted">
+                    {b.days_until === 0 ? 'Today' : b.days_until === 1 ? 'Tomorrow' : `In ${b.days_until} days`}
                   </span>
                 </button>
               ))}
@@ -107,18 +107,18 @@ export function MorningBriefCard({ token, onPersonClick, birthdays_json, overdue
 
           {data.overdue_contacts.length > 0 && (
             <div>
-              <div className="flex items-center gap-1.5 mb-1.5">
-                <Users size={12} className="text-orange-400" />
-                <span className="text-xs text-orange-400 font-medium">Reach out to</span>
+              <div className="flex items-center gap-2 mb-2">
+                <Users size={12} className="text-jarvis-warning" />
+                <span className="text-xs text-jarvis-warning font-medium">Reach out to</span>
               </div>
               {data.overdue_contacts.slice(0, 3).map(p => (
                 <button
                   key={p.person_id}
                   onClick={() => onPersonClick?.(p.person_id)}
-                  className="flex items-center justify-between w-full text-left px-2 py-1 rounded-lg hover:bg-white/5 transition-colors"
+                  className="flex items-center justify-between w-full text-left px-2 py-1 rounded-lg hover:bg-jarvis-raised transition-colors"
                 >
-                  <span className="text-sm text-gray-300">{p.name}</span>
-                  <span className={`text-xs ${p.strength === 'cold' ? 'text-red-400' : 'text-orange-400'}`}>
+                  <span className="text-sm text-jarvis-text">{p.name}</span>
+                  <span className={`text-xs ${p.strength === 'cold' ? 'text-jarvis-danger' : 'text-jarvis-warning'}`}>
                     {p.strength}
                   </span>
                 </button>
@@ -128,12 +128,12 @@ export function MorningBriefCard({ token, onPersonClick, birthdays_json, overdue
 
           {data.stale_goals.length > 0 && (
             <div>
-              <div className="flex items-center gap-1.5 mb-1.5">
-                <Target size={12} className="text-blue-400" />
-                <span className="text-xs text-blue-400 font-medium">Goals needing attention</span>
+              <div className="flex items-center gap-2 mb-2">
+                <Target size={12} className="text-jarvis-link" />
+                <span className="text-xs text-jarvis-link font-medium">Goals needing attention</span>
               </div>
               {data.stale_goals.map((g, i) => (
-                <p key={i} className="text-sm text-gray-400 px-2">· {g}</p>
+                <p key={i} className="text-sm text-jarvis-muted px-2">· {g}</p>
               ))}
             </div>
           )}

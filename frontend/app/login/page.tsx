@@ -5,7 +5,9 @@ import { useRouter } from 'next/navigation'
 import { Auth } from '@supabase/auth-ui-react'
 import { ThemeSupa } from '@supabase/auth-ui-shared'
 import { supabase } from '../../lib/supabase'
+import tokens from '../../lib/tokens.json'
 
+const T = tokens.colors
 // The Supabase Auth UI mounts after hydration and used to push the card down (layout shift 0.143 on mobile).
 // Its height is reserved up front, which is enough to prevent the shift. (A skeleton gated on a "mounted" flag was tried: it removed the
 // shift but delayed the first meaningful paint until JavaScript ran, so the median mobile LCP rose from about 1.2 s to 2.2 s.)
@@ -25,11 +27,11 @@ export default function LoginPage() {
   }, [router])
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-950">
-      <div className="w-full max-w-sm p-8 rounded-2xl border border-white/10 bg-gray-900">
+    <div className="min-h-screen flex items-center justify-center bg-jarvis-bg">
+      <div className="w-full max-w-sm p-8 rounded-2xl border border-jarvis-border bg-jarvis-surface">
         <div className="mb-8 text-center">
-          <h1 className="text-2xl font-bold text-white tracking-tight">JARVIS</h1>
-          <p className="text-sm text-gray-400 mt-1">Your personal AI</p>
+          <h1 className="text-title font-semibold text-white tracking-tight">JARVIS</h1>
+          <p className="text-sm text-jarvis-muted mt-1">Your personal AI</p>
         </div>
         <div className={AUTH_MIN_HEIGHT}>
             <Auth
@@ -41,20 +43,20 @@ export default function LoginPage() {
                 variables: {
                   default: {
                     colors: {
-                      // AA contrast: white on #2563eb = 5.2:1 (was #3b82f6 = 3.7:1); light grey text on the dark card.
-                      brand: '#2563eb',
-                      brandAccent: '#1d4ed8',
-                      inputBackground: '#111827',
-                      inputBorder: '#4b5563',
-                      inputText: '#f9fafb',
-                      inputPlaceholder: '#9ca3af',
-                      inputLabelText: '#d1d5db',
-                      messageText: '#d1d5db',
-                      anchorTextColor: '#93c5fd',
-                      anchorTextHoverColor: '#bfdbfe',
-                      defaultButtonText: '#f9fafb',
-                      defaultButtonBackground: '#1f2937',
-                      defaultButtonBorder: '#4b5563',
+                      // The app's tokens (lib/tokens.json): white on accent 6.3:1, link text 9.6:1, muted 7:1.
+                      brand: T.accent,
+                      brandAccent: T['accent-dim'],
+                      inputBackground: T.bg,
+                      inputBorder: T['border-strong'],
+                      inputText: T.text,
+                      inputPlaceholder: T.muted,
+                      inputLabelText: T.text,
+                      messageText: T.text,
+                      anchorTextColor: T.link,
+                      anchorTextHoverColor: T.text,
+                      defaultButtonText: T.text,
+                      defaultButtonBackground: T.raised,
+                      defaultButtonBorder: T['border-strong'],
                     },
                     space: { buttonPadding: '12px 15px', inputPadding: '12px 15px' },
                   },

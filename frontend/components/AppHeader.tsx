@@ -41,7 +41,7 @@ export function AppHeader({ onToggleSidebar, onNewChat, onToggleNudges, nudgeCou
           >
             <Bell size={20} />
             {badge && (
-              <span aria-hidden="true" className="absolute right-1 top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-semibold leading-none text-white">
+              <span aria-hidden="true" className="absolute right-1 top-2 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-jarvis-danger-strong px-1 text-xs font-semibold leading-none text-white">
                 {badge}
               </span>
             )}

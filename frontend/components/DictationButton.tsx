@@ -93,10 +93,10 @@ export function DictationButton({ getToken, onText, onError, disabled, inline }:
       disabled={disabled || busy}
       aria-label={recording ? 'Stop recording' : busy ? 'Transcribing' : 'Dictate a message'}
       title={recording ? 'Tap to stop' : 'Dictate (tap, speak, tap)'}
-      className={`h-11 min-w-[44px] justify-center px-2 rounded-xl transition-colors shrink-0 flex items-center gap-1.5 disabled:opacity-40 ${
-        recording ? 'bg-red-600 text-white animate-pulse'
-          : inline ? 'text-jarvis-muted hover:text-jarvis-accent'                     // sits inside the text box: no fill of its own
-          : 'bg-jarvis-border hover:bg-jarvis-accent/20 text-jarvis-muted hover:text-jarvis-accent'
+      className={`h-11 min-w-[44px] justify-center px-2 rounded-xl transition-colors shrink-0 flex items-center gap-2 disabled:opacity-40 ${
+        recording ? 'bg-jarvis-danger-strong text-white animate-pulse'
+          : inline ? 'text-jarvis-muted hover:text-jarvis-link'                     // sits inside the text box: no fill of its own
+          : 'bg-jarvis-border hover:bg-jarvis-accent/20 text-jarvis-muted hover:text-jarvis-link'
       }`}
     >
       {busy ? <Loader2 size={18} className="animate-spin" /> : recording ? <Square size={16} /> : <Mic size={18} />}

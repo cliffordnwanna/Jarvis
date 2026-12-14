@@ -20,7 +20,7 @@ import { nextDue, viewportBox } from '@/lib/home-ui'
 import { ReadAloudButton } from '@/components/ReadAloudButton'
 import { flagOn } from '@/lib/dictation'
 import { parseDeepAnswer } from '@/lib/deep'
-import { Telescope } from 'lucide-react'
+import { AlarmClock, BellRing, MapPinOff, Telescope } from 'lucide-react'
 
 const JARVIS_URL = process.env.NEXT_PUBLIC_JARVIS_URL || 'http://localhost:8000'
 // Off unless set to 1 at build time. Off = the composer mic still opens live voice, exactly as before.
@@ -724,13 +724,13 @@ export default function HomePage() {
       />
 
       {!online && (
-        <p role="status" className="px-3 py-2 text-sm text-yellow-300 bg-yellow-900/30 border-b border-yellow-700/30 shrink-0">
+        <p role="status" className="px-3 py-2 text-sm text-jarvis-warning bg-jarvis-warning/10 border-b border-jarvis-warning/30 shrink-0">
           You're offline. Messages will not send until you reconnect.
         </p>
       )}
 
       {requestError && (
-        <div className="flex items-center gap-3 px-3 py-1 text-sm text-red-300 shrink-0">
+        <div className="flex items-center gap-3 px-3 py-1 text-sm text-jarvis-danger shrink-0">
           <p role="alert" className="flex-1">{requestError}</p>
           {failedText && (
             <button
@@ -745,8 +745,8 @@ export default function HomePage() {
 
       {/* Location denied banner */}
       {locationPermission === 'denied' && (
-        <div className="bg-yellow-900/30 border-b border-yellow-700/30 px-4 py-2 text-xs text-yellow-400 flex items-center justify-between shrink-0">
-          <span>📍 Location access is off, so weather and nearby results may be inaccurate. Enable it in your browser settings.</span>
+        <div className="bg-jarvis-warning/10 border-b border-jarvis-warning/30 px-4 py-2 text-xs text-jarvis-warning flex items-center justify-between shrink-0">
+          <span className="flex items-center gap-2"><MapPinOff size={14} className="shrink-0" aria-hidden="true" />Location access is off, so weather and nearby results may be inaccurate. Enable it in your browser settings.</span>
         </div>
       )}
 
@@ -781,7 +781,7 @@ export default function HomePage() {
               <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col space-y-3">
               {messages.length === 0 && (
                 <div className="flex flex-1 flex-col items-center justify-center text-center gap-3 px-4">
-                  <p className="text-xl font-semibold text-jarvis-text">Good {getTimeOfDay(userTz)}, {userName || 'there'}.</p>
+                  <p className="text-lg font-semibold text-jarvis-text">Good {getTimeOfDay(userTz)}, {userName || 'there'}.</p>
                   <p className="text-jarvis-muted text-sm">What's on your mind?</p>
                 </div>
               )}
@@ -808,11 +808,11 @@ export default function HomePage() {
                       {deepAnswer && (
                         <div className="mt-2 border-t border-jarvis-border pt-2 text-xs text-jarvis-muted">
                           <p className="mb-1 font-medium">Sources</p>
-                          <ol className="flex flex-wrap gap-1.5">
+                          <ol className="flex flex-wrap gap-2">
                             {deepAnswer.sources.map(s => (
                               <li key={s.n} className="whitespace-normal">
                                 <a href={s.url} target="_blank" rel="noopener noreferrer nofollow" title={s.title}
-                                   className="inline-flex max-w-[16rem] min-h-[32px] items-center gap-1 rounded-full border border-jarvis-border bg-jarvis-bg px-2.5 py-1 text-jarvis-accent hover:border-jarvis-accent">
+                                   className="inline-flex max-w-[16rem] min-h-[32px] items-center gap-1 rounded-full border border-jarvis-border bg-jarvis-bg px-3 py-1 text-jarvis-link hover:border-jarvis-accent">
                                   <span className="text-jarvis-muted">{s.n}</span><span className="truncate">{s.title}</span>
                                 </a>
                               </li>
@@ -890,7 +890,7 @@ export default function HomePage() {
       {/* Conversation sidebar — minimal: titles + timestamps, clickable */}
       {sidebarOpen && userToken && (
         <div className="fixed inset-0 z-50 md:relative md:inset-auto md:w-72">
-          <div className="absolute inset-0 bg-black/60 md:hidden" onClick={() => setSidebarOpen(false)} />
+          <div className="absolute inset-0 bg-jarvis-scrim md:hidden" onClick={() => setSidebarOpen(false)} />
           <div className="absolute left-0 top-0 bottom-0 w-72 md:relative md:w-full bg-jarvis-surface border-r border-jarvis-border flex flex-col">
             <div className="flex items-center justify-between px-3 py-2 border-b border-jarvis-border shrink-0">
               <span className="text-sm font-medium">Conversations</span>
@@ -922,7 +922,7 @@ export default function HomePage() {
       {/* Nudge panel */}
       {panelOpen && userToken && (
         <div className="fixed inset-0 z-50 md:relative md:inset-auto md:w-80">
-          <div className="absolute inset-0 bg-black/60 md:hidden" onClick={() => setPanelOpen(false)} />
+          <div className="absolute inset-0 bg-jarvis-scrim md:hidden" onClick={() => setPanelOpen(false)} />
           <div className="absolute right-0 top-0 bottom-0 w-80 md:relative md:w-full">
             <NudgePanel
               token={userToken}
@@ -1007,7 +1007,7 @@ function InlineTimer({ label, seconds }: { label: string; seconds: number }) {
     // Notification
     try {
       if (Notification.permission === 'granted') {
-        new Notification('⏰ JARVIS', { body: `${label} — done!` })
+        new Notification('JARVIS', { body: `${label} — done!` })
       }
     } catch {}
   }, [done, label])
@@ -1020,19 +1020,18 @@ function InlineTimer({ label, seconds }: { label: string; seconds: number }) {
 
   if (done) {
     return (
-      <div className="mt-2 flex items-center gap-2 text-green-400 text-sm font-medium">
-        <span>⏰</span>
+      <div className="mt-2 flex items-center gap-2 text-jarvis-success text-sm font-medium">
+        <BellRing size={16} aria-hidden="true" />
         <span>{label} — Done!</span>
-        <span>🔔</span>
       </div>
     )
   }
 
   return (
-    <div className="mt-2 inline-flex items-center gap-3 bg-gray-800/80 border border-white/10 rounded-xl px-4 py-2">
-      <span className="text-blue-400">⏰</span>
-      <span className="text-gray-300 text-sm">{label}</span>
-      <span className="font-mono font-bold text-white text-lg tabular-nums">{display}</span>
+    <div className="mt-2 inline-flex items-center gap-3 bg-jarvis-raised border border-jarvis-border rounded-xl px-4 py-2">
+      <AlarmClock size={16} className="text-jarvis-link" aria-hidden="true" />
+      <span className="text-jarvis-text text-sm">{label}</span>
+      <span className="font-mono font-semibold text-white text-lg tabular-nums">{display}</span>
     </div>
   )
 }

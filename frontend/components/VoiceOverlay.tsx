@@ -254,7 +254,7 @@ export function VoiceOverlay({ conversationId, onClose, onTranscript }: Props) {
           {muted ? <MicOff size={22} /> : <Mic size={22} />}
         </button>
         <button onClick={() => void close()} aria-label="End voice conversation"
-          className="flex h-14 w-14 items-center justify-center rounded-full bg-red-600 text-white hover:bg-red-500">
+          className="flex h-14 w-14 items-center justify-center rounded-full bg-jarvis-danger-strong text-white hover:bg-jarvis-danger">
           <X size={24} />
         </button>
       </div>

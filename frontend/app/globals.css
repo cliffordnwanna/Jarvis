@@ -31,22 +31,6 @@ p, span, div {
   overflow-wrap: anywhere;
 }
 
-/* CopilotKit dark theme overrides */
-.copilotKitChat {
-  background: #111118 !important;
-  border: 1px solid #1e1e2e !important;
-}
-
-.copilotKitInput {
-  background: #1e1e2e !important;
-  border-color: #2d2d3f !important;
-  color: #e2e8f0 !important;
-}
-
-.copilotKitMessage {
-  color: #e2e8f0 !important;
-}
-
 /* Prevent iOS Safari zoom on input focus */
 input, textarea, select {
   font-size: 16px !important;

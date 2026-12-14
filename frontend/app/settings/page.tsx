@@ -60,8 +60,8 @@ async function loadWhere(): Promise<Load<Where>> {
   }
 }
 
-const rowButton = 'min-h-[44px] min-w-[44px] px-4 rounded-lg border border-white/15 text-sm text-jarvis-text disabled:opacity-50'
-const dot = { connected: 'bg-emerald-400', needs_reconnect: 'bg-amber-400', not_connected: 'bg-white/25' } as const
+const rowButton = 'min-h-[44px] min-w-[44px] px-4 rounded-lg border border-jarvis-border-strong text-sm text-jarvis-text disabled:opacity-50'
+const dot = { connected: 'bg-jarvis-success', needs_reconnect: 'bg-jarvis-warning', not_connected: 'bg-jarvis-border-strong' } as const
 const dotLabel = { connected: 'Connected', needs_reconnect: 'Reconnect needed', not_connected: 'Not connected' } as const
 
 function Group({ title, children }: { title: string; children: React.ReactNode }) {
@@ -69,7 +69,7 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
   return (
     <section aria-labelledby={id} className="mt-8">
       <h2 id={id} className="text-xs font-medium uppercase tracking-wide text-jarvis-muted">{title}</h2>
-      <div className="mt-2 divide-y divide-white/10 rounded-xl border border-white/10">{children}</div>
+      <div className="mt-2 divide-y divide-jarvis-border rounded-xl border border-jarvis-border">{children}</div>
     </section>
   )
 }
@@ -91,7 +91,7 @@ function Row({ children, label, dotKind, detail, action }: { children?: React.Re
 function Failed({ what, retry }: { what: string; retry: () => void }) {
   return (
     <div className="flex min-h-[56px] items-center gap-3 px-4 py-2">
-      <p role="alert" className="flex-1 text-sm text-red-300">{what}: couldn&apos;t check.</p>
+      <p role="alert" className="flex-1 text-sm text-jarvis-danger">{what}: couldn&apos;t check.</p>
       <button className={rowButton} onClick={retry}>Retry</button>
     </div>
   )
@@ -152,7 +152,7 @@ function TelegramRow({ status, reload, say }: { status: LinkStatus; reload: () =
       {code && (
         <div className="mt-2 pb-1">
           <p className="text-sm">{code.deepLink ? 'Tap Open Telegram, or send the code to ' : 'Send the code to '}{code.bot ? <span className="text-jarvis-text">@{code.bot}</span> : 'the JARVIS bot'}.</p>
-          <p data-testid="telegram-code" className="mt-1 select-all font-mono text-2xl tracking-[0.2em] text-jarvis-text">{code.code}</p>
+          <p data-testid="telegram-code" className="mt-1 select-all font-mono text-title tracking-[0.2em] text-jarvis-text">{code.code}</p>
           <div className="mt-2 flex flex-wrap items-center gap-3">
             {code.deepLink && <a href={code.deepLink} target="_blank" rel="noopener noreferrer" className={`${rowButton} inline-flex items-center`}>Open Telegram</a>}
             <span data-testid="telegram-countdown" className="text-xs tabular-nums" aria-live="off">Expires in {countdown(left)}</span>
@@ -261,7 +261,7 @@ export default function SettingsPage() {
     <div className="fixed inset-0 overflow-y-auto overscroll-contain bg-jarvis-bg" data-testid="settings-scroll">
     <div className="mx-auto max-w-xl px-6 pt-[max(24px,env(safe-area-inset-top))] pb-[max(64px,calc(env(safe-area-inset-bottom)+40px))] text-jarvis-muted">
       <Link href="/" className="inline-flex min-h-[44px] items-center text-jarvis-muted hover:text-jarvis-text">← Back to chat</Link>
-      <h1 className="text-2xl font-semibold text-jarvis-text">Settings</h1>
+      <h1 className="text-title font-semibold text-jarvis-text">Settings</h1>
       {message && <p role="status" className="mt-4 text-sm text-jarvis-text">{message}</p>}
 
       <Group title="Name">
@@ -273,7 +273,7 @@ export default function SettingsPage() {
               onChange={(e) => setName(e.target.value)} onBlur={(e) => void saveName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
               className="min-h-[44px] w-full rounded-lg bg-transparent text-base text-jarvis-text outline-none placeholder:text-jarvis-muted" />
             {status?.suggested_name && status.suggested_name !== name.trim() && (
-              <button className="min-h-[44px] text-sm text-sky-300" onClick={() => { setName(status.suggested_name || ''); void saveName(status.suggested_name || '') }}>
+              <button className="min-h-[44px] text-sm text-jarvis-link" onClick={() => { setName(status.suggested_name || ''); void saveName(status.suggested_name || '') }}>
                 Use &ldquo;{status.suggested_name}&rdquo; from LivePortfolio
               </button>
             )}
@@ -364,7 +364,7 @@ export default function SettingsPage() {
                   <p className="text-jarvis-text">Memory and portfolio disagree on {conflicts.length} thing{conflicts.length === 1 ? '' : 's'}. Nothing was changed. Tell JARVIS in chat which one is current.</p>
                   <ul className="mt-2 space-y-3">
                     {conflicts.map((c, i) => (
-                      <li key={i} className="rounded-lg border border-white/10 p-3">
+                      <li key={i} className="rounded-lg border border-jarvis-border p-3">
                         <div className="text-jarvis-text">{c.topic}</div>
                         <div>Memory: {c.memory}</div>
                         <div>Portfolio: {c.portfolio}</div>

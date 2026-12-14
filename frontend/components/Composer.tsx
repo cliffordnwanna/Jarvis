@@ -40,7 +40,7 @@ export function Composer(p: Props) {
             placeholder="Message JARVIS..."
             rows={1}
             aria-label="Message JARVIS"
-            className={`block w-full min-h-[44px] resize-none rounded-xl border border-jarvis-border bg-jarvis-bg px-3 py-2.5 text-sm text-jarvis-text placeholder:text-jarvis-muted transition-colors focus:border-jarvis-accent focus:outline-none ${
+            className={`block w-full min-h-[44px] resize-none rounded-xl border border-jarvis-border bg-jarvis-bg px-3 py-3 text-sm text-jarvis-text placeholder:text-jarvis-muted transition-colors focus:border-jarvis-accent focus:outline-none ${
               p.signedIn && p.dictation ? 'pr-12' : ''
             }`}
             style={{ maxHeight: '100px' }}
@@ -73,7 +73,7 @@ export function Composer(p: Props) {
             onPointerDown={p.onPrewarmLive}
             aria-label="Open live voice conversation"
             title="Live voice conversation"
-            className={`${ACTION} bg-jarvis-border text-jarvis-muted hover:bg-jarvis-accent/20 hover:text-jarvis-accent`}
+            className={`${ACTION} bg-jarvis-border text-jarvis-muted hover:bg-jarvis-accent/20 hover:text-jarvis-link`}
           >
             <AudioLines size={20} />
           </button>
@@ -81,7 +81,7 @@ export function Composer(p: Props) {
       </div>
       {p.showSignInHint && (
         <p className="mt-1 text-center text-xs text-jarvis-muted">
-          <a href="/login" className="text-jarvis-accent hover:underline">Sign in</a> to chat
+          <a href="/login" className="text-jarvis-link hover:underline">Sign in</a> to chat
         </p>
       )}
     </div>

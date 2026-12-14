@@ -39,7 +39,7 @@ export function StatusBar({ worldState, now, due, syncStatus, onSync }: Props) {
     return () => window.removeEventListener('keydown', onKey)
   }, [open])
 
-  const syncLabel = syncStatus === 'working' ? 'Locating…' : syncStatus === 'done' ? 'Updated ✓' : syncStatus === 'failed' ? 'Failed' : 'Update my location'
+  const syncLabel = syncStatus === 'working' ? 'Locating…' : syncStatus === 'done' ? 'Updated' : syncStatus === 'failed' ? 'Failed' : 'Update my location'
 
   return (
     <>
@@ -48,32 +48,32 @@ export function StatusBar({ worldState, now, due, syncStatus, onSync }: Props) {
         onClick={() => setOpen(true)}
         aria-haspopup="dialog"
         aria-label="Location and conditions"
-        className="flex h-11 w-full shrink-0 items-center gap-3 border-b border-white/5 bg-gray-950/80 px-3 text-xs text-gray-300 pl-[max(12px,env(safe-area-inset-left))] pr-[max(12px,env(safe-area-inset-right))]"
+        className="flex h-11 w-full shrink-0 items-center gap-3 border-b border-jarvis-border bg-jarvis-surface px-3 text-xs text-jarvis-text pl-[max(12px,env(safe-area-inset-left))] pr-[max(12px,env(safe-area-inset-right))]"
       >
-        <span className="flex min-w-0 items-center gap-1.5">
-          <MapPin size={14} className="shrink-0 text-blue-400" aria-hidden="true" />
+        <span className="flex min-w-0 items-center gap-2">
+          <MapPin size={14} className="shrink-0 text-jarvis-link" aria-hidden="true" />
           <span className="truncate" title={approx ? 'Approximate location' : undefined}>{shortLocation(loc, approx)}</span>
         </span>
         {temp && (
-          <span className={`flex shrink-0 items-center gap-1.5 ${current ? '' : 'opacity-60'}`} title={current ? undefined : 'Last known weather: your location or the data is not current'}>
-            <Icon size={14} className="text-gray-400" aria-hidden="true" />
+          <span className={`flex shrink-0 items-center gap-2 ${current ? '' : 'opacity-60'}`} title={current ? undefined : 'Last known weather: your location or the data is not current'}>
+            <Icon size={14} className="text-jarvis-muted" aria-hidden="true" />
             <span>{temp}</span>
-            {!current && <span className="text-[10px] text-gray-500">not live</span>}
+            {!current && <span className="text-xs text-jarvis-muted">not live</span>}
           </span>
         )}
-        {rain && <span className="min-w-0 truncate text-blue-400">{rain}</span>}
+        {rain && <span className="min-w-0 truncate text-jarvis-link">{rain}</span>}
         {due && (
-          <span className="ml-auto flex min-w-0 shrink items-center gap-1 text-gray-300" aria-label={`Next ${due.kind}: ${due.title} in ${due.until}`}>
-            {due.kind === 'timer' ? <Timer size={13} className="shrink-0 text-amber-400" aria-hidden="true" /> : <Bell size={13} className="shrink-0 text-amber-400" aria-hidden="true" />}
+          <span className="ml-auto flex min-w-0 shrink items-center gap-1 text-jarvis-text" aria-label={`Next ${due.kind}: ${due.title} in ${due.until}`}>
+            {due.kind === 'timer' ? <Timer size={13} className="shrink-0 text-jarvis-warning" aria-hidden="true" /> : <Bell size={13} className="shrink-0 text-jarvis-warning" aria-hidden="true" />}
             <span className="truncate">{due.title}</span>
-            <span className="shrink-0 tabular-nums text-gray-400">{due.until}</span>
+            <span className="shrink-0 tabular-nums text-jarvis-muted">{due.until}</span>
           </span>
         )}
       </button>
 
       {open && (
         <div className="fixed inset-0 z-50 flex items-end justify-center md:items-center" role="presentation">
-          <div className="absolute inset-0 bg-black/60" onClick={() => { setOpen(false); opener.current?.focus() }} />
+          <div className="absolute inset-0 bg-jarvis-scrim" onClick={() => { setOpen(false); opener.current?.focus() }} />
           <div
             role="dialog"
             aria-modal="true"
@@ -81,7 +81,7 @@ export function StatusBar({ worldState, now, due, syncStatus, onSync }: Props) {
             className="relative w-full max-w-md rounded-t-2xl border border-jarvis-border bg-jarvis-surface p-4 pb-[max(16px,env(safe-area-inset-bottom))] md:rounded-2xl"
           >
             <div className="mb-3 flex items-center justify-between">
-              <p className="flex items-center gap-2 text-sm font-medium"><MapPin size={16} className="text-blue-400" aria-hidden="true" />{fullLocation(loc, approx)}</p>
+              <p className="flex items-center gap-2 text-sm font-medium"><MapPin size={16} className="text-jarvis-link" aria-hidden="true" />{fullLocation(loc, approx)}</p>
               <button onClick={() => { setOpen(false); opener.current?.focus() }} className="flex h-11 min-w-[44px] items-center justify-center rounded-lg text-jarvis-muted hover:text-jarvis-text" aria-label="Close">
                 <X size={18} />
               </button>
@@ -97,7 +97,7 @@ export function StatusBar({ worldState, now, due, syncStatus, onSync }: Props) {
             <button
               onClick={onSync}
               disabled={syncStatus === 'working'}
-              className="mt-4 flex h-11 w-full items-center justify-center rounded-xl bg-blue-900/40 px-3 text-sm text-blue-300 transition-colors hover:bg-blue-800/60 disabled:opacity-60"
+              className="mt-4 flex h-11 w-full items-center justify-center rounded-xl bg-jarvis-accent/40 px-3 text-sm text-jarvis-link transition-colors hover:bg-jarvis-accent/60 disabled:opacity-60"
               aria-label="Update my location"
             >
               <span aria-live="polite">{syncLabel}</span>
@@ -112,7 +112,7 @@ export function StatusBar({ worldState, now, due, syncStatus, onSync }: Props) {
 function Row({ label, value, icon }: { label: string; value: string; icon?: React.ReactNode }) {
   return (
     <>
-      <dt className="flex items-center gap-1.5 text-jarvis-muted">{icon}{label}</dt>
+      <dt className="flex items-center gap-2 text-jarvis-muted">{icon}{label}</dt>
       <dd className="text-right text-jarvis-text">{value}</dd>
     </>
   )

@@ -23,7 +23,7 @@ export function CopyButton({ text, onError }: { text: string; onError: (message:
       onClick={() => void copy()}
       aria-label={copied ? 'Copied' : 'Copy this reply'}
       title={copied ? 'Copied' : 'Copy'}
-      className="-mt-1 flex h-11 w-11 items-center justify-center rounded-lg text-jarvis-muted transition-colors hover:text-jarvis-accent"
+      className="-mt-1 flex h-11 w-11 items-center justify-center rounded-lg text-jarvis-muted transition-colors hover:text-jarvis-link"
     >
       {copied ? <Check size={14} /> : <Copy size={14} />}
     </button>
